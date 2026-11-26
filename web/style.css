@@ -149,6 +149,15 @@ button {
   font: inherit;
   color: inherit;
 }
+summary:focus,
+button:focus {
+  outline: none;
+}
+summary:focus-visible,
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
 
 /* ------------------------------------------------------------ header */
 
@@ -353,6 +362,8 @@ main {
   overflow-wrap: anywhere;
 }
 .command-name {
+  flex: none;
+  white-space: nowrap;
   font-family: "Geist Mono Variable", ui-monospace, monospace;
   font-weight: 600;
   color: var(--text-strong);

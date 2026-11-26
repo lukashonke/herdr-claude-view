@@ -541,6 +541,13 @@ const atBottom = () => {
   return s.scrollHeight - s.scrollTop - s.clientHeight < 120;
 };
 const toBottom = () => window.scrollTo({ top: document.scrollingElement!.scrollHeight });
+// Whether the reader is at the bottom, as of their last scroll. Content keeps growing after a render
+// (fonts, diagrams, turns sized lazily by content-visibility), so a reader there is kept there.
+let stuck = true;
+new ResizeObserver(() => {
+  if (stuck) toBottom();
+}).observe(main);
+addEventListener("resize", () => stuck && toBottom()); // the Herdr web view starts at zero height
 
 function clear() {
   blocks = [];
@@ -582,7 +589,7 @@ const earlierLabel = () => {
 };
 
 function apply(reset: boolean, ops: Op[]) {
-  const stick = reset || atBottom();
+  const stick = reset || stuck;
   if (reset) clear();
   const fresh: Block[] = [];
   for (const o of ops) {
@@ -605,7 +612,10 @@ function apply(reset: boolean, ops: Op[]) {
     }
     for (let k = rendered; k < blocks.length; k++) bottom!.add(blocks[k]!);
   } else for (let k = first; k < blocks.length; k++) bottom!.add(blocks[k]!);
-  if (stick) toBottom();
+  if (stick) {
+    stuck = true;
+    toBottom();
+  }
   else if (fresh.length) jump.classList.add("new");
   syncJump();
 }
@@ -630,7 +640,14 @@ function syncJump() {
   jump.hidden = !show;
   if (!show) jump.classList.remove("new");
 }
-addEventListener("scroll", syncJump, { passive: true });
+addEventListener(
+  "scroll",
+  () => {
+    stuck = atBottom();
+    syncJump();
+  },
+  { passive: true },
+);
 jump.addEventListener("click", () => {
   window.scrollTo({ top: document.scrollingElement!.scrollHeight, behavior: "smooth" });
 });
@@ -747,7 +764,6 @@ async function index() {
       if (label) top.append(h("span", `pill status ${cls}`, label));
       const sub = h("div", "terminal-sub");
       sub.append(h("span", "", t.address), h("span", "", rel(t.cwd)));
-      if (!t.mapped) sub.append(h("span", "", "guessed session"));
       a.append(top, sub);
       list.append(a);
     }
@@ -755,6 +771,13 @@ async function index() {
   await load();
   setInterval(load, 5000);
 }
+
+// In the popup (Herdr dialog) the page has the keyboard, so Esc has to close the dialog from here.
+const overlay = new URLSearchParams(location.search).get("overlay");
+if (overlay)
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !e.defaultPrevented) fetch(`/api/overlay/${encodeURIComponent(overlay)}/close`, { method: "POST" });
+  });
 
 const id = location.pathname.match(/^\/t\/([A-Za-z0-9_-]+)/)?.[1];
 if (id) session(id);
