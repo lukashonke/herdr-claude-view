@@ -27,7 +27,11 @@ async function ensureServer() {
   mkdirSync(STATE_DIR, { recursive: true });
   const log = openSync(join(STATE_DIR, "server.log"), "a");
   // Detached in its own session, so it outlives the terminal that started it.
-  spawn(process.execPath, [import.meta.path, "serve"], { detached: true, stdio: ["ignore", log, log] }).unref();
+  // Not as this terminal: hc would treat the server's sends as coming from it.
+  const env = { ...process.env };
+  delete env.HC_TERMINAL_ID;
+  delete env.HC_TERMINAL_SOCKET;
+  spawn(process.execPath, [import.meta.path, "serve"], { detached: true, stdio: ["ignore", log, log], env }).unref();
   for (let i = 0; i < 50; i++) {
     await Bun.sleep(100);
     if (await health()) return;

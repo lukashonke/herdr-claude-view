@@ -1,5 +1,7 @@
 import type { ServerWebSocket } from "bun";
+import { timingSafeEqual } from "crypto";
 import index from "../web/index.html";
+import { gate, MAX_MESSAGE, sendMessage } from "./input.ts";
 import { Transcript } from "./parse.ts";
 import { listTerminals, pickSession, terminalInfo, validTerminal, type Session, type TerminalInfo } from "./resolve.ts";
 import { Tail } from "./tail.ts";
@@ -10,19 +12,58 @@ const STATUS_TICK = 3000; // how often Herdr is asked for the agent's status
 
 type Socket = ServerWebSocket<{ terminal: string; stop?: () => void }>;
 
+// The page can type into a terminal whose agent may run in auto mode, so every API call must come
+// from this server's own page: the right Host (no DNS rebinding), no other site's Origin, and for
+// writes a token that only reaches the page over the Origin-checked WebSocket.
+const TOKEN = crypto.randomUUID();
+const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const ORIGINS = new Set([...HOSTS].map((h) => `http://${h}`));
+
+function foreign(req: Request): Response | null {
+  if (!HOSTS.has(req.headers.get("host") ?? "")) return new Response("wrong host", { status: 421 });
+  const origin = req.headers.get("origin");
+  if (origin && !ORIGINS.has(origin)) return new Response("wrong origin", { status: 403 });
+  return null;
+}
+
+/** For writes: also the token, and JSON only, so a cross-site form can't post without a preflight. */
+function unauthorized(req: Request): Response | null {
+  const bad = foreign(req);
+  if (bad) return bad;
+  const token = Buffer.from(req.headers.get("x-claude-view-token") ?? "");
+  if (token.length !== TOKEN.length || !timingSafeEqual(token, Buffer.from(TOKEN))) return new Response("bad token", { status: 403 });
+  if (!(req.headers.get("content-type") ?? "").startsWith("application/json")) return new Response("expected JSON", { status: 415 });
+  return null;
+}
+
 export function serve() {
   return Bun.serve({
     hostname: "127.0.0.1",
     port: PORT,
     development: false,
+    maxRequestBodySize: 1024 * 1024,
     routes: {
       "/": index,
       "/t/:id": index,
-      "/api/health": () => Response.json({ ok: true, pid: process.pid }),
-      "/api/terminals": async () => Response.json(await terminals()),
+      "/api/health": (req) => foreign(req) ?? Response.json({ ok: true, pid: process.pid }),
+      "/api/terminals": async (req) => foreign(req) ?? Response.json(await terminals()),
+      "/api/t/:id/send": {
+        POST: async (req) => {
+          const bad = unauthorized(req);
+          if (bad) return bad;
+          if (!validTerminal(req.params.id)) return new Response("bad terminal id", { status: 400 });
+          const text = ((await req.json().catch(() => null)) as { text?: unknown } | null)?.text;
+          if (typeof text !== "string" || !text.trim()) return new Response("empty message", { status: 400 });
+          if (text.length > MAX_MESSAGE) return new Response(`longer than ${MAX_MESSAGE} characters`, { status: 413 });
+          const r = await sendMessage(req.params.id, text);
+          return Response.json(r, { status: r.ok ? 200 : 409 });
+        },
+      },
       // The popup's page has the keyboard, so Herdr never sees its Esc: the page asks for the close.
       "/api/overlay/:id/close": {
         POST: async (req) => {
+          const bad = unauthorized(req);
+          if (bad) return bad;
           if (!/^[A-Za-z0-9_-]{1,64}$/.test(req.params.id)) return new Response("bad overlay id", { status: 400 });
           const p = Bun.spawn(["herdr-app", "do", "overlay.close", "--id", req.params.id], { stdout: "ignore", stderr: "ignore" });
           return new Response(null, { status: (await p.exited) === 0 ? 204 : 502 });
@@ -31,6 +72,8 @@ export function serve() {
       // A WebSocket, not server-sent events: Bun 1.3 held back the end of a multi-megabyte streamed
       // response to a browser until the next write, seconds later.
       "/api/t/:id/live": (req, server) => {
+        const bad = foreign(req);
+        if (bad) return bad;
         if (!validTerminal(req.params.id)) return new Response("bad terminal id", { status: 400 });
         if (server.upgrade(req, { data: { terminal: req.params.id } })) return undefined;
         return new Response("expected a WebSocket", { status: 426 });
@@ -39,6 +82,7 @@ export function serve() {
     websocket: {
       maxPayloadLength: 64 * 1024 * 1024,
       open(ws: Socket) {
+        ws.send(JSON.stringify({ event: "hello", data: { token: TOKEN } }));
         ws.data.stop = feed(ws.data.terminal, (event, data) => ws.send(JSON.stringify({ event, data })));
       },
       close(ws: Socket) {
@@ -65,8 +109,9 @@ function feed(terminal: string, send: (event: string, data: unknown) => void): (
   let fresh = true;
   let title = "";
 
+  let input: Awaited<ReturnType<typeof gate>> = { ok: false, reason: "Checking the terminal…" };
   const meta = () =>
-    send("meta", { title: tr.title, status: info?.status ?? null, where: info?.where ?? null, mtime: tail?.mtimeMs ?? 0 });
+    send("meta", { title: tr.title, status: info?.status ?? null, where: info?.where ?? null, mtime: tail?.mtimeMs ?? 0, input });
 
   const tick = () => {
     const next = pickSession(terminal, info, session);
@@ -95,7 +140,7 @@ function feed(terminal: string, send: (event: string, data: unknown) => void): (
   };
 
   const status = async () => {
-    info = (await terminalInfo(terminal)) ?? info;
+    [info, input] = await Promise.all([terminalInfo(terminal).then((i) => i ?? info), gate(terminal)]);
     meta();
   };
 
