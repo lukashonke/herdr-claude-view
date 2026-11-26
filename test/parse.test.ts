@@ -113,9 +113,18 @@ describe("inputBox", () => {
     expect(inputBox(screen(rule, "❯ first line", "  second line", rule))).toEqual({ draft: "first line\n  second line" });
   });
 
+  test("reads the box under a rule that carries the session name, also cut short", () => {
+    const named = (name: string) => `${"─".repeat(40)} ${name} ─`;
+    const footer = ["   𖠰 main  shop  |  Opus 5.5  high", "  ⏵⏵ auto mode on · 2 shells · ↓ to manage", "  ⏺ main", "  ◯ general-purpose  waiting on 1 shell"];
+    expect(inputBox(screen("  ✓ Update installed · Restart to update", named("Checkout discount"), "❯\u00a0", rule, ...footer))).toEqual({ draft: "" });
+    expect(inputBox(screen(named("INC-1578: cart merge at login…"), "❯ half typed", rule, ...footer))).toEqual({ draft: "half typed" });
+  });
+
   test("a permission prompt or menu is not a box", () => {
     const prompt = screen("❯ Run date > stamp.txt", rule, " Bash command", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel");
     expect(inputBox(prompt)).toBeNull();
     expect(inputBox(screen(rule, "❯ no closing rule"))).toBeNull();
+    // A box-like shape higher up, with a dialog's frame below it, is history, not the box.
+    expect(inputBox(screen(rule, "❯ ", rule, "⏺ Running…", rule, " Do you want to proceed?", " ❯ 1. Yes"))).toBeNull();
   });
 });

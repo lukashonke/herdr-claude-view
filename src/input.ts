@@ -11,19 +11,21 @@ const no = (reason: string): Gate => ({ ok: false, reason });
 
 /**
  * Claude Code's input box on a terminal screen: the last line that starts with "❯" right below a
- * full-width rule, up to the next rule. Null when there is none: a permission prompt, a question or
- * a menu replaces the box (their "❯" cursor is indented and has no rule above it).
+ * rule, up to the next rule, with no rule further down (only the status lines). A rule is a line
+ * that starts with a long run of "─"; the top one can carry the session name, cut short with "…".
+ * Null when there is none: a permission prompt, a question or a menu replaces the box (their "❯"
+ * cursor is indented, and their frame is a rule below anything that looks like a box).
  */
 export function inputBox(screen: string): { draft: string } | null {
   const lines = screen.split("\n");
-  const rule = (l: string | undefined) => /^─{20,}\s*$/.test(l ?? "");
+  const rule = (l: string | undefined) => /^─{20,}/.test(l ?? "");
   for (let i = lines.length - 1; i > 0; i--) {
     const m = lines[i]!.match(/^❯ ?(.*)$/);
     if (!m || !rule(lines[i - 1])) continue;
     const body = [m[1]!];
     let k = i + 1;
     for (; k < lines.length && !rule(lines[k]); k++) body.push(lines[k]!);
-    if (k === lines.length) return null; // no bottom rule: not the box
+    if (k === lines.length || lines.slice(k + 1).some(rule)) return null; // not the bottom-most box
     const draft = body.join("\n").trim();
     // The empty box shows a suggestion such as: Try "fix lint errors". Plain text can't tell it from typing.
     return { draft: /^Try ".*"$/.test(draft) ? "" : draft };
