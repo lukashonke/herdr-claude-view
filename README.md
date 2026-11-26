@@ -62,6 +62,30 @@ herdr-claude-view serve                # run the server in the foreground
 the command. Opening the view for another terminal from a key in Herdr is not built yet.
 `http://127.0.0.1:7841/` lists the Claude agents running in Herdr.
 
+## Messaging Claude from the view
+
+The view has an input field at the bottom. Enter sends and Shift+Enter adds a line. The server types
+the message into the real terminal with `hc send`, which pastes it as one bracketed paste and then
+presses Enter. While Claude is working, the message is queued, and the view marks it "Queued" until
+the transcript has it.
+
+Sending is off, with the reason shown under the field, when:
+
+- Claude waits for you: a permission prompt, a question or a menu is on the screen (agent status
+  `blocked`, or no input box on the screen). Typed text would pick an option.
+- Claude's input box in the terminal already has text. The view never adds to your draft or clears
+  it. The terminal shows Claude Code's grey prompt suggestion as plain text too, so a suggestion
+  also turns sending off. Setting `"promptSuggestionEnabled": false` in Claude Code's settings
+  avoids that.
+- The state can't be read, or the terminal isn't running Claude.
+
+The write path accepts only requests from the view's own page. It checks that `Host` is
+`127.0.0.1:7841` or `localhost:7841` and that `Origin`, when present, is one of those. It requires
+`application/json` and a random token. The server makes a new token each time it starts and hands it
+to the page over the WebSocket, which checks the Origin. A message can be at most 20,000
+characters. Slash commands are sent as plain text, without autocomplete, and images are not
+supported.
+
 ## How it works
 
 - **Finding the session.** On every SessionStart (startup, resume, `/clear`, compaction),
