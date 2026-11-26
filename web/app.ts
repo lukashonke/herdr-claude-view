@@ -601,6 +601,7 @@ function apply(reset: boolean, ops: Op[]) {
   }
   const first = blocks.length;
   blocks.push(...fresh);
+  for (const b of fresh) if (b.kind === "user") settle(b);
   if (reset) {
     rendered = turnStart(blocks.length, TURNS_PER_PAGE);
     if (rendered) {
@@ -711,6 +712,7 @@ function session(terminal: string) {
     parts.cwd.title = s.path;
     if (s.guess) metaEl.append(parts.guess);
     else parts.guess.remove();
+    for (const p of pending.splice(0)) p.el.remove();
     clear();
   };
   handlers.ops = ({ reset, ops }) => {
@@ -729,9 +731,130 @@ function session(terminal: string) {
     parts.status.textContent = label;
     parts.status.className = `pill status ${cls}`;
     document.body.classList.toggle("working", m.status === "working");
+    composer.gate(m.input);
   };
+  handlers.hello = ({ token }) => {
+    composer.token = token;
+    composer.sync();
+  };
+  composer.start(terminal);
   setInterval(ago, 1000);
 }
+
+// ---------------------------------------------------------------- composer
+
+type Pending = { el: HTMLElement; text: string; at: number };
+const pendingEl = $("pending");
+const pending: Pending[] = [];
+const norm = (s: string) => s.replace(/\r\n/g, "\n").trim();
+
+/** A sent message stays at the bottom, marked sent or queued, until the transcript has it. */
+function settle(b: Extract<Block, { kind: "user" }>) {
+  const at = b.ts ? Date.parse(b.ts) : Date.now();
+  const k = pending.findIndex((p) => p.text === norm(b.text) && at >= p.at - 5000);
+  if (k < 0) return;
+  pending[k]!.el.remove();
+  pending.splice(k, 1);
+}
+
+const composer = {
+  token: "",
+  terminal: "",
+  ok: false,
+  reason: "",
+  sending: false,
+  input: $("input") as HTMLTextAreaElement,
+  send: $("send") as HTMLButtonElement,
+  note: $("note"),
+
+  start(terminal: string) {
+    this.terminal = terminal;
+    $("dock").hidden = false;
+    const ta = this.input;
+    ta.addEventListener("input", () => {
+      this.autosize();
+      this.sync();
+    });
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        // In the popup an empty field lets Esc through to close it; with text, Esc only leaves the field.
+        if (ta.value) {
+          e.preventDefault();
+          ta.blur();
+        }
+        return;
+      }
+      e.stopPropagation(); // typing never reaches the page's own shortcuts
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        this.submit();
+      }
+    });
+    $("composer").addEventListener("submit", (e) => {
+      e.preventDefault();
+      this.submit();
+    });
+    const dock = $("dock");
+    new ResizeObserver(() => document.documentElement.style.setProperty("--dock", `${dock.offsetHeight}px`)).observe(dock);
+    this.sync();
+  },
+
+  autosize() {
+    const ta = this.input;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, parseFloat(getComputedStyle(ta).lineHeight) * 8 + 20)}px`;
+  },
+
+  gate(g: { ok: boolean; reason?: string } | undefined) {
+    if (!g) return;
+    this.ok = g.ok;
+    this.reason = g.ok ? "" : (g.reason ?? "");
+    this.sync();
+  },
+
+  sync(error = "") {
+    const ready = this.ok && !!this.token && !this.sending;
+    this.send.disabled = !ready || !this.input.value.trim();
+    this.note.classList.toggle("blocked", !this.ok || !!error);
+    this.note.textContent = error || (this.sending ? "Sending…" : !this.ok ? this.reason : "Enter to send · Shift+Enter for a new line");
+  },
+
+  async submit() {
+    const text = this.input.value;
+    if (!text.trim() || !this.ok || !this.token || this.sending) return;
+    this.sending = true;
+    this.sync();
+    let error = "";
+    try {
+      const r = await fetch(`/api/t/${this.terminal}/send`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-claude-view-token": this.token },
+        body: JSON.stringify({ text }),
+      });
+      const j = await r.clone().json().catch(() => null);
+      if (r.ok && j?.ok) {
+        this.input.value = "";
+        this.autosize();
+        this.addPending(text, j.working ? "Queued: Claude reads it after this step" : "Sent");
+      } else error = j?.reason ?? ((await r.text()) || `Couldn't send (${r.status})`);
+    } catch {
+      error = "Couldn't reach the server";
+    }
+    this.sending = false;
+    this.sync(error);
+  },
+
+  addPending(text: string, label: string) {
+    const wrap = h("div", "user pending-msg");
+    const bubble = h("div", "bubble");
+    bubble.textContent = text;
+    wrap.append(bubble, h("div", "pending-label", label));
+    pendingEl.append(wrap);
+    pending.push({ el: wrap, text: norm(text), at: Date.now() });
+    stuck = true;
+    toBottom();
+  },
+};
 
 /** The terminal's live feed, reconnecting a second after a drop (say, a server restart). */
 function follow(url: string, on: (event: string, data: unknown) => void) {
