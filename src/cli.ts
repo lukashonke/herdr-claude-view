@@ -5,9 +5,10 @@ import { STATE_DIR, validTerminal } from "./resolve.ts";
 
 const PORT = Number(process.env.HERDR_CLAUDE_VIEW_PORT ?? 7841);
 const BASE = `http://127.0.0.1:${PORT}`;
-const USAGE = `usage: herdr-claude-view serve | open [terminal-id] | status
+const USAGE = `usage: herdr-claude-view serve | start | open [terminal-id] | status
 
   serve               run the server in the foreground (${BASE})
+  start               start the server in the background if it isn't running
   open [terminal-id]  start the server in the background if needed and show that terminal's
                       Claude session in a webview pane beside you (default: $HC_TERMINAL_ID)
   status              is the server running, and which terminals the hook has mapped`;
@@ -42,6 +43,9 @@ async function main(cmd = "", arg?: string) {
       console.log(`herdr-claude-view on ${BASE} (pid ${process.pid})`);
       return;
     }
+    case "start":
+      await ensureServer();
+      return;
     case "open": {
       const terminal = arg ?? process.env.HC_TERMINAL_ID;
       if (!terminal || !validTerminal(terminal)) {

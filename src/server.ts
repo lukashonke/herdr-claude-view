@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import index from "../web/index.html";
 import { Transcript } from "./parse.ts";
-import { listTerminals, mapping, newestTranscript, terminalInfo, validTerminal, type Session } from "./resolve.ts";
+import { listTerminals, pickSession, terminalInfo, validTerminal, type Session, type TerminalInfo } from "./resolve.ts";
 import { Tail } from "./tail.ts";
 
 export const PORT = Number(process.env.HERDR_CLAUDE_VIEW_PORT ?? 7841);
@@ -20,6 +20,14 @@ export function serve() {
       "/t/:id": index,
       "/api/health": () => Response.json({ ok: true, pid: process.pid }),
       "/api/terminals": async () => Response.json(await terminals()),
+      // The popup's page has the keyboard, so Herdr never sees its Esc: the page asks for the close.
+      "/api/overlay/:id/close": {
+        POST: async (req) => {
+          if (!/^[A-Za-z0-9_-]{1,64}$/.test(req.params.id)) return new Response("bad overlay id", { status: 400 });
+          const p = Bun.spawn(["herdr-app", "do", "overlay.close", "--id", req.params.id], { stdout: "ignore", stderr: "ignore" });
+          return new Response(null, { status: (await p.exited) === 0 ? 204 : 502 });
+        },
+      },
       // A WebSocket, not server-sent events: Bun 1.3 held back the end of a multi-megabyte streamed
       // response to a browser until the next write, seconds later.
       "/api/t/:id/live": (req, server) => {
@@ -42,9 +50,7 @@ export function serve() {
 }
 
 async function terminals() {
-  return (await listTerminals())
-    .filter((t) => t.agent === "claude-code")
-    .map((t) => ({ ...t, mapped: !!mapping(t.address) }));
+  return (await listTerminals()).filter((t) => t.agent === "claude-code");
 }
 
 /**
@@ -52,7 +58,7 @@ async function terminals() {
  * add; `reset` drops what the page has first), `meta` (title, agent status). Returns a stop function.
  */
 function feed(terminal: string, send: (event: string, data: unknown) => void): () => void {
-  let info: Awaited<ReturnType<typeof terminalInfo>> = null;
+  let info: TerminalInfo | null = null;
   let session: Session | null = null;
   let tail: Tail | null = null;
   let tr = new Transcript();
@@ -63,9 +69,7 @@ function feed(terminal: string, send: (event: string, data: unknown) => void): (
     send("meta", { title: tr.title, status: info?.status ?? null, where: info?.where ?? null, mtime: tail?.mtimeMs ?? 0 });
 
   const tick = () => {
-    // A guess stays put until the hook writes a mapping, so other sessions in the same folder don't steal the view.
-    const cwd = info?.foregroundCwd ?? info?.cwd;
-    const next = mapping(terminal) ?? (session?.guess ? session : cwd ? newestTranscript(cwd) : null);
+    const next = pickSession(terminal, info, session);
     if (next && next.path !== session?.path) {
       session = next;
       tail = new Tail(next.path);
