@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { Transcript, type Op } from "../src/parse.ts";
 import { Tail } from "../src/tail.ts";
+import { inputBox } from "../src/input.ts";
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, "fixtures", name), "utf8").split("\n");
 const summary = (ops: Op[]) =>
@@ -97,4 +98,24 @@ test("Tail returns only complete lines, across writes that split a line and a ch
   expect(tail.read()).toEqual(['{"b":"příliš"}']);
   writeFileSync(path, "");
   expect(tail.read()).toBeNull(); // shrank: the caller starts over
+});
+
+describe("inputBox", () => {
+  const rule = "─".repeat(60);
+  const screen = (...lines: string[]) => ["⏺ Done.", "", ...lines, "  ⏵⏵ auto mode on"].join("\n");
+
+  test("an empty box, or one showing a suggestion, has no draft", () => {
+    expect(inputBox(screen(rule, "❯ ", rule))).toEqual({ draft: "" });
+    expect(inputBox(screen(rule, '❯ Try "fix lint errors"', rule))).toEqual({ draft: "" });
+  });
+
+  test("finds the person's draft, over several lines", () => {
+    expect(inputBox(screen(rule, "❯ first line", "  second line", rule))).toEqual({ draft: "first line\n  second line" });
+  });
+
+  test("a permission prompt or menu is not a box", () => {
+    const prompt = screen("❯ Run date > stamp.txt", rule, " Bash command", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " Esc to cancel");
+    expect(inputBox(prompt)).toBeNull();
+    expect(inputBox(screen(rule, "❯ no closing rule"))).toBeNull();
+  });
 });
