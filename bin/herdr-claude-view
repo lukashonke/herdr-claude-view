@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Entry point; symlink it into ~/.local/bin. See README.md.
+here="$(cd "$(dirname "$(realpath "$0")")" && pwd)"
+exec bun "$here/../src/cli.ts" "$@"
