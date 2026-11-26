@@ -22,6 +22,33 @@ Then add the hook to `~/.claude/settings.json` under `hooks.SessionStart`:
 { "hooks": [{ "type": "command", "command": "~/adhoc-projects/herdr-claude-view/hook/session-start.sh", "timeout": 5 }] }
 ```
 
+### Herdr keys (optional)
+
+`herdr-mod/` holds two Herdr mods. Copy them into Herdr and bind two keys:
+
+```sh
+cp -R herdr-mod/claude-view herdr-mod/claude-view-split ~/.config/herdr-app/mods/
+herdr-app check ~/.config/herdr-app/mods/claude-view && herdr-app check ~/.config/herdr-app/mods/claude-view-split
+```
+
+In `~/.config/herdr-app/keys.json`, under `global`:
+
+```json
+"cmd-i": "mod.open:claude-view",
+"cmd-shift-i": "mod.open:claude-view-split"
+```
+
+- **⌘I (popup):** opens the view of the focused Claude terminal as a dialog over the window. Esc
+  or ⌘I closes it. The terminal stays as it is.
+- **⌘⇧I (split):** opens the view in a pane to the right of the focused Claude terminal, and keeps
+  the keyboard on the terminal. Pressing ⌘⇧I again closes the view pane in that tab.
+
+Both keys show "No Claude session here" when the focused terminal doesn't run Claude Code. Both
+start the server if it isn't running. Herdr has no web view of its own: the page is drawn by the
+helper of the `webview` mod that ships with Herdr. That mod paints a marker color, and the helper
+keeps a WebKit window over it. `claude-view` uses the same protocol, so `webview` must be
+installed.
+
 ## Use
 
 ```sh
@@ -37,10 +64,13 @@ the command. Opening the view for another terminal from a key in Herdr is not bu
 
 ## How it works
 
-- **Hook.** On every SessionStart (startup, resume, `/clear`, compaction),
+- **Finding the session.** On every SessionStart (startup, resume, `/clear`, compaction),
   `hook/session-start.sh` writes `~/.local/state/herdr-claude-view/terminals/<terminal>.json`
   with the session id and transcript path. The hook prints nothing, always exits 0, and does
-  nothing outside Herdr.
+  nothing outside Herdr. Sessions that started before the hook was installed have no such file.
+  For those, the server asks `hc` for the terminal's foreground process and reads the file
+  Claude Code keeps for each running process, `~/.claude/sessions/<pid>.json`. The hook's file
+  wins when it was written after that process started, because it follows `/clear`.
 - **Server** (`src/server.ts`, Bun, `127.0.0.1:7841`). For each open page it follows the mapping.
   After a `/clear`, the page switches to the new session. It reads new transcript lines every
   400 ms (`src/tail.ts`) and turns them into display blocks (`src/parse.ts`). It sends the blocks
@@ -53,9 +83,12 @@ Set `HERDR_CLAUDE_VIEW_PORT` or `HERDR_CLAUDE_VIEW_STATE` to override the port o
 
 ## Known limits
 
-- **Sessions started before the hook** have no mapping yet. For those, the view guesses: it shows
-  the newest transcript in the terminal's project folder, marked "guessed session". If other
-  agents work in the same folder, the guess can be wrong. A restart or `/clear` makes it exact.
+- **A guess is the last resort.** When neither the hook's file nor the process's file is found,
+  the view shows the newest transcript in the terminal's folder, marked "guessed session". If
+  other agents work in the same folder, the guess can be wrong.
+- **Local terminals only.** Terminals on other machines (`vps/t7`) are not supported.
+- **The popup and the split are drawn by a separate native window.** A Herdr window frame grab
+  (`herdr-app shot`) shows only a flat area where the page is.
 - **The transcript format** is internal to Claude Code. Unknown content blocks show up as a red
   "Unrecognized transcript content" line instead of disappearing.
 - **Thinking text** is usually empty in the transcript, so most thoughts show only their duration.
