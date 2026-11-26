@@ -34,14 +34,14 @@ herdr-app check ~/.config/herdr-app/mods/claude-view && herdr-app check ~/.confi
 In `~/.config/herdr-app/keys.json`, under `global`:
 
 ```json
-"cmd-i": "mod.open:claude-view",
-"cmd-shift-i": "mod.open:claude-view-split"
+"cmd-i": "mod.open:claude-view-split",
+"cmd-shift-i": "mod.open:claude-view"
 ```
 
-- **⌘I (popup):** opens the view of the focused Claude terminal as a dialog over the window. Esc
-  or ⌘I closes it. The terminal stays as it is.
-- **⌘⇧I (split):** opens the view in a pane to the right of the focused Claude terminal, and keeps
-  the keyboard on the terminal. Pressing ⌘⇧I again closes the view pane in that tab.
+- **⌘I (split):** opens the view in a pane to the right of the focused Claude terminal, and keeps
+  the keyboard on the terminal. Pressing ⌘I again closes the view pane in that tab.
+- **⌘⇧I (popup):** opens the view of the focused Claude terminal as a dialog over the window. Esc
+  or ⌘⇧I closes it. The terminal stays as it is.
 
 Both keys show "No Claude session here" when the focused terminal doesn't run Claude Code. Both
 start the server if it isn't running. Herdr has no web view of its own: the page is drawn by the
