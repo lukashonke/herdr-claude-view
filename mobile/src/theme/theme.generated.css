@@ -1,0 +1,130 @@
+/* Generated from src/theme/tokens.ts by `npm run gen:theme`. Do not edit. */
+
+@theme {
+  --font-sans: "Geist-Regular";
+  --font-mono: "GeistMono-Regular";
+  --text-micro: 11px;
+  --text-micro--line-height: 14px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-label: 13px;
+  --text-label--line-height: 18px;
+  --text-body: 15px;
+  --text-body--line-height: 22px;
+  --text-headline: 17px;
+  --text-headline--line-height: 23px;
+  --text-title: 21px;
+  --text-title--line-height: 27px;
+  --text-display: 28px;
+  --text-display--line-height: 34px;
+  --text-code: 12.5px;
+  --text-code--line-height: 18px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+}
+
+@layer theme {
+  :root {
+    @variant light {
+      --color-screen: #FBFBFC;
+      --color-surface: #FFFFFF;
+      --color-surface-2: #F2F2F4;
+      --color-surface-3: #E7E7EB;
+      --color-border: #E4E4E8;
+      --color-border-strong: #D2D2D8;
+      --color-separator: #ECECEF;
+      --color-fg: #1B1B20;
+      --color-fg-muted: #5F5F6B;
+      --color-fg-subtle: #8A8A95;
+      --color-fg-inverse: #FBFBFC;
+      --color-accent: #4F46E5;
+      --color-accent-fg: #FFFFFF;
+      --color-accent-soft: #EEEDFC;
+      --color-accent-text: #4338CA;
+      --color-working: #4F46E5;
+      --color-working-soft: #EEEDFC;
+      --color-working-text: #4338CA;
+      --color-done: #16A34A;
+      --color-done-soft: #E7F5EC;
+      --color-done-text: #166534;
+      --color-blocked: #D97706;
+      --color-blocked-soft: #FCF1E1;
+      --color-blocked-text: #9A4508;
+      --color-error: #DC2626;
+      --color-error-soft: #FCEBEB;
+      --color-error-text: #B91C1C;
+      --color-idle: #9A9AA4;
+      --color-idle-soft: #F0F0F3;
+      --color-idle-text: #5F5F6B;
+      --color-bubble: #EFEFF2;
+      --color-bubble-fg: #1B1B20;
+      --color-code-bg: #F5F5F7;
+      --color-code-fg: #24242A;
+      --color-inline-code-bg: #EDEDF0;
+      --color-hl-keyword: #8A3FC7;
+      --color-hl-string: #2B7A3D;
+      --color-hl-number: #B35A12;
+      --color-hl-title: #2862B8;
+      --color-hl-attr: #137A85;
+      --color-hl-comment: #8A929C;
+      --color-hl-meta: #B0306F;
+      --color-diff-add-bg: #E6F4EA;
+      --color-diff-add-fg: #1F6B33;
+      --color-diff-del-bg: #FBEAEA;
+      --color-diff-del-fg: #9B2C2C;
+      --color-backdrop: rgba(10, 10, 14, 0.32);
+    }
+    @variant dark {
+      --color-screen: #0B0B0D;
+      --color-surface: #141417;
+      --color-surface-2: #1B1B1F;
+      --color-surface-3: #25252A;
+      --color-border: #222227;
+      --color-border-strong: #303037;
+      --color-separator: #1C1C21;
+      --color-fg: #EDEDF0;
+      --color-fg-muted: #9B9BA6;
+      --color-fg-subtle: #6C6C77;
+      --color-fg-inverse: #0B0B0D;
+      --color-accent: #6366F1;
+      --color-accent-fg: #FFFFFF;
+      --color-accent-soft: #1C1C3A;
+      --color-accent-text: #A5A8FB;
+      --color-working: #818CF8;
+      --color-working-soft: #1C1C3A;
+      --color-working-text: #A5A8FB;
+      --color-done: #4ADE80;
+      --color-done-soft: #122619;
+      --color-done-text: #86E0A6;
+      --color-blocked: #FBBF24;
+      --color-blocked-soft: #2A2010;
+      --color-blocked-text: #FCD27A;
+      --color-error: #F87171;
+      --color-error-soft: #2C1515;
+      --color-error-text: #F9A3A3;
+      --color-idle: #6C6C77;
+      --color-idle-soft: #1B1B1F;
+      --color-idle-text: #9B9BA6;
+      --color-bubble: #1E1E23;
+      --color-bubble-fg: #EDEDF0;
+      --color-code-bg: #111114;
+      --color-code-fg: #E2E2E7;
+      --color-inline-code-bg: #202026;
+      --color-hl-keyword: #C99CF0;
+      --color-hl-string: #A5D6A7;
+      --color-hl-number: #F2B880;
+      --color-hl-title: #82B7F5;
+      --color-hl-attr: #7FD0D8;
+      --color-hl-comment: #75808C;
+      --color-hl-meta: #E8A8C8;
+      --color-diff-add-bg: #11261A;
+      --color-diff-add-fg: #A8DCB6;
+      --color-diff-del-bg: #2C1517;
+      --color-diff-del-fg: #EEB0B0;
+      --color-backdrop: rgba(0, 0, 0, 0.56);
+    }
+  }
+}

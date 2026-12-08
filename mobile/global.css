@@ -1,0 +1,31 @@
+/* Uniwind entry. Tokens live in src/theme/tokens.ts; theme.generated.css is made from it. */
+@import "tailwindcss";
+@import "uniwind";
+@import "./src/theme/theme.generated.css";
+
+/* Fonts: each weight is its own bundled family, so set family AND weight together.
+   Never use Tailwind's font-medium/font-semibold/font-bold alone: Android would fake the weight. */
+@utility font-ui {
+  font-family: "Geist-Regular";
+  font-weight: 400;
+}
+@utility font-ui-italic {
+  font-family: "Geist-Italic";
+  font-weight: 400;
+}
+@utility font-ui-medium {
+  font-family: "Geist-Medium";
+  font-weight: 500;
+}
+@utility font-ui-semibold {
+  font-family: "Geist-SemiBold";
+  font-weight: 600;
+}
+@utility font-code {
+  font-family: "GeistMono-Regular";
+  font-weight: 400;
+}
+@utility font-code-medium {
+  font-family: "GeistMono-Medium";
+  font-weight: 500;
+}
