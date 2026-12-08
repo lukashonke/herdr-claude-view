@@ -68,6 +68,8 @@ export interface PromptOption {
   /** Opaque; send it back in `POST /m/t/:id/answer`. */
   id: string;
   label: string;
+  /** The explanation under the label in a question menu, plain text. Absent when there is none. */
+  description?: string;
   /** The option the cursor is on. */
   selected: boolean;
 }
