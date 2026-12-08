@@ -86,6 +86,83 @@ to the page over the WebSocket, which checks the Origin. A message can be at mos
 characters. Slash commands are sent as plain text, without autocomplete, and images are not
 supported.
 
+## Phone app bridge
+
+The same server has a second API under `/m/` for the phone app in `mobile/` (Herdr Chat). The
+contract is `src/protocol.ts`. It gives the app the agents running in Herdr (an inbox), a Claude
+session as display blocks with history paging, the agent's blocked dialog as buttons, and writes:
+send a message, interrupt, press keys, answer the dialog, mark seen.
+
+### Listening and pairing
+
+The server listens on `127.0.0.1` only. To reach it from the phone over Tailscale, start it with
+extra addresses:
+
+```sh
+HERDR_CLAUDE_VIEW_LISTEN=tailscale herdr-claude-view serve   # or: 100.64.0.7,::1
+herdr-claude-view pair            # QR code and herdrchat://pair link for the app
+herdr-claude-view pair --rotate   # a new token: every paired phone must pair again
+```
+
+`tailscale` stands for this machine's Tailscale IPv4. Only `/m/` is served on the extra addresses;
+the page and `/api/` stay on `127.0.0.1`. The server never listens on `0.0.0.0` unless you name it.
+`pair` makes the token on first use. Its link carries the server's address (the first extra
+address, or `--url http://host:port`), the token, and the machine's name.
+
+### Security model
+
+- **One token.** 32 random bytes in `$HERDR_CLAUDE_VIEW_STATE/mobile-token` (mode 0600). Every
+  `/m/` request carries it as `Authorization: Bearer <token>`; the WebSocket sends it in its first
+  frame and is closed if that doesn't arrive within 5 s. It is compared in constant time. A running
+  server sees a rotated token within 5 s and closes the sockets opened with the old one.
+- **No browsers.** Any `/m/` request with an `Origin` header is refused (browsers send one, the app
+  doesn't), so a web page can't use the API even when it can reach the address.
+- **Writes stay narrow.** Writes only go to live terminals that run a coding agent. Sending uses
+  the same gate as the desktop view. Keys are limited to a fixed list (`KeyName`). An answer is
+  pressed only if the same dialog, with the same command and options, is still on the screen.
+  Interrupt works only while the agent is working. Every write is logged to the server log with
+  time, terminal, action and outcome, but never the text.
+- **Write allowlist for development.** With `HERDR_CLAUDE_VIEW_WRITE_ALLOW=t7,my-test` (addresses
+  or names), every write to any other terminal is refused.
+
+### What the bridge reads
+
+- **Inbox.** One `hc events --json` follower for all phones (restarted with backoff when it ends,
+  stopped a minute after the last phone leaves). Bursts are sent at most every 250 ms. `unread`
+  is Herdr's own rule: the terminal's `turn` is above its `herdr.seen` label, and it isn't
+  working. `pinned` is the `herdr.pinned` label. Titles and previews come from the end of the
+  transcript (the last 1 MB at first, then only what was appended).
+- **Sessions.** The same resolution as the desktop view, in every Claude config folder (`~/.claude`,
+  each `~/.claude-*`, and the process's own `$CLAUDE_CONFIG_DIR`). A watched session is kept in
+  memory, once for all phones, and paged backwards by turns. A turn starts at a prompt or a command.
+- **Dialogs.** When the agent is blocked, the screen is read and turned into a `Prompt` only for
+  dialogs known for sure: a permission request ("Do you want to …?"), one single-choice question
+  from AskUserQuestion, and plan approval. Options that open a text field ("Type something else",
+  "Tell Claude what to change") are left out. Several questions, multiple choice and any other
+  dialog give `prompt: null`, and the app shows the screen with a key bar.
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HERDR_CLAUDE_VIEW_PORT` | `7841` | Port on every address. |
+| `HERDR_CLAUDE_VIEW_LISTEN` | (none) | Extra addresses for `/m/`, comma-separated; `tailscale` for the Tailscale IPv4. |
+| `HERDR_CLAUDE_VIEW_STATE` | `~/.local/state/herdr-claude-view` | Hook mappings, the token, the server log. |
+| `HERDR_CLAUDE_VIEW_WRITE_ALLOW` | (none) | Only these terminals (addresses or names) accept writes. |
+
+A development bridge, beside the real server, that can only write to one throwaway terminal:
+
+```sh
+HERDR_CLAUDE_VIEW_PORT=7842 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev HERDR_CLAUDE_VIEW_WRITE_ALLOW=hcv-test \
+  bun src/cli.ts serve
+HERDR_CLAUDE_VIEW_PORT=7842 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts pair
+HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun scripts/mobile-smoke.ts --url http://127.0.0.1:7842
+```
+
+`scripts/mobile-smoke.ts` is a scripted phone: it prints the inbox, watches a session and pages
+its history back to the start. It only reads. To resolve sessions started before the hook wrote
+into the development state folder, link its `terminals` folder to the real one.
+
 ## How it works
 
 - **Finding the session.** On every SessionStart (startup, resume, `/clear`, compaction),
