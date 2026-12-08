@@ -1,0 +1,83 @@
+{
+  "expo": {
+    "name": "Herdr Chat",
+    "slug": "herdr-chat",
+    "version": "0.1.0",
+    "scheme": "herdrchat",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#FBFBFB",
+    "ios": {
+      "bundleIdentifier": "dev.honke.herdrchat",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Herdr Chat uses the camera to scan the pairing QR code.",
+        "NSLocalNetworkUsageDescription": "Herdr Chat connects to the Herdr bridge on your computer over your local network or tailnet.",
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true, "NSAllowsLocalNetworking": true }
+      }
+    },
+    "android": {
+      "package": "dev.honke.herdrchat",
+      "userInterfaceStyle": "automatic",
+      "adaptiveIcon": {
+        "backgroundColor": "#4F46E5",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "softwareKeyboardLayoutMode": "resize",
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/Geist-Regular.ttf",
+            "./assets/fonts/Geist-Italic.ttf",
+            "./assets/fonts/Geist-Medium.ttf",
+            "./assets/fonts/Geist-SemiBold.ttf",
+            "./assets/fonts/GeistMono-Regular.ttf",
+            "./assets/fonts/GeistMono-Medium.ttf"
+          ]
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 120,
+          "resizeMode": "contain",
+          "backgroundColor": "#FBFBFB",
+          "dark": { "image": "./assets/splash-icon.png", "backgroundColor": "#0B0B0C" }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Herdr Chat uses the camera to scan the pairing QR code.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true,
+            "buildArchs": ["arm64-v8a"],
+            "extraProguardRules": "-dontwarn kotlin.MustUseReturnValues"
+          }
+        }
+      ],
+      "expo-image",
+      "./plugins/withAndroidGradleHeap.cjs",
+      "./plugins/withAndroidNdkVersion.cjs",
+      "./plugins/withAndroidWindowDisplayMetrics.cjs",
+      "./plugins/withAndroidTabletOrientation.cjs"
+    ]
+  }
+}
