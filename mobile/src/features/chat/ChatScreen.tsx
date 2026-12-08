@@ -173,6 +173,9 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
                 estimatedItemSize={72}
                 drawDistance={800}
                 initialScrollAtEnd
+                // Rows measure taller or shorter than estimated, and the dialog card can take
+                // height in the same frame: settle on the true end once everything is placed.
+                onReady={() => requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }))}
                 maintainScrollAtEnd={{ animated: false, on: { dataChange: true, itemLayout: true, layout: true } }}
                 maintainScrollAtEndThreshold={0.05}
                 maintainVisibleContentPosition

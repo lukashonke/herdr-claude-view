@@ -10,8 +10,9 @@ These Expo config plugins were copied from the mobile app in T3 Code
   foldables and in split screen.
 - `plugins/withAndroidTabletOrientation.cjs`: allows every orientation on large screens.
 
-The same app was a design reference for the client layer and the wide layout, but no other code
-was copied. Its names, logos and icons are not used anywhere in this app.
+The same app was a design reference for the client layer, the wide layout and the chat feed
+(list settings that keep the reader's place when a row opens or older pages load, and folding a
+finished turn's work behind one line), but no other code was copied. Its names, logos and icons are not used anywhere in this app.
 
 ```
 MIT License
@@ -45,3 +46,8 @@ SOFTWARE.
 ## Icons
 
 lucide (https://lucide.dev) under the ISC license, installed from npm as `lucide-react-native`.
+
+## Markdown and code colors
+
+marked (https://marked.js.org) under the MIT license and highlight.js (https://highlightjs.org)
+under the BSD 3-Clause license, both installed from npm.
