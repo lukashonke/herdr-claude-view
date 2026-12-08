@@ -1,15 +1,41 @@
 // Which Claude session runs in a Herdr terminal. In order: the SessionStart hook's mapping when the
 // hook ran for the Claude process now in the terminal (it follows /clear), else that process's own
-// file in ~/.claude/sessions, else the hook's last mapping, else a guess (the newest transcript in
-// the terminal's project folder).
+// file in <config>/sessions, else the hook's last mapping, else a guess (the newest transcript in
+// the terminal's project folder). A machine can have several Claude config folders (one per
+// account: ~/.claude, ~/.claude-personal, or any $CLAUDE_CONFIG_DIR), so every one is searched.
 
 import { readdirSync, readFileSync, statSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 
 export const STATE_DIR = process.env.HERDR_CLAUDE_VIEW_STATE ?? join(homedir(), ".local/state/herdr-claude-view");
-const CLAUDE = join(homedir(), ".claude");
-const PROJECTS = process.env.HERDR_CLAUDE_VIEW_PROJECTS ?? join(CLAUDE, "projects");
+/** For development: read every transcript from this one folder instead. */
+const PROJECTS = process.env.HERDR_CLAUDE_VIEW_PROJECTS;
+
+const isDir = (p: string) => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+let dirsCache: { at: number; dirs: string[] } | null = null;
+
+/** Claude Code's config folders: ~/.claude, every ~/.claude-*, and this process's $CLAUDE_CONFIG_DIR. */
+export function claudeDirs(home = homedir(), extra = process.env.CLAUDE_CONFIG_DIR): string[] {
+  const cached = home === homedir() && dirsCache && Date.now() - dirsCache.at < 10_000;
+  if (cached) return dirsCache!.dirs;
+  let names: string[] = [];
+  try {
+    names = readdirSync(home).filter((n) => /^\.claude(-.+)?$/.test(n));
+  } catch {}
+  const dirs = [...new Set([...names.sort().map((n) => join(home, n)), ...(extra ? [extra] : [])])].filter(isDir);
+  if (home === homedir()) dirsCache = { at: Date.now(), dirs };
+  return dirs;
+}
+
+const projectsOf = (dir: string) => PROJECTS ?? join(dir, "projects");
 
 export const validTerminal = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id);
 
@@ -43,16 +69,38 @@ export function mapping(terminal: string): Session | null {
   }
 }
 
-/** The session a running Claude Code process reports in ~/.claude/sessions/<pid>.json. */
-function liveSession(pid: number): Session | null {
-  try {
-    const s = JSON.parse(readFileSync(join(CLAUDE, "sessions", `${pid}.json`), "utf8"));
-    if (typeof s.sessionId !== "string" || typeof s.cwd !== "string") return null;
-    const path = join(PROJECTS, projectSlug(s.cwd), `${s.sessionId}.jsonl`);
-    return { path, sessionId: s.sessionId, cwd: s.cwd, guess: false, at: Number(s.startedAt) || 0 };
-  } catch {
-    return null;
+/** The session a running Claude Code process reports in <config>/sessions/<pid>.json. */
+export function liveSession(pid: number, dirs = claudeDirs()): Session | null {
+  // The process's own folder when its environment can be read: a stale file of an ended process
+  // that had the same pid can sit in another folder.
+  const own = processConfigDir(pid);
+  for (const dir of own ? [own] : dirs) {
+    try {
+      const s = JSON.parse(readFileSync(join(dir, "sessions", `${pid}.json`), "utf8"));
+      if (typeof s.sessionId !== "string" || typeof s.cwd !== "string") continue;
+      const path = join(projectsOf(dir), projectSlug(s.cwd), `${s.sessionId}.jsonl`);
+      return { path, sessionId: s.sessionId, cwd: s.cwd, guess: false, at: Number(s.startedAt) || 0 };
+    } catch {}
   }
+  return null;
+}
+
+const envDirs = new Map<number, string | null>();
+
+/** A running process's Claude config folder: its $CLAUDE_CONFIG_DIR, else ~/.claude. Null when its
+ *  environment can't be read. Read once per pid. */
+function processConfigDir(pid: number): string | null {
+  if (envDirs.has(pid)) return envDirs.get(pid)!;
+  let dir: string | null = null;
+  try {
+    // `ps e` prints a process's environment after its command line (same user only).
+    const p = Bun.spawnSync(["ps", "eww", "-p", String(pid), "-o", "command="]);
+    const out = p.stdout.toString();
+    if (p.exitCode === 0 && out.trim()) dir = out.match(/(?:^|\s)CLAUDE_CONFIG_DIR=(\S+)/)?.[1] ?? join(homedir(), ".claude");
+  } catch {}
+  if (envDirs.size > 500) envDirs.clear();
+  envDirs.set(pid, dir);
+  return dir;
 }
 
 export function pickSession(terminal: string, info: TerminalInfo | null, current: Session | null): Session | null {
@@ -69,20 +117,20 @@ export function pickSession(terminal: string, info: TerminalInfo | null, current
 /** Claude Code's project folder name: the cwd with every non-alphanumeric character as "-". */
 export const projectSlug = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, "-");
 
-export function newestTranscript(cwd: string): Session | null {
-  const dir = join(PROJECTS, projectSlug(cwd));
-  let best: { path: string; mtime: number } | null = null;
-  try {
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith(".jsonl")) continue;
-      const path = join(dir, f);
-      const mtime = statSync(path).mtimeMs;
-      if (!best || mtime > best.mtime) best = { path, mtime };
-    }
-  } catch {
-    return null;
+export function newestTranscript(cwd: string, dirs = claudeDirs()): Session | null {
+  let best: { path: string; mtime: number; dir: string } | null = null;
+  for (const dir of PROJECTS ? [PROJECTS] : dirs.map(projectsOf)) {
+    const folder = join(dir, projectSlug(cwd));
+    try {
+      for (const f of readdirSync(folder)) {
+        if (!f.endsWith(".jsonl")) continue;
+        const path = join(folder, f);
+        const mtime = statSync(path).mtimeMs;
+        if (!best || mtime > best.mtime) best = { path, mtime, dir: folder };
+      }
+    } catch {}
   }
-  return best && { path: best.path, sessionId: best.path.slice(dir.length + 1, -6), cwd, guess: true };
+  return best && { path: best.path, sessionId: best.path.slice(best.dir.length + 1, -6), cwd, guess: true };
 }
 
 async function hc(args: string[]): Promise<any> {
