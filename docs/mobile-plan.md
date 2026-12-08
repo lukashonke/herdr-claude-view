@@ -159,3 +159,36 @@ no layout jumps when rows fold. `mobile/DESIGN.md` records the tokens and rules 
 | 2b | inbox agent | Inbox, search, swipe, wide layout | all of "Inbox" above works in demo mode, phone and tablet AVD, with screenshots |
 | 3 | integration agent | App against the real bridge end to end; fix what breaks; release APK | pairing, inbox, chat, send, answer and interrupt verified on the emulator against a throwaway Claude terminal; `mobile/` builds a standalone APK |
 | 4 | reviewer + fixer | Independent review of the branch (security of `/m/`, correctness, UI polish) and fixes | no open major findings |
+
+## Bridge behavior the app must handle (from the bridge agent, phase 1a done)
+
+- **Emulator**: `adb reverse tcp:<port> tcp:<port>` and connect to `http://127.0.0.1:<port>`.
+  `10.0.2.2` is refused (Host must be a listen address). Never set an Origin on the WebSocket
+  yourself; React Native's own `http://<host>:<port>` is what the bridge accepts.
+- **Denied socket**: a `denied` frame, then close code 4001. Don't reconnect in a loop on 4001:
+  show "pairing no longer valid" and offer to pair again.
+- The first `agents` frame takes about 1 s on a cold bridge: show a skeleton, not "no agents".
+- **Turns**: a turn starts at a `user` block (including messages from other agents) or a `command` block.
+- A page can begin with a `result` op whose tool block is on the previous page: ignore results
+  that can't be attached.
+- **History cursors** live in memory per session generation. `history` answers 409 "The session
+  changed" after a bridge restart, `/clear`, a rewind, or 2 minutes with nobody watching: send
+  `watch` again and take the reset batch.
+- **Unavailable**: agents that aren't Claude Code, or have no session, answer `unavailable`.
+  Use the Screen view with keys for those (`chat: false` in the inbox says so up front).
+- **Answering a dialog**: option ids are `N.<fingerprint>` over the title, detail and labels. A
+  stale answer gets 409 "The dialog changed": show the reason and wait for the next `meta`. The
+  bridge presses the option's digit after herdr's ~3 s quiet wait, so disable the buttons and
+  show progress until the next `meta` arrives.
+- Recognized dialogs: permission requests, one single-choice question, plan approval. Options
+  can carry `description`. Everything else is `prompt: null`: show the Screen fallback.
+- **Interrupt** answers 409 unless the agent is working. After an interrupt, Claude Code puts the
+  interrupted prompt back into its input box, so the gate closes with "There's text in Claude's
+  input box". Offer "Clear the draft" (keys `esc`, `esc`) ONLY when the gate reports a draft:
+  on an empty box double Esc opens Claude's rewind menu.
+- **Unread**: `POST /m/t/:id/seen` when a chat is opened and when new content arrives while it
+  is open and the app is in the foreground.
+- Dev bridge: `HERDR_CLAUDE_VIEW_PORT=7843 HERDR_CLAUDE_VIEW_STATE=<scratch> HERDR_CLAUDE_VIEW_WRITE_ALLOW=<test terminal> bun src/cli.ts serve`,
+  then `... bun src/cli.ts pair --url` for the link. To resolve older sessions, link
+  `<scratch>/terminals` to `~/.local/state/herdr-claude-view/terminals`. `scripts/mobile-smoke.ts`
+  is a scripted phone for checking a bridge.
