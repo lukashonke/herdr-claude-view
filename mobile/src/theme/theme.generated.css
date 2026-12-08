@@ -36,6 +36,8 @@
       --color-border: #E4E4E8;
       --color-border-strong: #D2D2D8;
       --color-separator: #ECECEF;
+      --color-control: #FFFFFF;
+      --color-thumb: #FFFFFF;
       --color-fg: #1B1B20;
       --color-fg-muted: #5F5F6B;
       --color-fg-subtle: #8A8A95;
@@ -85,6 +87,8 @@
       --color-border: #222227;
       --color-border-strong: #303037;
       --color-separator: #1C1C21;
+      --color-control: #2E2E35;
+      --color-thumb: #E6E6EA;
       --color-fg: #EDEDF0;
       --color-fg-muted: #9B9BA6;
       --color-fg-subtle: #6C6C77;

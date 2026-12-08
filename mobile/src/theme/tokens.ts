@@ -20,6 +20,10 @@ export interface Palette {
   "border-strong": string;
   /** Hairlines between list rows. */
   separator: string;
+  /** The selected segment of a segmented control (sits on surface-2). */
+  control: string;
+  /** Switch thumb. */
+  thumb: string;
 
   fg: string;
   "fg-muted": string;
@@ -87,6 +91,8 @@ const light: Palette = {
   border: "#E4E4E8",
   "border-strong": "#D2D2D8",
   separator: "#ECECEF",
+  control: "#FFFFFF",
+  thumb: "#FFFFFF",
 
   fg: "#1B1B20",
   "fg-muted": "#5F5F6B",
@@ -143,6 +149,8 @@ const dark: Palette = {
   border: "#222227",
   "border-strong": "#303037",
   separator: "#1C1C21",
+  control: "#2E2E35",
+  thumb: "#E6E6EA",
 
   fg: "#EDEDF0",
   "fg-muted": "#9B9BA6",
