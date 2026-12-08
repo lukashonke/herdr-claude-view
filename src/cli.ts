@@ -100,7 +100,10 @@ function pair(args: string[]) {
   }
   const name = hostname().replace(/\.local$/, "");
   const link = `herdrchat://pair?url=${encodeURIComponent(base)}&token=${encodeURIComponent(token)}&name=${encodeURIComponent(name)}`;
-  console.log(renderUnicodeCompact(link, { border: 2 }));
+  // The blocks are the code's light modules. Paint them white on black, so the code reads the right
+  // way round on a light terminal theme too (a camera may not read an inverted code).
+  const qr = renderUnicodeCompact(link, { border: 2 });
+  console.log(process.stdout.isTTY ? qr.split("\n").map((l) => `\x1b[97;40m${l}\x1b[0m`).join("\n") : qr);
   console.log(link);
   console.log();
   if (rotate) console.log("New token: phones paired before must pair again. A running server picks it up within 5 s.");

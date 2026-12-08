@@ -187,7 +187,7 @@ describe("the /m/ server", () => {
 
   test("send also reaches terminals without Claude: allowlist first, then herdr's guards", async () => {
     const send = (id: string) =>
-      fetch(`http://${base}/m/t/${id}/send`, { method: "POST", headers: auth, body: JSON.stringify({ text: "echo hello" }) }).then(async (r) => [r.status, await r.json()]);
+      fetch(`http://${base}/m/t/${id}/send`, { method: "POST", headers: auth, body: JSON.stringify({ text: "echo hello" }) }).then(async (r) => [r.status, (await r.json()) as { ok: boolean; reason?: string }] as const);
     expect(await send("hcv-test-nowhere-shell")).toEqual([403, { ok: false, reason: "writes to this terminal are not allowed here" }]);
     // Blocked by its own report: refused before anything is typed.
     expect(await send("hcv-test-nowhere-codex")).toEqual([409, { ok: false, reason: "The program is waiting for an answer in the terminal" }]);
