@@ -1,0 +1,162 @@
+// The contract between the bridge (this server's /m/ API) and the mobile app (mobile/).
+// TYPES ONLY: the mobile app imports this file with `import type`, so nothing here may exist at
+// run time (no consts, no enums, no functions). Change it in one commit with both sides.
+//
+// Transport
+//   HTTP   every /m/ request carries `Authorization: Bearer <pairing token>`.
+//   WS     GET /m/ws, then the first client frame must be `auth` within 5 s.
+//   Both refuse any request that carries an `Origin` header: browsers send one, the app doesn't.
+//   Frames are JSON text, one message per frame.
+
+import type { Op } from "./parse.ts";
+
+export type { Block, Op, Tone } from "./parse.ts";
+
+export type ProtocolVersion = 1;
+
+// ------------------------------------------------------------------ agents (the inbox)
+
+export type AgentState = "idle" | "working" | "done" | "blocked" | "error" | "unknown";
+
+/** Why a blocked agent waits, when herdr-core knows. */
+export type BlockKind = "permission" | "question" | "auth" | null;
+
+/** One live terminal that runs a coding agent, as the inbox shows it. */
+export interface AgentSummary {
+  /** herdr-core address on the bridge's machine, such as "t7". The id in every other call. */
+  terminal: string;
+  /** herdr-core's program key: "claude-code", "codex", … */
+  program: string;
+  /** True when the chat view works for it (Claude Code with a transcript). Else: screen view only. */
+  chat: boolean;
+  /** Best name for a row: session title, else tab name, else the folder name. Never empty. */
+  title: string;
+  space: string | null;
+  tab: string | null;
+  cwd: string | null;
+  state: AgentState;
+  kind: BlockKind;
+  /** herdr-core's one-line status message, when it has one. */
+  msg: string | null;
+  /** When `state` last changed, ms since the epoch. 0 when unknown. */
+  since: number;
+  /** The terminal that started this one (a helper agent), or null. */
+  parent: string | null;
+  /** Finished or blocked since the person last looked (herdr's own "seen" label, shared with the desktop). */
+  unread: boolean;
+  pinned: boolean;
+  /** The start of the agent's last reply, plain text, at most 160 characters. Null when unknown. */
+  preview: string | null;
+}
+
+// ------------------------------------------------------------------ a session (the chat)
+
+/** Whether a message can be typed into the terminal now. Same rules as the desktop view. */
+export type Gate = { ok: true; working: boolean } | { ok: false; reason: string };
+
+/** A blocked agent's dialog, read off the terminal screen, as buttons. */
+export interface Prompt {
+  kind: BlockKind;
+  /** The question or the permission request, plain text. */
+  title: string;
+  /** What it is about (the command, the file, the plan), plain text, may be long. "" when none. */
+  detail: string;
+  options: PromptOption[];
+}
+
+export interface PromptOption {
+  /** Opaque; send it back in `POST /m/t/:id/answer`. */
+  id: string;
+  label: string;
+  /** The option the cursor is on. */
+  selected: boolean;
+}
+
+export interface SessionMeta {
+  title: string;
+  state: AgentState;
+  input: Gate;
+  /** Set only while the agent is blocked AND its dialog could be read for sure. When the agent is
+   *  blocked and this is null, the app shows the raw screen with a key bar instead. */
+  prompt: Prompt | null;
+}
+
+/** A page of display ops. Ops are in transcript order; a `result` op follows its tool block. */
+export interface OpsPage {
+  ops: Op[];
+  /** Pass as `before` to get the turns before this page; null when this page starts the session. */
+  earlier: string | null;
+}
+
+// ------------------------------------------------------------------ WebSocket frames
+
+export type ClientFrame =
+  | { type: "auth"; token: string; client: { name: string; version: string } }
+  /** Start the live feed of one terminal's session. `turns`: how many of the latest turns to send first (default 20). */
+  | { type: "watch"; terminal: string; turns?: number }
+  | { type: "unwatch"; terminal: string }
+  | { type: "ping" };
+
+export type ServerFrame =
+  | { type: "hello"; protocol: ProtocolVersion; machine: string; server: string }
+  /** Sent instead of `hello`; the socket closes after it. */
+  | { type: "denied"; reason: string }
+  /** The whole inbox. Sent after `hello` and again whenever anything in it changes. */
+  | { type: "agents"; agents: AgentSummary[] }
+  /** A watched terminal's session was found or changed (/clear, resume). The app drops what it has. */
+  | { type: "session"; terminal: string; sessionId: string; cwd: string; guess: boolean }
+  /** Blocks to add at the end. `reset`: drop what the app has for this terminal first; then
+   *  `earlier` is the history cursor (see OpsPage). */
+  | { type: "ops"; terminal: string; reset: boolean; ops: Op[]; earlier?: string | null }
+  | { type: "meta"; terminal: string; meta: SessionMeta }
+  /** A watched terminal has no Claude session that can be shown, and why. */
+  | { type: "unavailable"; terminal: string; reason: string }
+  | { type: "pong" };
+
+// ------------------------------------------------------------------ HTTP
+// GET  /m/health                              -> Health
+// GET  /m/t/:id/history?before=<c>&turns=<n>  -> OpsPage
+// GET  /m/t/:id/screen                        -> Screen
+// POST /m/t/:id/send       SendBody           -> Gate        (409 when not ok)
+// POST /m/t/:id/interrupt                     -> ActionResult
+// POST /m/t/:id/answer     AnswerBody         -> ActionResult
+// POST /m/t/:id/keys       KeysBody           -> ActionResult
+// POST /m/t/:id/seen                          -> ActionResult
+// Errors: a JSON `{ ok: false, reason }` body with a 4xx/5xx status.
+
+export interface Health {
+  ok: true;
+  protocol: ProtocolVersion;
+  machine: string;
+  server: string;
+}
+
+/** The terminal's visible screen as plain text, for agents without a chat view and for dialogs
+ *  that could not be read as a Prompt. */
+export interface Screen {
+  text: string;
+  cols: number;
+  rows: number;
+}
+
+export interface SendBody {
+  text: string;
+}
+
+export interface AnswerBody {
+  /** A PromptOption.id from the latest `meta`. */
+  option: string;
+}
+
+/** Named keys herdr-core understands. The bridge accepts only this list. */
+export type KeyName = "enter" | "esc" | "tab" | "shift+tab" | "up" | "down" | "left" | "right" | "space" | "backspace" | "ctrl+c" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "y" | "n";
+
+export interface KeysBody {
+  keys: KeyName[];
+}
+
+export type ActionResult = { ok: true } | { ok: false; reason: string };
+
+// ------------------------------------------------------------------ pairing
+// `herdr-claude-view pair` prints a QR code and this link:
+//   herdrchat://pair?url=<percent-encoded base url, e.g. http://100.76.1.2:7841>&token=<token>&name=<machine>

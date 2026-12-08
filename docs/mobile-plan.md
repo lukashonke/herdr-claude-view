@@ -1,0 +1,161 @@
+# Herdr Chat: a T3-style phone app for Herdr agents
+
+Plan for the `mobile-app` branch. Written 2026-12-08. Delete this file once the work is merged and
+the README covers it.
+
+## Goal
+
+A phone app (Android first, iOS from the same code) that shows the coding agents running in Herdr
+as a chat, the way the desktop ⌘I view does, with the visual quality of the T3 Code mobile app.
+What the official Herdr phone app lacks and this one must have: a chat view of Claude Code
+sessions, buttons for a blocked agent's dialog, and a polished UI.
+
+The owner's phone is a Samsung Galaxy Z Fold (a foldable): the app must look right both on a
+narrow phone screen and on a wide, nearly square unfolded screen.
+
+## Shape
+
+```
+phone app (mobile/, Expo)  ──HTTP + WebSocket, bearer token, over Tailscale──▶  bridge (src/, Bun)
+                                                                                  ├─ hc (herdr-core): agents, status, events, send, keys
+                                                                                  └─ Claude Code transcripts (~/.claude*/projects/**.jsonl)
+```
+
+- **Bridge**: this repo's existing server grows a second API under `/m/` for the phone. The desktop
+  page and its `/api/` routes stay exactly as they are (same Host/Origin/token rules).
+- **App**: a new Expo app in `mobile/`. It talks only to the bridge. It never speaks SSH or
+  herdr-core's protocol itself.
+- **Contract**: `src/protocol.ts` (types only). Both sides import it. It is the source of truth;
+  change it only in a commit that updates both sides, and tell the orchestrator.
+
+## Hard rules for everyone working on this
+
+1. **Never type into, press keys in, interrupt, kill or rename the owner's real terminals.** His
+   Herdr runs real work, some of it for his employer. Reading (`hc ls`, `hc get`, `hc read`,
+   `hc events`) is fine. For anything that writes, start your own throwaway terminal in a temp
+   folder (`hc run --bg --no-notify --name hcv-test-<you> -- claude` or a plain shell), use only
+   that, and kill and remove it when you are done.
+2. **Dev bridges run on their own port and state**, never on 7841 (the owner's live ⌘I server):
+   `HERDR_CLAUDE_VIEW_PORT=7842` (bridge agent) or `7843` (app agents), bound to `127.0.0.1` only,
+   with `HERDR_CLAUDE_VIEW_WRITE_ALLOW=<your test terminal>` so write calls for any other terminal
+   are refused. Stop it when you are done.
+3. **No real session content in the repo.** Fixtures, tests, screenshots and docs use invented
+   data only (`test/fixtures/demo.jsonl` is the model). Screenshots of real sessions may be taken
+   for checking but stay in the scratchpad.
+4. **Disk is tight (about 22 GB free).** No iOS build, no extra system images, no second copy of
+   node_modules. Check `df -h ~` before a native build; if under 8 GB free, stop and report.
+5. **Commit your own work only**, in small commits, on branch `mobile-app` in this worktree. Other
+   agents work here at the same time in other folders. Never `git add -A`; add your paths. Never
+   push. End commit messages with the attribution lines the orchestrator gives you.
+6. Nothing may use the names, logos or icons of T3 (their trademark policy). T3's code is MIT:
+   copying a pattern or a small piece is fine; add it to `mobile/NOTICE.md` when you do.
+7. Use Context7 (or the package's own docs) before using a library API you are not sure of.
+
+## The bridge (`src/`)
+
+Listening
+- Default stays `127.0.0.1` only. `HERDR_CLAUDE_VIEW_LISTEN` adds addresses (comma-separated);
+  the word `tailscale` means this machine's Tailscale IPv4. Never `0.0.0.0` unless asked by name.
+- `/api/*` and the page keep their Host and Origin checks on every address.
+- `/m/*` needs the pairing token (constant-time compare) and refuses requests with an `Origin`
+  header. The token is 32 random bytes, kept in `$STATE/mobile-token` (mode 0600), made on first use.
+- `herdr-claude-view pair` prints the pairing link and a QR code in the terminal; `pair --rotate`
+  makes a new token (open sockets with the old one are closed).
+
+Inbox (`agents` frame)
+- One shared `hc events --json` follower (restart with backoff if it ends), plus `hc ls`/`hc get`
+  for the snapshot. No per-client polling. Coalesce bursts (send at most every ~250 ms).
+- Lists live terminals that run a coding agent (status.app set), newest need first is the app's job.
+- `unread`/`pinned` come from herdr's own labels (`herdr.seen`, `herdr.pinned`; find the exact
+  semantics in `hc schema` and in ~/adhoc-projects/herdr-ios, which implements the same rule).
+- `preview` and `title` come from the transcript when one resolves; keep a small cache keyed by
+  transcript path + mtime so the inbox doesn't re-read big files.
+
+Sessions (`watch`)
+- Same resolution as today (`src/resolve.ts`), fixed to look in **every** Claude config folder:
+  `~/.claude` and `~/.claude-*` (the owner has `~/.claude-personal`), and `$CLAUDE_CONFIG_DIR` of
+  the process if it can be read. The hook's mapping still wins.
+- Send the last N turns first (`turns`, default 20) with an `earlier` cursor, then live ops.
+  `GET /m/t/:id/history` pages backwards. A turn starts at a human prompt.
+- `meta` carries the send gate (existing `src/input.ts` rules, unchanged) and, when the agent is
+  blocked, a `Prompt` read off the screen: only when the dialog is recognized for sure (Claude
+  Code's permission dialog, its question menu, plan approval). Anything else: `prompt: null`, and
+  the app falls back to the raw screen plus keys. Study how herdr-ios reads dialogs
+  (`~/adhoc-projects/herdr-ios`, look for the blocked/dialog parsing) before writing this.
+  Unit-test the parser on invented screens.
+- `answer` re-reads the screen, checks the same dialog is still there with the same options, then
+  presses the keys for that option. If anything differs: refuse with a reason.
+
+Writes
+- `send` (existing rules), `interrupt` (`hc interrupt`), `keys` (allowlist in `KeyName`),
+  `answer`, `seen`. All refuse terminals outside `HERDR_CLAUDE_VIEW_WRITE_ALLOW` when it is set.
+- Every write is logged to the server log with time, terminal and action (not the text).
+
+Tests: `bun test` covers auth (token, Origin, wrong address), the prompt parser, paging, the
+config-folder search, and the write allowlist. `bun run typecheck` stays clean.
+
+## The app (`mobile/`)
+
+Stack (confirm current versions with Context7; these follow what T3 ships)
+- Expo (latest SDK, New Architecture, dev client; no Expo Go), TypeScript strict.
+- Expo Router or React Navigation native-stack. Uniwind (Tailwind v4 for RN) for styling, with
+  design tokens as CSS variables; light and dark themes; Material You accent on Android if cheap.
+- `@legendapp/list` for the feed, `react-native-keyboard-controller` for the sticky composer,
+  Reanimated + Gesture Handler, `expo-haptics`, `expo-secure-store` (token), `expo-camera` (QR).
+- Markdown: a native renderer if one handles tables, code blocks and streaming-free static text
+  well (T3 uses a fork of `react-native-enriched-markdown`); else a JS renderer. Tables are a
+  must: Claude writes many. Code blocks: horizontal scroll, copy button, syntax colors.
+- State: something small (zustand or plain stores). No Effect.
+- Android package `dev.honke.herdrchat`, name "Herdr Chat", URL scheme `herdrchat`.
+
+Screens
+1. **Pair** (first run, and Settings → Machines): scan the QR, or paste the link. Stores URL +
+   token per machine in secure storage. Shows connection state and errors plainly.
+2. **Inbox**: agents grouped *Needs you* (blocked, error) / *Done* (unread done) / *Working* /
+   *Idle*, like the official app. Row: program icon, title, space · tab, status line or preview,
+   relative time, unread dot. Helper agents nest under their parent. Swipe to mark read; pull to
+   refresh; search. A connection banner when offline, with automatic reconnect (backoff, and at
+   once when the app comes to the foreground).
+3. **Chat**: the session as turns.
+   - User prompt: bubble. Assistant text: full-width markdown.
+   - Consecutive tool calls fold into one group row with a summary ("Read 4 files, ran 2
+     commands"); it opens to one line per call; a call opens to its input and result. Failed
+     calls are tinted. The live group shimmers while the agent works.
+   - A finished turn's work folds behind "Worked for 5m 18s · 12 steps"; the final reply stays open.
+   - Thinking rows, notices (compaction, errors), slash commands.
+   - "Show earlier" pages history. Opens at the bottom; stays at the bottom only if already there;
+     a jump-to-bottom button otherwise.
+   - Header: title, state chip, and a button to the Screen view.
+   - **Composer**: grows to 6 lines; send; while working the send button queues (label says so)
+     and a stop button interrupts (with a confirm). When the gate is closed, the field is off
+     and the reason shows.
+   - **Blocked**: a card above the composer with the prompt's title, detail and option buttons.
+     If `prompt` is null: "Claude is waiting in the terminal" with a button to the Screen view.
+4. **Screen**: the terminal's screen as monospace text (pinch or buttons to zoom, both scroll
+   directions), refreshed every second while open, with a key bar (esc, enter, arrows, tab, 1-3,
+   y/n, ^C). This is also the whole view for agents where `chat` is false.
+5. **Settings**: machines, theme (system/light/dark), text size, haptics, about.
+
+Wide screens (unfolded Fold, tablets): at ≥ 700 dp wide, inbox on the left and chat on the right.
+
+Demo mode: with no machine paired, "Try the demo" runs the whole app on bundled invented data
+(a fake connection that implements the same client interface). This is also how screens are
+developed and screenshotted without the real bridge, and how the two sides are built in parallel.
+
+Design: study, don't copy wholesale. Reference: `~/adhoc-projects/t3code/apps/mobile`
+(`global.css` tokens, `src/components/ui/*`, `src/features/home/HomeScreen.tsx`,
+`src/features/threads/thread-work-log.tsx`, `ThreadComposer.tsx`, `ComposerSurface.tsx`,
+`PendingApprovalCard.tsx`) and the desktop page here (`web/style.css`) for how Claude's blocks
+are presented. Calm, dense, typographic; one accent color; real dark theme; 44 dp touch targets;
+no layout jumps when rows fold. `mobile/DESIGN.md` records the tokens and rules everyone follows.
+
+## Phases
+
+| # | Who | What | Done when |
+|---|-----|------|-----------|
+| 1a | bridge agent | Everything under "The bridge" | tests + typecheck green; a scripted WS client shows agents, a watched session, and a send/answer/interrupt round trip on a throwaway terminal |
+| 1b | app foundation agent | Toolchain, Expo scaffold, design system, navigation shell, client + demo connection, Pair and Settings screens, phone AVD | debug build runs on the emulator; demo mode shows a placeholder inbox; screenshots; `mobile/README.md` says how to build and run |
+| 2a | chat agent | Chat + Screen screens, composer, blocked card | all of "Chat" and "Screen" above work in demo mode on the phone AVD, with screenshots |
+| 2b | inbox agent | Inbox, search, swipe, wide layout | all of "Inbox" above works in demo mode, phone and tablet AVD, with screenshots |
+| 3 | integration agent | App against the real bridge end to end; fix what breaks; release APK | pairing, inbox, chat, send, answer and interrupt verified on the emulator against a throwaway Claude terminal; `mobile/` builds a standalone APK |
+| 4 | reviewer + fixer | Independent review of the branch (security of `/m/`, correctness, UI polish) and fixes | no open major findings |
