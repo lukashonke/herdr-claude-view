@@ -30,13 +30,13 @@ export function ConnectionBanner({ className }: { className?: string }) {
       />
     );
   if (status.kind === "connecting" && status.attempt > 0)
-    return <Banner className={className} tone="neutral" icon={Icons.RefreshCw} title="Reconnecting…" message={`Attempt ${status.attempt + 1}`} />;
+    return <Banner className={className} tone="neutral" icon={Icons.RefreshCw} title="Reconnecting…" message={`Attempt ${status.attempt + 1}. The list may be out of date.`} />;
   if (status.kind === "denied")
     return (
       <Banner
         className={className}
         tone="error"
-        title="This computer refused the app"
+        title="Pairing no longer valid"
         message={status.reason}
         action={{ label: "Pair again", onPress: () => router.push(routes.pair) }}
       />

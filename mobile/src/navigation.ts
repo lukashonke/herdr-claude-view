@@ -16,11 +16,13 @@ export const routes = {
 
 /**
  * Open an agent from the inbox. Narrow: push the chat (back returns to the inbox). Wide: the
- * inbox stays on the left, so replace the detail pane instead of stacking chats.
+ * inbox stays on the left; the first pick pushes over the empty detail pane, later picks
+ * (`replace`: something is selected) replace it instead of stacking chats. The stack thus stays
+ * [inbox, agent], so folding the phone back to narrow leaves Back returning to the inbox.
  */
-export function openAgent(terminal: string, opts: { wide: boolean; chat: boolean }) {
+export function openAgent(terminal: string, opts: { wide: boolean; chat: boolean; replace?: boolean }) {
   const href = opts.chat ? routes.chat(terminal) : routes.screen(terminal);
-  if (opts.wide) router.replace(href);
+  if (opts.wide && (opts.replace ?? true)) router.replace(href);
   else router.push(href);
 }
 
