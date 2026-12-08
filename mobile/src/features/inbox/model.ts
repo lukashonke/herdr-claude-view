@@ -1,0 +1,299 @@
+// The inbox as data: which section an agent belongs to, how rows are ordered and nested, what a
+// row's status line says, and what a search matches. No React Native here, so vitest covers it.
+//
+// Sections follow herdr's attention rules (herdr-ios AttentionTracker.display): blocked and error
+// need you; a finished agent nobody has looked at yet is Done (herdr counts an unseen idle the
+// same way); working is Working; the rest is Idle.
+//
+// Helpers (agents with a `parent`) nest under their parent. A parent and its helpers form a
+// family that sits in the section of its most urgent member, so a blocked helper pulls its family
+// into "Needs you" instead of hiding in "Working" under a busy parent. A helper whose parent is
+// not in the list (gone, or filtered out) stands alone.
+import type { AgentState, AgentSummary, BlockKind } from "@/client/protocol";
+
+export type SectionId = "needs" | "done" | "working" | "idle";
+
+export const SECTION_TITLE: Readonly<Record<SectionId, string>> = {
+  needs: "Needs you",
+  done: "Done",
+  working: "Working",
+  idle: "Idle",
+};
+
+const ORDER: readonly SectionId[] = ["needs", "done", "working", "idle"];
+const RANK: Readonly<Record<SectionId, number>> = { needs: 0, done: 1, working: 2, idle: 3 };
+
+export function sectionOf(a: Pick<AgentSummary, "state" | "unread">): SectionId {
+  switch (a.state) {
+    case "blocked":
+    case "error":
+      return "needs";
+    case "working":
+      return "working";
+    case "done":
+    case "idle":
+      return a.unread ? "done" : "idle";
+    default:
+      return "idle";
+  }
+}
+
+export const needsYou = (a: Pick<AgentSummary, "state">) => a.state === "blocked" || a.state === "error";
+
+// ------------------------------------------------------------------ status line
+
+const KIND_LABEL: Record<NonNullable<BlockKind>, string> = {
+  permission: "Needs permission",
+  question: "Has a question",
+  auth: "Needs sign-in",
+};
+
+export interface StatusLine {
+  /** A short label in the state's color before the text ("Needs permission"), or null. */
+  lead: string | null;
+  leadTone: "blocked" | "error" | null;
+  /** The rest of the line, or null. */
+  text: string | null;
+}
+
+/** What the row's third line says: for blocked the reason and herdr's message, for working the
+ *  message, otherwise the start of the last reply. */
+export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "preview">): StatusLine {
+  const msg = a.msg?.trim() || null;
+  const preview = a.preview?.trim() || null;
+  if (a.state === "blocked") return { lead: a.kind ? KIND_LABEL[a.kind] : "Needs you", leadTone: "blocked", text: msg };
+  if (a.state === "error") return { lead: "Error", leadTone: "error", text: msg ?? preview };
+  if (a.state === "working") return { lead: null, leadTone: null, text: msg ?? "Working…" };
+  if (a.state === "unknown") return { lead: null, leadTone: null, text: preview ?? msg ?? "Status unknown" };
+  return { lead: null, leadTone: null, text: preview ?? msg ?? (a.state === "done" ? "Finished" : "No reply yet") };
+}
+
+/** "shop · api", or null when the agent has neither. */
+export function placeLine(a: Pick<AgentSummary, "space" | "tab">): string | null {
+  const parts = [a.space, a.tab].filter((p): p is string => !!p && p.trim() !== "");
+  return parts.length ? parts.join(" · ") : null;
+}
+
+// ------------------------------------------------------------------ summary
+
+/** The app bar's one-liner: "2 need you · 3 working". */
+export function summaryLine(agents: readonly Pick<AgentSummary, "state" | "unread">[]): string {
+  let needs = 0;
+  let working = 0;
+  let done = 0;
+  for (const a of agents) {
+    const s = sectionOf(a);
+    if (s === "needs") needs++;
+    else if (s === "working") working++;
+    else if (s === "done") done++;
+  }
+  const parts: string[] = [];
+  if (needs) parts.push(`${needs} ${needs === 1 ? "needs" : "need"} you`);
+  if (done) parts.push(`${done} done`);
+  if (working) parts.push(`${working} working`);
+  if (parts.length) return parts.join(" · ");
+  if (agents.length === 0) return "No agents";
+  return agents.length === 1 ? "1 agent, idle" : `${agents.length} agents, all idle`;
+}
+
+// ------------------------------------------------------------------ search
+
+export type Range = readonly [start: number, end: number];
+
+export interface SearchMatch {
+  title: Range[];
+  /** Ranges in placeLine(agent). */
+  place: Range[];
+  /** Ranges in the cwd; non-empty only when the cwd matched. */
+  cwd: Range[];
+}
+
+export function searchTokens(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** Every occurrence of every token in `text`, merged and sorted. */
+export function findRanges(text: string, tokens: readonly string[]): Range[] {
+  const hay = text.toLowerCase();
+  const found: [number, number][] = [];
+  for (const t of tokens) {
+    for (let i = hay.indexOf(t); i !== -1; i = hay.indexOf(t, i + t.length)) found.push([i, i + t.length]);
+  }
+  found.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const r of found) {
+    const last = merged[merged.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else merged.push([r[0], r[1]]);
+  }
+  return merged;
+}
+
+/** Null unless every token appears in the title, space, tab or cwd. */
+export function matchAgent(a: AgentSummary, tokens: readonly string[]): SearchMatch | null {
+  if (tokens.length === 0) return null;
+  const place = placeLine(a) ?? "";
+  const cwd = a.cwd ?? "";
+  const fields = [a.title.toLowerCase(), place.toLowerCase(), cwd.toLowerCase()];
+  if (!tokens.every((t) => fields.some((f) => f.includes(t)))) return null;
+  return { title: findRanges(a.title, tokens), place: findRanges(place, tokens), cwd: findRanges(cwd, tokens) };
+}
+
+// ------------------------------------------------------------------ the list
+
+export type InboxFilter = "all" | "needs" | "unread";
+
+export const FILTER_LABEL: Readonly<Record<InboxFilter, string>> = { all: "All", needs: "Needs you", unread: "Unread" };
+
+export function passesFilter(a: AgentSummary, filter: InboxFilter): boolean {
+  if (filter === "needs") return needsYou(a);
+  if (filter === "unread") return a.unread;
+  return true;
+}
+
+export type InboxItem =
+  | { type: "header"; key: string; section: SectionId; title: string; count: number }
+  | {
+      type: "agent";
+      key: string;
+      agent: AgentSummary;
+      /** 1 for a helper shown under its parent. */
+      depth: 0 | 1;
+      /** Shown although its parent's helpers are collapsed, because it needs you. */
+      surfaced: boolean;
+      /** The last helper row of its family (ends the indent guide). */
+      lastHelper: boolean;
+      match: SearchMatch | null;
+    }
+  | {
+      type: "helpers";
+      key: string;
+      parent: string;
+      /** All helpers of the parent that are in the list. */
+      total: number;
+      /** Helpers not shown right now (collapsed and not surfaced). */
+      hidden: number;
+      collapsed: boolean;
+    };
+
+export interface Inbox {
+  items: InboxItem[];
+  /** Indexes of the header items, for sticky headers. */
+  stickyIndices: number[];
+  /** Agents in the list after the filter and the search. */
+  shown: number;
+}
+
+export interface InboxOptions {
+  filter?: InboxFilter;
+  query?: string;
+  /** Parents whose helpers are folded away. */
+  collapsed?: ReadonlySet<string>;
+}
+
+interface Family {
+  head: AgentSummary;
+  helpers: AgentSummary[];
+  section: SectionId;
+  /** `since` of the member that put the family in its section. */
+  since: number;
+}
+
+const byUrgency = (a: AgentSummary, b: AgentSummary) => RANK[sectionOf(a)] - RANK[sectionOf(b)] || b.since - a.since;
+
+export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions = {}): Inbox {
+  const filter = opts.filter ?? "all";
+  const tokens = searchTokens(opts.query ?? "");
+  const collapsed = opts.collapsed ?? new Set<string>();
+
+  const matches = new Map<string, SearchMatch | null>();
+  const visible: AgentSummary[] = [];
+  for (const a of agents) {
+    if (!passesFilter(a, filter)) continue;
+    if (tokens.length) {
+      const m = matchAgent(a, tokens);
+      if (!m) continue;
+      matches.set(a.terminal, m);
+    }
+    visible.push(a);
+  }
+
+  // Families: a helper joins its parent when the parent is shown, else stands alone. Helpers of
+  // helpers flatten into the top parent's family (herdr nests one level in practice).
+  const byTerminal = new Map(visible.map((a) => [a.terminal, a]));
+  const rootOf = (a: AgentSummary): AgentSummary => {
+    const seen = new Set<string>([a.terminal]);
+    let cur = a;
+    while (cur.parent && byTerminal.has(cur.parent) && !seen.has(cur.parent)) {
+      cur = byTerminal.get(cur.parent)!;
+      seen.add(cur.terminal);
+    }
+    return cur;
+  };
+  const families = new Map<string, Family>();
+  for (const a of visible) {
+    const root = rootOf(a);
+    let fam = families.get(root.terminal);
+    if (!fam) {
+      fam = { head: root, helpers: [], section: "idle", since: 0 };
+      families.set(root.terminal, fam);
+    }
+    if (a !== root) fam.helpers.push(a);
+  }
+  for (const fam of families.values()) {
+    fam.helpers.sort(byUrgency);
+    const lead = [fam.head, ...fam.helpers].sort(byUrgency)[0]!;
+    fam.section = sectionOf(lead);
+    fam.since = lead.since;
+  }
+
+  const items: InboxItem[] = [];
+  const stickyIndices: number[] = [];
+  for (const section of ORDER) {
+    const fams = [...families.values()]
+      .filter((f) => f.section === section)
+      .sort((a, b) => Number(b.head.pinned) - Number(a.head.pinned) || b.since - a.since || a.head.terminal.localeCompare(b.head.terminal));
+    if (fams.length === 0) continue;
+    const count = fams.reduce((n, f) => n + 1 + f.helpers.length, 0);
+    stickyIndices.push(items.length);
+    items.push({ type: "header", key: `h:${section}`, section, title: SECTION_TITLE[section], count });
+    for (const fam of fams) {
+      const head = fam.head;
+      items.push({ type: "agent", key: head.terminal, agent: head, depth: 0, surfaced: false, lastHelper: false, match: matches.get(head.terminal) ?? null });
+      if (fam.helpers.length === 0) continue;
+      // A search shows every matching helper; folding would hide what was searched for.
+      const folded = collapsed.has(head.terminal) && tokens.length === 0;
+      const shownHelpers = folded ? fam.helpers.filter(needsYou) : fam.helpers;
+      items.push({
+        type: "helpers",
+        key: `x:${head.terminal}`,
+        parent: head.terminal,
+        total: fam.helpers.length,
+        hidden: fam.helpers.length - shownHelpers.length,
+        collapsed: folded,
+      });
+      shownHelpers.forEach((h, i) =>
+        items.push({
+          type: "agent",
+          key: h.terminal,
+          agent: h,
+          depth: 1,
+          surfaced: folded,
+          lastHelper: i === shownHelpers.length - 1,
+          match: matches.get(h.terminal) ?? null,
+        }),
+      );
+    }
+  }
+  return { items, stickyIndices, shown: visible.length };
+}
+
+/** Parents in `agents` that have at least one helper (to prune remembered fold state). */
+export function parentsWithHelpers(agents: readonly AgentSummary[]): Set<string> {
+  const terminals = new Set(agents.map((a) => a.terminal));
+  const out = new Set<string>();
+  for (const a of agents) if (a.parent && terminals.has(a.parent)) out.add(a.parent);
+  return out;
+}
+
+export type { AgentState };
