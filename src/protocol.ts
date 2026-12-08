@@ -123,8 +123,12 @@ export type ServerFrame =
 // ------------------------------------------------------------------ HTTP
 // GET  /m/health                              -> Health
 // GET  /m/t/:id/history?before=<c>&turns=<n>  -> OpsPage
-// GET  /m/t/:id/screen                        -> Screen
+// GET  /m/t/:id/screen                        -> Screen       (any live terminal; keys too)
 // POST /m/t/:id/send       SendBody           -> Gate        (409 when not ok)
+//      Claude Code: refused while it shows a dialog or its input box holds text (the screen is read).
+//      Any other live terminal (codex, other agents, a shell): herdr's own guards only. The text
+//      waits for the person's unsent draft there (up to 60 s), and a program that reports itself
+//      blocked is refused. `working` comes from herdr's status, false when the program reports none.
 // POST /m/t/:id/interrupt                     -> ActionResult
 // POST /m/t/:id/answer     AnswerBody         -> ActionResult
 // POST /m/t/:id/keys       KeysBody           -> ActionResult

@@ -2,7 +2,7 @@
 // never while Claude shows a dialog or menu (typed text would pick options), never on top of the
 // person's unsent draft, and never when the state can't be read for sure.
 
-import { hc, json } from "./hc.ts";
+import { hc, json, type HcResult } from "./hc.ts";
 
 export type Gate = { ok: true; working: boolean } | { ok: false; reason: string };
 
@@ -71,4 +71,34 @@ export async function sendMessage(terminal: string, text: string): Promise<Gate>
   if (r.code === 0) return g;
   if (r.code === 9) return no(WAITING);
   return no(json(r.err)?.error?.message ?? (r.code === 143 || r.code === null ? "Timed out typing into the terminal" : "Couldn't type into the terminal"));
+}
+
+// Programs other than Claude Code (codex, other agents, a shell): their screens aren't read, so
+// only herdr's own guards apply. `hc send` without --force waits for the person's unsent draft
+// (or ~3 s of quiet) and refuses a program that reports itself blocked.
+
+const SEND_WAIT = 75_000; // hc holds a send up to 60 s while the person has a draft
+
+/** Before typing into a program other than Claude Code: only its liveness and herdr's status. */
+export function plainGate(t: { state?: string; status?: { state?: string } | null } | null): Gate {
+  if (!t) return no("Can't reach this terminal");
+  if (t.state !== "live") return no("This terminal has ended");
+  if (t.status?.state === "blocked") return no("The program is waiting for an answer in the terminal");
+  return { ok: true, working: t.status?.state === "working" };
+}
+
+/** The gate from what `hc send` answered. */
+export function plainSendResult(r: HcResult, before: Gate & { ok: true }): Gate {
+  if (r.code === 0) return before;
+  const kind = json(r.err)?.error?.kind ?? json(r.err)?.error?.data?.kind;
+  if (r.code === 9 || kind === "blocked") return no("The program is waiting for an answer in the terminal");
+  if (kind === "finished" || kind === "not_found") return no("This terminal has ended");
+  return no(json(r.err)?.error?.message ?? (r.code === 143 || r.code === null ? "Timed out typing into the terminal" : "Couldn't type into the terminal"));
+}
+
+/** Pastes the text and presses Enter in a terminal that doesn't run Claude Code. */
+export async function sendPlain(t: { address: string; state?: string; status?: { state?: string } | null }, text: string): Promise<Gate> {
+  const g = plainGate(t);
+  if (!g.ok) return g;
+  return plainSendResult(await hc(["send", t.address, text, "--json"], SEND_WAIT), g);
 }

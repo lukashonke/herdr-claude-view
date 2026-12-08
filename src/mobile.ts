@@ -8,7 +8,7 @@ import { hostname } from "os";
 import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hc, hcError, json } from "./hc.ts";
-import { MAX_MESSAGE, sendMessage } from "./input.ts";
+import { MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
 import type { ActionResult, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
@@ -90,11 +90,12 @@ export class Mobile {
           return fail(500, "internal error");
         }
       };
-    const write = (action: string, h: (t: HerdrTerminal, req: Bun.BunRequest<any>) => Promise<Response>) =>
+    // `anyLive`: also terminals without a coding agent (a shell in the Screen view).
+    const write = (action: string, h: (t: HerdrTerminal, req: Bun.BunRequest<any>) => Promise<Response>, anyLive = false) =>
       guard(async (req) => {
         const id = req.params.id as string;
-        const t = await this.agent(id);
-        const refused = !t ? "not a live agent terminal" : this.writable(t) ? null : "writes to this terminal are not allowed here";
+        const t = anyLive ? await this.live(id) : await this.agent(id);
+        const refused = !t ? `not a live ${anyLive ? "" : "agent "}terminal` : this.writable(t) ? null : "writes to this terminal are not allowed here";
         if (refused) {
           this.logWrite(id, action, `refused: ${refused}`);
           return fail(t ? 403 : 404, refused);
@@ -124,8 +125,8 @@ export class Mobile {
       },
       "/m/t/:id/screen": {
         GET: guard(async (req) => {
-          const t = await this.agent(req.params.id as string);
-          if (!t) return fail(404, "not a live agent terminal");
+          const t = await this.live(req.params.id as string);
+          if (!t) return fail(404, "not a live terminal");
           const r = await hc(["read", t.address, "--json"]);
           const text = json(r.out)?.text;
           if (typeof text !== "string") return fail(502, hcError(r, "Couldn't read the screen"));
@@ -137,9 +138,10 @@ export class Mobile {
           const text = ((await req.json().catch(() => null)) as { text?: unknown } | null)?.text;
           if (typeof text !== "string" || !text.trim()) return fail(400, "empty message");
           if (text.length > MAX_MESSAGE) return fail(413, `longer than ${MAX_MESSAGE} characters`);
-          const g = await sendMessage(t.address, text);
+          // Claude Code: its input box is read first (src/input.ts). Anything else: herdr's guards only.
+          const g = t.status?.app === "claude-code" ? await sendMessage(t.address, text) : await sendPlain(t, text);
           return Response.json(g, { status: g.ok ? 200 : 409 });
-        }),
+        }, true),
       },
       "/m/t/:id/interrupt": {
         POST: write("interrupt", async (t) => {
@@ -155,7 +157,7 @@ export class Mobile {
             return action(400, "keys must be 1 to 16 names from the allowed list");
           const r = await hc(["keys", t.address, ...keys, "--json"], 15_000);
           return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't press the keys"));
-        }),
+        }, true),
       },
       "/m/t/:id/answer": {
         POST: write("answer", async (t, req) => {
@@ -196,8 +198,14 @@ export class Mobile {
 
   /** The terminal if it is live and runs a coding agent. */
   private async agent(id: string): Promise<HerdrTerminal | null> {
+    const t = await this.live(id);
+    return t?.status?.app ? t : null;
+  }
+
+  /** The terminal if it is live, whatever runs in it. */
+  private async live(id: string): Promise<HerdrTerminal | null> {
     const t = await this.inbox.find(id);
-    return t && t.state === "live" && t.status?.app ? t : null;
+    return t && t.state === "live" ? t : null;
   }
 
   private writable(t: HerdrTerminal) {

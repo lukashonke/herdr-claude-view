@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { Inbox, isUnread, peek, plain, summarize, whereOf, type HerdrTerminal } from "../src/agents.ts";
 import { ensureToken, hostsFor, listenAddresses, readToken, refuseMobile, refuseOrigin, sameToken } from "../src/auth.ts";
+import { plainGate, plainSendResult } from "../src/input.ts";
 import { Mobile, parseAllow, type MobileSocketData } from "../src/mobile.ts";
 import type { Op } from "../src/parse.ts";
 import type { AgentSummary, ServerFrame } from "../src/protocol.ts";
@@ -92,7 +93,14 @@ describe("the /m/ server", () => {
   });
   // No hc here: an inbox with two agents. Their names don't exist in any real herdr, so even a
   // write that got through would only fail.
-  const terminals = [live("hcv-test-nowhere-1"), live("hcv-test-nowhere-2", "hcv-test-nowhere-named")];
+  const shell = (address: string, status: HerdrTerminal["status"] = null): HerdrTerminal => ({ ...live(address), status });
+  const terminals = [
+    live("hcv-test-nowhere-1"),
+    live("hcv-test-nowhere-2", "hcv-test-nowhere-named"),
+    shell("hcv-test-nowhere-shell"),
+    shell("hcv-test-nowhere-shell-ok"),
+    shell("hcv-test-nowhere-codex", { app: "codex", state: "blocked", kind: "permission" }),
+  ];
   const inbox = {
     subscribe: (fn: (a: AgentSummary[]) => void) => (fn(terminals.map((t) => summarize(t, null, null))), () => {}),
     find: async (id: string) => terminals.find((t) => t.address === id || t.name === id) ?? null,
@@ -102,7 +110,7 @@ describe("the /m/ server", () => {
     isLoaded: true,
   } as unknown as Inbox;
   const log: string[] = [];
-  const mobile = new Mobile({ stateDir: dir, inbox, writeAllow: ["hcv-test-nowhere-named"], log: (l) => log.push(l) });
+  const mobile = new Mobile({ stateDir: dir, inbox, writeAllow: ["hcv-test-nowhere-named", "hcv-test-nowhere-shell-ok", "hcv-test-nowhere-codex"], log: (l) => log.push(l) });
   let server: ReturnType<typeof Bun.serve>;
   let base = "";
   beforeAll(() => {
@@ -177,9 +185,43 @@ describe("the /m/ server", () => {
     expect((await fetch(`http://${base}/m/t/bad id!/keys`, { method: "POST", headers: auth })).status).toBe(400);
   });
 
+  test("send also reaches terminals without Claude: allowlist first, then herdr's guards", async () => {
+    const send = (id: string) =>
+      fetch(`http://${base}/m/t/${id}/send`, { method: "POST", headers: auth, body: JSON.stringify({ text: "echo hello" }) }).then(async (r) => [r.status, await r.json()]);
+    expect(await send("hcv-test-nowhere-shell")).toEqual([403, { ok: false, reason: "writes to this terminal are not allowed here" }]);
+    // Blocked by its own report: refused before anything is typed.
+    expect(await send("hcv-test-nowhere-codex")).toEqual([409, { ok: false, reason: "The program is waiting for an answer in the terminal" }]);
+    // Allowed and not blocked: handed to hc, which can't find this made-up terminal.
+    const [status, body] = await send("hcv-test-nowhere-shell-ok");
+    expect([status, body.ok]).toEqual([409, false]);
+    // Other agent-only writes still refuse a shell.
+    expect((await fetch(`http://${base}/m/t/hcv-test-nowhere-shell-ok/interrupt`, { method: "POST", headers: auth })).status).toBe(404);
+  });
+
   test("the allowlist setting", () => {
     expect(parseAllow("")).toEqual([]);
     expect(parseAllow(" t7, hcv-test ,")).toEqual(["t7", "hcv-test"]);
+  });
+});
+
+describe("sending to programs other than Claude Code", () => {
+  test("the gate before typing: live and not blocked", () => {
+    expect(plainGate(null)).toEqual({ ok: false, reason: "Can't reach this terminal" });
+    expect(plainGate({ state: "finished" })).toEqual({ ok: false, reason: "This terminal has ended" });
+    expect(plainGate({ state: "live", status: null })).toEqual({ ok: true, working: false });
+    expect(plainGate({ state: "live", status: { state: "working" } })).toEqual({ ok: true, working: true });
+    expect(plainGate({ state: "live", status: { state: "blocked" } }).ok).toBe(false);
+  });
+
+  test("what hc send answered", () => {
+    const ok = { ok: true as const, working: false };
+    const err = (kind: string, code = 1) => ({ code, out: "", err: JSON.stringify({ error: { kind, message: `hc: ${kind}` } }) });
+    expect(plainSendResult({ code: 0, out: "{}", err: "" }, ok)).toBe(ok);
+    expect(plainSendResult({ code: 9, out: "", err: "" }, ok)).toEqual({ ok: false, reason: "The program is waiting for an answer in the terminal" });
+    expect(plainSendResult(err("blocked"), ok)).toEqual({ ok: false, reason: "The program is waiting for an answer in the terminal" });
+    expect(plainSendResult(err("not_found"), ok)).toEqual({ ok: false, reason: "This terminal has ended" });
+    expect(plainSendResult(err("unavailable"), ok)).toEqual({ ok: false, reason: "hc: unavailable" });
+    expect(plainSendResult({ code: null, out: "", err: "" }, ok)).toEqual({ ok: false, reason: "Timed out typing into the terminal" });
   });
 });
 

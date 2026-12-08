@@ -122,8 +122,12 @@ address, or `--url http://host:port`), the token, and the machine's name.
 - **No browsers.** `/m/` HTTP requests with any `Origin` header are refused (browsers send one, the
   app's fetch doesn't). The WebSocket upgrade accepts no `Origin` or exactly `http://<Host>`,
   which React Native's WebSocket always sends; any other is refused.
-- **Writes stay narrow.** Writes only go to live terminals that run a coding agent. Sending uses
-  the same gate as the desktop view. Keys are limited to a fixed list (`KeyName`). An answer is
+- **Writes stay narrow.** Interrupt, answer and seen only go to live terminals that run a coding
+  agent; send, keys and the screen work for any live terminal, for the app's Screen view. Sending
+  to Claude Code uses the same gate as the desktop view. Sending to anything else (codex, other
+  agents, a shell) relies on herdr's own guards: `hc send` waits for the person's unsent draft
+  there (up to 60 s) and refuses a program that reports itself blocked. Keys are limited to a
+  fixed list (`KeyName`). An answer is
   pressed only if the same dialog, with the same command and options, is still on the screen.
   Interrupt works only while the agent is working. Every write is logged to the server log with
   time, terminal, action and outcome, but never the text.
