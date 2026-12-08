@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+
+import type { AgentSummary } from "../client/protocol";
+import { agentsStore, setAgents } from "./stores";
+
+const agent = (terminal: string, patch: Partial<AgentSummary> = {}): AgentSummary => ({
+  terminal,
+  program: "claude-code",
+  chat: true,
+  title: `Agent ${terminal}`,
+  space: "demo",
+  tab: "main",
+  cwd: "/tmp/demo",
+  state: "idle",
+  kind: null,
+  msg: null,
+  since: 0,
+  parent: null,
+  unread: false,
+  pinned: false,
+  preview: null,
+  ...patch,
+});
+
+describe("setAgents", () => {
+  it("keeps the object of an agent whose fields did not change, so its screens skip a render", () => {
+    setAgents([agent("t1"), agent("t2")]);
+    const before = agentsStore.getState().byTerminal;
+    setAgents([agent("t1"), agent("t2", { state: "working", msg: "Running tests" })]);
+    const after = agentsStore.getState();
+    expect(after.byTerminal.t1).toBe(before.t1);
+    expect(after.byTerminal.t2).not.toBe(before.t2);
+    expect(after.byTerminal.t2?.state).toBe("working");
+    expect(after.list[0]).toBe(before.t1);
+  });
+
+  it("follows the frame's order and drops agents that are gone", () => {
+    setAgents([agent("t1"), agent("t2")]);
+    setAgents([agent("t2")]);
+    const st = agentsStore.getState();
+    expect(st.list.map((a) => a.terminal)).toEqual(["t2"]);
+    expect(st.byTerminal.t1).toBeUndefined();
+  });
+});

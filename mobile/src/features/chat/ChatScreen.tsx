@@ -38,9 +38,11 @@ export function ChatScreen({ terminal }: { terminal: string }) {
 
   useMarkSeen(terminal, agent?.unread ?? false);
 
-  if (session.unavailable || agent?.chat === false) return <TerminalScreen terminal={terminal} primary note={session.unavailable} />;
+  // Keyed by terminal: the router reuses this screen when a link or the wide layout's detail pane
+  // switches to another chat, and a reused list keeps the old chat's scroll offset (an empty feed).
+  if (session.unavailable || agent?.chat === false) return <TerminalScreen key={terminal} terminal={terminal} primary note={session.unavailable} />;
 
-  return <Chat terminal={terminal} state={state} />;
+  return <Chat key={terminal} terminal={terminal} state={state} />;
 }
 
 function Chat({ terminal, state }: { terminal: string; state: AgentState }) {

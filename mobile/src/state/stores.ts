@@ -37,10 +37,25 @@ export interface AgentsStore {
 
 export const agentsStore = createStore<AgentsStore>(() => ({ list: [], byTerminal: {}, received: false }));
 
-export function setAgents(list: readonly AgentSummary[]) {
+/**
+ * Every frame carries the whole list. An agent whose fields did not change keeps its old object, so
+ * screens that select one agent (every open chat, every inbox row) skip re-rendering.
+ */
+export function setAgents(next: readonly AgentSummary[]) {
+  const prev = agentsStore.getState().byTerminal;
   const byTerminal: Record<string, AgentSummary> = {};
-  for (const a of list) byTerminal[a.terminal] = a;
+  const list = next.map((a) => {
+    const old = prev[a.terminal];
+    const kept = old && sameAgent(old, a) ? old : a;
+    byTerminal[a.terminal] = kept;
+    return kept;
+  });
   agentsStore.setState({ list, byTerminal, received: true });
+}
+
+function sameAgent(a: AgentSummary, b: AgentSummary): boolean {
+  const ka = Object.keys(a) as (keyof AgentSummary)[];
+  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
 }
 
 /** Optimistic local change, e.g. unread -> false right after `seen`. The next frame overrides it. */
