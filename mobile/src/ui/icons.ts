@@ -5,16 +5,25 @@ import AlertTriangle from "lucide-react-native/icons/triangle-alert";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import Check from "lucide-react-native/icons/check";
+import CheckCheck from "lucide-react-native/icons/check-check";
 import CheckCircle from "lucide-react-native/icons/circle-check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
+import ChevronsUpDown from "lucide-react-native/icons/chevrons-up-down";
+import CircleStop from "lucide-react-native/icons/circle-stop";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
+import CodeXml from "lucide-react-native/icons/code-xml";
 import Copy from "lucide-react-native/icons/copy";
+import Ellipsis from "lucide-react-native/icons/ellipsis";
+import FlaskConical from "lucide-react-native/icons/flask-conical";
+import Folder from "lucide-react-native/icons/folder";
 import Inbox from "lucide-react-native/icons/inbox";
 import Info from "lucide-react-native/icons/info";
 import Laptop from "lucide-react-native/icons/laptop";
 import Loader from "lucide-react-native/icons/loader-circle";
+import Mail from "lucide-react-native/icons/mail";
+import MailOpen from "lucide-react-native/icons/mail-open";
 import MessageSquare from "lucide-react-native/icons/message-square";
 import Monitor from "lucide-react-native/icons/monitor";
 import Pin from "lucide-react-native/icons/pin";
@@ -22,8 +31,10 @@ import Plus from "lucide-react-native/icons/plus";
 import QrCode from "lucide-react-native/icons/scan-qr-code";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
 import Search from "lucide-react-native/icons/search";
+import SearchX from "lucide-react-native/icons/search-x";
 import Send from "lucide-react-native/icons/send";
 import Settings from "lucide-react-native/icons/settings";
+import Sparkle from "lucide-react-native/icons/sparkle";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import Square from "lucide-react-native/icons/square";
 import Terminal from "lucide-react-native/icons/square-terminal";
@@ -38,16 +49,25 @@ export const Icons = {
   ArrowDown,
   ArrowUp,
   Check,
+  CheckCheck,
   CheckCircle,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsUpDown,
+  CircleStop,
   ClipboardPaste,
+  CodeXml,
   Copy,
+  Ellipsis,
+  FlaskConical,
+  Folder,
   Inbox,
   Info,
   Laptop,
   Loader,
+  Mail,
+  MailOpen,
   MessageSquare,
   Monitor,
   Pin,
@@ -55,8 +75,10 @@ export const Icons = {
   QrCode,
   RefreshCw,
   Search,
+  SearchX,
   Send,
   Settings,
+  Sparkle,
   Sparkles,
   Square,
   Terminal,
