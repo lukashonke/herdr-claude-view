@@ -108,6 +108,11 @@ describe("parsePrompt", () => {
     expect(p.options.map((o) => o.label)).toEqual(["Yes, and use auto mode", "Yes, manually approve edits"]);
   });
 
+  test("a named session draws a rule with its name under the dialog", () => {
+    const named = `${bash}\n${"─".repeat(100)} checkout-discount ─\n`;
+    expect(parsePrompt(named, blocked("permission"))?.options).toHaveLength(3);
+  });
+
   test("works without herdr's status too", () => {
     expect(parsePrompt(bash)?.kind).toBe("permission");
   });

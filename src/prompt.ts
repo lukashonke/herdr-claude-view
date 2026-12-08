@@ -35,7 +35,8 @@ export function parsePrompt(screen: string, status?: Status | null): Prompt | nu
   if (status && status.state !== "blocked") return null;
   const lines = screen.split("\n").map((l) => l.replace(/\s+$/, ""));
   let end = lines.length - 1;
-  while (end >= 0 && !lines[end]) end--;
+  // Below the dialog: blank lines, and in a named session a rule that carries the name.
+  while (end >= 0 && (!lines[end] || /^─{20,}/.test(lines[end]!))) end--;
   if (end < 1) return null;
   const footer = lines[end]!;
   if (!/·\s*Esc to cancel$/.test(footer)) return null;
