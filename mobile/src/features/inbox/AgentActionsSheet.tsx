@@ -1,0 +1,160 @@
+// Quick actions for one agent (swipe left or long-press a row): open the chat or the screen, mark
+// it read, interrupt it (with a confirm), copy its folder path.
+import * as Clipboard from "expo-clipboard";
+import { useEffect, useState } from "react";
+import { View } from "react-native";
+
+import type { AgentSummary } from "@/client/protocol";
+import { haptic } from "@/lib/haptics";
+import { getConnection } from "@/state/connect";
+import { useAgent } from "@/state/hooks";
+import { Banner, Button, Icon, Icons, ListRow, Sheet, StatusChip, Text } from "@/ui";
+import { placeLine } from "./model";
+
+export interface AgentActions {
+  open(agent: AgentSummary, view: "chat" | "screen"): void;
+  markRead(agent: AgentSummary): void;
+}
+
+export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: string | null; onClose: () => void; actions: AgentActions }) {
+  // Follow the live row while the sheet is open; keep the last one while it slides away.
+  const live = useAgent(terminal ?? "");
+  const [agent, setAgent] = useState<AgentSummary | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (live) setAgent(live);
+  }, [live]);
+  useEffect(() => {
+    if (!terminal) return;
+    setConfirming(false);
+    setBusy(false);
+    setError(null);
+    setCopied(false);
+  }, [terminal]);
+
+  const open = !!terminal && !!agent;
+  const a = agent;
+  const close = () => onClose();
+
+  const interrupt = async () => {
+    if (!a) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await (getConnection()?.interrupt(a.terminal) ?? Promise.resolve({ ok: false as const, reason: "Not connected" }));
+      if (r.ok) {
+        haptic("success");
+        close();
+      } else {
+        haptic("error");
+        setError(r.reason);
+      }
+    } catch (e) {
+      haptic("error");
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet open={open} onClose={close}>
+      {a && (
+        <View className="pb-1">
+          <View className="gap-1.5 pb-3">
+            <Text variant="headline" numberOfLines={2}>
+              {a.title}
+            </Text>
+            <View className="flex-row items-center gap-2">
+              <StatusChip state={a.state} size="sm" />
+              {!!placeLine(a) && (
+                <Text variant="label" tone="muted" numberOfLines={1} className="shrink">
+                  {placeLine(a)}
+                </Text>
+              )}
+            </View>
+          </View>
+
+          {confirming ? (
+            <View className="gap-3 pb-1 pt-1">
+              <Text weight="medium">Interrupt this agent?</Text>
+              <Text tone="muted">
+                It stops what it is doing, like pressing Esc in the terminal. Claude Code puts the last prompt back into its input box.
+              </Text>
+              {!!error && <Banner tone="error" title="Couldn't interrupt" message={error} />}
+              <View className="flex-row justify-end gap-2 pt-1">
+                <Button label="Cancel" variant="secondary" onPress={() => setConfirming(false)} />
+                <Button label="Interrupt" variant="danger" icon={Icons.CircleStop} loading={busy} onPress={interrupt} />
+              </View>
+            </View>
+          ) : (
+            <View className="-mx-5">
+              {a.chat && (
+                <ListRow
+                  title="Open chat"
+                  leading={<Icon icon={Icons.MessageSquare} tone="fg-muted" />}
+                  className="px-5"
+                  onPress={() => {
+                    close();
+                    actions.open(a, "chat");
+                  }}
+                />
+              )}
+              <ListRow
+                title="Open screen"
+                subtitle="The terminal as it looks now, with keys"
+                leading={<Icon icon={Icons.Monitor} tone="fg-muted" />}
+                className="px-5"
+                onPress={() => {
+                  close();
+                  actions.open(a, "screen");
+                }}
+              />
+              {a.unread && (
+                <ListRow
+                  title="Mark as read"
+                  leading={<Icon icon={Icons.CheckCheck} tone="fg-muted" />}
+                  className="px-5"
+                  onPress={() => {
+                    close();
+                    actions.markRead(a);
+                  }}
+                />
+              )}
+              {a.state === "working" && (
+                <ListRow
+                  title="Interrupt…"
+                  destructive
+                  leading={<Icon icon={Icons.CircleStop} tone="error-text" />}
+                  className="px-5"
+                  onPress={() => {
+                    haptic("warning");
+                    setConfirming(true);
+                  }}
+                />
+              )}
+              {!!a.cwd && (
+                <ListRow
+                  title={copied ? "Copied" : "Copy folder path"}
+                  subtitle={a.cwd}
+                  leading={<Icon icon={copied ? Icons.Check : Icons.Copy} tone={copied ? "done-text" : "fg-muted"} />}
+                  className="px-5"
+                  onPress={async () => {
+                    await Clipboard.setStringAsync(a.cwd ?? "");
+                    haptic("success");
+                    setCopied(true);
+                    setTimeout(close, 650);
+                  }}
+                />
+              )}
+            </View>
+          )}
+        </View>
+      )}
+    </Sheet>
+  );
+}

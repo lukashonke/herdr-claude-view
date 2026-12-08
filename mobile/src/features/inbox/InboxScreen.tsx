@@ -1,114 +1,446 @@
-// PLACEHOLDER inbox (phase 1b). The inbox agent replaces the body of this file: grouping rules,
-// nesting, swipe to mark read, pull to refresh, search. Keep the two exports and their props:
-// InboxScreen is the `/` route, InboxPane is the left pane of the wide layout.
+// The inbox: every agent on the active computer, grouped by what it needs from you. Two exports
+// with fixed props: InboxScreen is the `/` route (the whole inbox on a phone; the empty detail
+// pane on a wide screen), InboxPane is the wide layout's left pane. Both render InboxView, whose
+// view state (filter, folds, search) lives in stores, so folding the phone keeps it.
+import { LegendList, type LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { router, useGlobalSearchParams } from "expo-router";
-import { ScrollView, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BackHandler, Pressable, RefreshControl, ScrollView, TextInput, View, type TextInputInstance } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import type { AgentState, AgentSummary } from "@/client/protocol";
-import { relativeTime } from "@/lib/time";
+import type { AgentSummary } from "@/client/protocol";
+import { haptic } from "@/lib/haptics";
+import { useNow } from "@/lib/useNow";
 import { openAgent, routes } from "@/navigation";
+import { getConnection } from "@/state/connect";
 import { useAgents, useConnectionStatus } from "@/state/hooks";
 import { useMachines } from "@/state/machines";
-import { AppBar, EmptyState, IconButton, Icons, ListRow, Screen, SkeletonRow, StatusDot, Text, useIsWide } from "@/ui";
+import { patchAgent } from "@/state/stores";
+import { useColors, useTypeScale } from "@/theme/appearance";
+import { fonts } from "@/theme/tokens";
+import { AppBar, Chip, EmptyState, Icon, IconButton, Icons, Skeleton, Text, useIsWide } from "@/ui";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
-import { connectionLine } from "../shell/machineLabel";
+import { AgentActionsSheet, type AgentActions } from "./AgentActionsSheet";
+import { AgentRow, HelpersToggle, ROW } from "./AgentRow";
+import { DemoControls } from "./DemoControls";
+import { MachineSwitcher, useCanSwitchMachine } from "./MachineSwitcher";
+import { buildInbox, FILTER_LABEL, needsYou, parentsWithHelpers, placeLine, summaryLine, type InboxFilter, type InboxItem } from "./model";
+import { useInboxPrefs, useInboxSearch } from "./prefs";
+import { SwipeRow, type SwipeAction } from "./SwipeRow";
 
-const GROUPS: { title: string; match: (a: AgentSummary) => boolean }[] = [
-  { title: "Needs you", match: (a) => a.state === "blocked" || a.state === "error" },
-  { title: "Done", match: (a) => a.state === "done" },
-  { title: "Working", match: (a) => a.state === "working" },
-  { title: "Idle", match: (a) => a.state === "idle" || a.state === "unknown" },
-];
-
-function useBarSubtitle() {
-  const active = useMachines((s) => s.active);
-  const machines = useMachines((s) => s.machines);
-  return connectionLine(active, machines, useConnectionStatus());
-}
-
-const settingsButton = <IconButton icon={Icons.Settings} label="Settings" onPress={() => router.push(routes.settings)} />;
-
-/** The `/` route. Narrow: the inbox. Wide: the empty detail pane (the list is the left pane). */
+/** The `/` route. Narrow: the inbox. Wide: the detail pane with nothing selected. */
 export function InboxScreen() {
   const wide = useIsWide();
-  const subtitle = useBarSubtitle();
-  if (wide)
-    return (
-      <Screen bare>
-        <EmptyState icon={Icons.MessageSquare} title="Pick an agent" message="Its conversation opens here." />
-      </Screen>
-    );
-  return (
-    <Screen title="Agents" subtitle={subtitle} right={settingsButton}>
-      <InboxList />
-    </Screen>
-  );
+  if (wide) return <NothingSelected />;
+  return <InboxView />;
 }
 
 /** The wide layout's left pane. */
 export function InboxPane() {
-  const subtitle = useBarSubtitle();
+  return <InboxView />;
+}
+
+function NothingSelected() {
+  const { list, received } = useAgents();
+  const waiting = list.filter(needsYou).length;
   return (
     <View className="flex-1 bg-screen">
-      <AppBar title="Agents" subtitle={subtitle} right={settingsButton} />
-      <InboxList />
+      <EmptyState
+        icon={Icons.MessageSquare}
+        title={received && waiting > 0 ? `${waiting} ${waiting === 1 ? "agent needs" : "agents need"} you` : "Pick an agent"}
+        message={received && waiting > 0 ? "Pick one on the left to answer it." : "Its conversation opens here."}
+      />
     </View>
   );
 }
 
-function InboxList() {
-  const { list, received } = useAgents();
-  const status = useConnectionStatus();
-  const wide = useIsWide();
-  const { terminal: selected } = useGlobalSearchParams<{ terminal?: string }>();
+// ------------------------------------------------------------------ the view
 
-  if (!received)
+function InboxView() {
+  const wide = useIsWide();
+  const insets = useSafeAreaInsets();
+  const { list, byTerminal, received } = useAgents();
+  const status = useConnectionStatus();
+  const filter = useInboxPrefs((s) => s.filter);
+  const collapsedList = useInboxPrefs((s) => s.collapsed);
+  const toggleCollapsed = useInboxPrefs((s) => s.toggleCollapsed);
+  const pruneCollapsed = useInboxPrefs((s) => s.pruneCollapsed);
+  const searchOpen = useInboxSearch((s) => s.open);
+  const query = useInboxSearch((s) => s.query);
+  const { terminal: selectedParam } = useGlobalSearchParams<{ terminal?: string }>();
+  const selected = wide ? selectedParam : undefined;
+  const now = useNow();
+  const [elevated, setElevated] = useState(false);
+  const [sheetFor, setSheetFor] = useState<string | null>(null);
+
+  const collapsed = useMemo(() => new Set(collapsedList), [collapsedList]);
+  const inbox = useMemo(() => buildInbox(list, { filter, query: searchOpen ? query : "", collapsed }), [list, filter, query, searchOpen, collapsed]);
+
+  useEffect(() => {
+    if (received) pruneCollapsed(parentsWithHelpers(list));
+  }, [received, list, pruneCollapsed]);
+
+  const markRead = useCallback((a: AgentSummary) => {
+    if (!a.unread) return;
+    patchAgent(a.terminal, { unread: false });
+    getConnection()
+      ?.seen(a.terminal)
+      .catch(() => {});
+  }, []);
+
+  const open = useCallback(
+    (a: AgentSummary, view: "chat" | "screen" = a.chat ? "chat" : "screen") => {
+      // The chat marks itself read when it opens; the screen view doesn't.
+      if (view === "screen") markRead(a);
+      openAgent(a.terminal, { wide, chat: view === "chat", replace: wide && !!selectedParam });
+    },
+    [markRead, wide, selectedParam],
+  );
+
+  const actions = useMemo<AgentActions>(() => ({ open, markRead }), [open, markRead]);
+  const onPress = useCallback((a: AgentSummary) => open(a), [open]);
+  const onLongPress = useCallback((a: AgentSummary) => {
+    haptic("select");
+    setSheetFor(a.terminal);
+  }, []);
+
+  const renderItem = useCallback(
+    ({ item, index }: LegendListRenderItemProps<InboxItem>) => {
+      if (item.type === "header") return <SectionHeader title={item.title} count={item.count} urgent={item.section === "needs"} />;
+      if (item.type === "helpers")
+        return <HelpersToggle total={item.total} hidden={item.hidden} collapsed={item.collapsed} onPress={() => { haptic("select"); toggleCollapsed(item.parent); }} />;
+      const a = item.agent;
+      const parent = item.depth === 1 && a.parent ? byTerminal[a.parent] : undefined;
+      const left: SwipeAction | null = a.unread ? { icon: Icons.CheckCheck, label: "Read", tone: "accent", onTrigger: () => markRead(a) } : null;
+      const right: SwipeAction = { icon: Icons.Ellipsis, label: "More", tone: "neutral", onTrigger: () => setSheetFor(a.terminal) };
+      return (
+        <SwipeRow left={left} right={right}>
+          <AgentRow
+            agent={a}
+            depth={item.depth}
+            hasHelpers={inbox.items[index + 1]?.type === "helpers"}
+            lastHelper={item.lastHelper}
+            hidePlace={!!parent && placeLine(parent) === placeLine(a)}
+            match={item.match}
+            selected={selected === a.terminal}
+            now={now}
+            onPress={onPress}
+            onLongPress={onLongPress}
+          />
+        </SwipeRow>
+      );
+    },
+    [byTerminal, inbox.items, markRead, now, onLongPress, onPress, selected, toggleCollapsed],
+  );
+
+  const body = (() => {
+    if (!received)
+      return (
+        <View className="flex-1">
+          <ConnectionBanner className="mx-4 mb-2 mt-1" />
+          {status.kind !== "denied" && <SkeletonList />}
+        </View>
+      );
+    if (list.length === 0)
+      return (
+        <View className="flex-1">
+          <ConnectionBanner className="mx-4 mb-2 mt-1" />
+          <EmptyState icon={Icons.Inbox} title="No agents running" message="Start Claude Code or another coding agent in a Herdr terminal and it shows up here." />
+        </View>
+      );
     return (
-      <View className="flex-1">
-        <ConnectionBanner className="mx-4 mb-2" />
-        {status.kind !== "denied" && Array.from({ length: 6 }, (_, i) => <SkeletonRow key={i} />)}
-      </View>
+      <LegendList
+        data={inbox.items}
+        renderItem={renderItem}
+        keyExtractor={(i) => i.key}
+        getItemType={(i) => i.type}
+        estimatedItemSize={72}
+        stickyHeaderIndices={inbox.stickyIndices}
+        extraData={inbox}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        ListHeaderComponent={<ListTop />}
+        ListEmptyComponent={<NoMatches filter={filter} query={searchOpen ? query : ""} />}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        refreshControl={<Refresher />}
+        onScroll={(e) => {
+          const next = e.nativeEvent.contentOffset.y > 2;
+          if (next !== elevated) setElevated(next);
+        }}
+        scrollEventThrottle={32}
+      />
     );
-  if (list.length === 0)
-    return <EmptyState icon={Icons.Inbox} title="No agents running" message="Start Claude Code in a Herdr terminal and it shows up here." />;
+  })();
 
   return (
-    <ScrollView contentContainerClassName="pb-8">
-      <ConnectionBanner className="mx-4 mb-2" />
-      {GROUPS.map((g) => {
-        const rows = list.filter(g.match);
-        if (rows.length === 0) return null;
-        return (
-          <View key={g.title} className="mt-3">
-            <Text variant="label" weight="medium" tone="muted" className="px-4 pb-1">
-              {g.title}
-            </Text>
-            {rows.map((a) => (
-              <ListRow
-                key={a.terminal}
-                title={a.title}
-                subtitle={[a.space, a.tab].filter(Boolean).join(" · ") + (a.msg || a.preview ? ` — ${a.msg ?? a.preview}` : "")}
-                leading={<StatusDot state={a.state as AgentState} />}
-                trailing={<RowEnd agent={a} />}
-                selected={wide && selected === a.terminal}
-                className={a.parent ? "pl-10" : undefined}
-                onPress={() => openAgent(a.terminal, { wide, chat: a.chat })}
-              />
-            ))}
-          </View>
-        );
-      })}
-    </ScrollView>
+    <View className="flex-1 bg-screen">
+      <InboxHeader elevated={elevated || searchOpen} />
+      {searchOpen && <SearchField />}
+      {body}
+      <AgentActionsSheet terminal={sheetFor} onClose={() => setSheetFor(null)} actions={actions} />
+    </View>
   );
 }
 
-function RowEnd({ agent }: { agent: AgentSummary }) {
-  return (
-    <View className="items-end gap-1">
-      <Text variant="caption" tone="subtle">
-        {relativeTime(agent.since)}
+// ------------------------------------------------------------------ header
+
+function InboxHeader({ elevated }: { elevated: boolean }) {
+  const active = useMachines((s) => s.active);
+  const machines = useMachines((s) => s.machines);
+  const status = useConnectionStatus();
+  const { list, received } = useAgents();
+  const canSwitch = useCanSwitchMachine();
+  const searchOpen = useInboxSearch((s) => s.open);
+  const setSearchOpen = useInboxSearch((s) => s.setOpen);
+  const [switcher, setSwitcher] = useState(false);
+  const [demoControls, setDemoControls] = useState(false);
+
+  const demo = active?.kind === "demo";
+  const name = demo ? (status.kind === "online" ? status.machine : "Demo") : (machines.find((m) => active?.kind === "machine" && m.id === active.id)?.name ?? "No computer");
+  const line =
+    status.kind === "online"
+      ? received
+        ? summaryLine(list)
+        : "Loading agents…"
+      : status.kind === "connecting"
+        ? status.attempt > 0
+          ? "Reconnecting…"
+          : "Connecting…"
+        : status.kind === "offline"
+          ? "Offline"
+          : status.kind === "denied"
+            ? "Pairing no longer valid"
+            : "Not connected";
+
+  const title = (
+    <View className="min-w-0 flex-row items-center gap-1.5">
+      <Text variant="headline" numberOfLines={1} className="shrink">
+        {name}
       </Text>
-      <View className={agent.unread ? "size-2 rounded-full bg-accent" : "size-2"} />
+      {canSwitch && <Icon icon={Icons.ChevronsUpDown} size={16} tone="fg-subtle" />}
+      {demo && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Demo mode"
+          accessibilityHint="Long-press for demo controls"
+          onLongPress={() => {
+            haptic("select");
+            setDemoControls(true);
+          }}
+          hitSlop={8}
+          className="h-5 justify-center rounded-full bg-accent-soft px-2"
+        >
+          <Text variant="micro" weight="medium" tone="accent" maxFontSizeMultiplier={1.3}>
+            DEMO
+          </Text>
+        </Pressable>
+      )}
+    </View>
+  );
+
+  return (
+    <>
+      <AppBar
+        elevated={elevated}
+        subtitle={
+          <Pressable
+            disabled={!canSwitch}
+            accessibilityRole={canSwitch ? "button" : undefined}
+            accessibilityLabel={canSwitch ? `${name}. Switch computer` : undefined}
+            onPress={() => {
+              haptic("tap");
+              setSwitcher(true);
+            }}
+            className="min-h-11 justify-center self-start"
+          >
+            {title}
+            <Text variant="caption" tone={status.kind === "denied" ? "error" : status.kind === "offline" ? "blocked" : "muted"} numberOfLines={1}>
+              {line}
+            </Text>
+          </Pressable>
+        }
+        right={
+          <>
+            <IconButton icon={searchOpen ? Icons.X : Icons.Search} label={searchOpen ? "Close search" : "Search agents"} onPress={() => setSearchOpen(!searchOpen)} />
+            <IconButton icon={Icons.Settings} label="Settings" onPress={() => router.push(routes.settings)} />
+          </>
+        }
+      />
+      {canSwitch && <MachineSwitcher open={switcher} onClose={() => setSwitcher(false)} />}
+      {demo && <DemoControls open={demoControls} onClose={() => setDemoControls(false)} />}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ search, filters, refresh
+
+function SearchField() {
+  const colors = useColors();
+  const type = useTypeScale();
+  const query = useInboxSearch((s) => s.query);
+  const setQuery = useInboxSearch((s) => s.setQuery);
+  const setOpen = useInboxSearch((s) => s.setOpen);
+  const input = useRef<TextInputInstance>(null);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [setOpen]);
+
+  return (
+    <View className="border-b border-border bg-screen px-4 pb-2.5">
+      <View className="min-h-11 flex-row items-center gap-2 rounded-full bg-surface-2 pl-3.5 pr-1">
+        <Icon icon={Icons.Search} size={18} tone="fg-subtle" />
+        <TextInput
+          ref={input}
+          autoFocus
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Title, space, tab or folder"
+          placeholderTextColor={colors["fg-subtle"]}
+          selectionColor={colors["accent-soft"]}
+          cursorColor={colors.accent}
+          returnKeyType="search"
+          autoCorrect={false}
+          autoCapitalize="none"
+          maxFontSizeMultiplier={1.6}
+          accessibilityLabel="Search agents"
+          style={{ flex: 1, color: colors.fg, fontFamily: fonts.regular, fontSize: type.body.size, paddingVertical: 8 }}
+        />
+        {query.length > 0 && (
+          <IconButton
+            icon={Icons.X}
+            size={16}
+            label="Clear search"
+            tone="fg-muted"
+            onPress={() => {
+              setQuery("");
+              input.current?.focus();
+            }}
+          />
+        )}
+      </View>
+    </View>
+  );
+}
+
+/** Above the rows: the connection banner and the filter chips. */
+function ListTop() {
+  const filter = useInboxPrefs((s) => s.filter);
+  const setFilter = useInboxPrefs((s) => s.setFilter);
+  const { list } = useAgents();
+  const counts: Record<InboxFilter, number> = {
+    all: list.length,
+    needs: list.filter(needsYou).length,
+    unread: list.filter((a) => a.unread).length,
+  };
+  return (
+    <View>
+      <ConnectionBanner className="mx-4 mb-1 mt-1" />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-4 pb-1 pt-1.5">
+        {(["all", "needs", "unread"] as const).map((f) => (
+          <Chip key={f} label={f === "all" ? FILTER_LABEL[f] : `${FILTER_LABEL[f]} ${counts[f]}`} selected={filter === f} onPress={() => setFilter(f)} />
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+function NoMatches({ filter, query }: { filter: InboxFilter; query: string }) {
+  const setFilter = useInboxPrefs((s) => s.setFilter);
+  if (query.trim())
+    return (
+      <EmptyState
+        className="py-16"
+        icon={Icons.SearchX}
+        title={`Nothing matches "${query.trim()}"`}
+        message={filter === "all" ? "Search looks at titles, spaces, tabs and folders." : `Only ${FILTER_LABEL[filter].toLowerCase()} agents are searched.`}
+        action={filter === "all" ? undefined : { label: "Search all agents", onPress: () => setFilter("all") }}
+      />
+    );
+  return (
+    <EmptyState
+      className="py-16"
+      icon={filter === "needs" ? Icons.CheckCircle : Icons.CheckCheck}
+      title={filter === "needs" ? "Nothing needs you" : "All caught up"}
+      message={filter === "needs" ? "No agent is waiting for an answer." : "Every agent has been read."}
+      action={{ label: "Show all agents", onPress: () => setFilter("all") }}
+    />
+  );
+}
+
+/** Pull to refresh: reconnect now. The spinner stays until the link is up, at most 4 s. */
+function Refresher(props: object) {
+  const colors = useColors();
+  const status = useConnectionStatus();
+  const [refreshing, setRefreshing] = useState(false);
+  const started = useRef(0);
+  useEffect(() => {
+    if (!refreshing) return;
+    const done = () => setRefreshing(false);
+    if (status.kind === "online" && Date.now() - started.current > 600) return done();
+    const t = setTimeout(done, status.kind === "online" ? 600 : 4000);
+    return () => clearTimeout(t);
+  }, [refreshing, status.kind]);
+  return (
+    <RefreshControl
+      {...props}
+      refreshing={refreshing}
+      onRefresh={() => {
+        started.current = Date.now();
+        setRefreshing(true);
+        getConnection()?.reconnectNow();
+      }}
+      colors={[colors.accent]}
+      tintColor={colors.accent}
+      progressBackgroundColor={colors.surface}
+    />
+  );
+}
+
+// ------------------------------------------------------------------ section header, skeleton
+
+function SectionHeader({ title, count, urgent }: { title: string; count: number; urgent: boolean }) {
+  return (
+    <View accessibilityRole="header" className="min-h-9 flex-row items-center gap-2 bg-screen px-4 pb-1 pt-3">
+      <Text variant="label" weight="semibold" tone={urgent ? "blocked" : "muted"}>
+        {title}
+      </Text>
+      <Text variant="label" tone="subtle" className="tabular-nums">
+        {count}
+      </Text>
+      <View className="h-px flex-1 bg-separator" />
+    </View>
+  );
+}
+
+function SkeletonList() {
+  return (
+    <View accessibilityLabel="Loading agents" className="pt-1">
+      <View className="flex-row gap-2 px-4 pb-1 pt-1.5">
+        {[44, 96, 78].map((w, i) => (
+          <Skeleton key={i} width={w} height={32} radius={16} />
+        ))}
+      </View>
+      <View className="flex-row items-center gap-2 px-4 pb-1 pt-3">
+        <Skeleton width={72} height={12} />
+      </View>
+      {Array.from({ length: 7 }, (_, i) => (
+        <View key={i} className="flex-row gap-3 py-2.5 pr-4" style={{ paddingLeft: ROW.gutter }}>
+          <Skeleton width={ROW.icon} height={ROW.icon} radius={10} />
+          <View className="flex-1 gap-2 pt-1">
+            <View className="flex-row justify-between">
+              <Skeleton width={`${50 + ((i * 17) % 30)}%`} height={13} />
+              <Skeleton width={22} height={10} />
+            </View>
+            <Skeleton width="28%" height={10} />
+            <Skeleton width={`${65 + ((i * 11) % 25)}%`} height={11} />
+          </View>
+        </View>
+      ))}
     </View>
   );
 }

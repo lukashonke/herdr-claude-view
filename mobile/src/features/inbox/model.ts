@@ -152,7 +152,14 @@ export function passesFilter(a: AgentSummary, filter: InboxFilter): boolean {
 }
 
 export type InboxItem =
-  | { type: "header"; key: string; section: SectionId; title: string; count: number }
+  | {
+      type: "header";
+      key: string;
+      section: SectionId;
+      title: string;
+      /** Agents under this header whose own state belongs here. */
+      count: number;
+    }
   | {
       type: "agent";
       key: string;
@@ -254,7 +261,9 @@ export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions =
       .filter((f) => f.section === section)
       .sort((a, b) => Number(b.head.pinned) - Number(a.head.pinned) || b.since - a.since || a.head.terminal.localeCompare(b.head.terminal));
     if (fams.length === 0) continue;
-    const count = fams.reduce((n, f) => n + 1 + f.helpers.length, 0);
+    // Agents that are in this section by their own state: a working parent pulled into "Needs
+    // you" by its blocked helper doesn't count as needing you.
+    const count = fams.reduce((n, f) => n + [f.head, ...f.helpers].filter((a) => sectionOf(a) === section).length, 0);
     stickyIndices.push(items.length);
     items.push({ type: "header", key: `h:${section}`, section, title: SECTION_TITLE[section], count });
     for (const fam of fams) {

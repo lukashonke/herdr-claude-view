@@ -77,7 +77,7 @@ describe("buildInbox", () => {
       agent({ terminal: "h2", parent: "p", state: "blocked", since: 5 }),
       agent({ terminal: "w", state: "working", since: 30 }),
     ];
-    expect(shape(buildInbox(list).items)).toEqual(["# Needs you (3)", "p", "+ p open 0/2", "  h2", "  h1", "# Working (1)", "w"]);
+    expect(shape(buildInbox(list).items)).toEqual(["# Needs you (1)", "p", "+ p open 0/2", "  h2", "  h1", "# Working (1)", "w"]);
   });
 
   it("folds helpers but keeps the ones that need you visible", () => {
@@ -88,7 +88,7 @@ describe("buildInbox", () => {
       agent({ terminal: "h3", parent: "p", state: "blocked" }),
     ];
     const { items } = buildInbox(list, { collapsed: new Set(["p"]) });
-    expect(shape(items)).toEqual(["# Needs you (4)", "p", "+ p folded 2/3", "  h3"]);
+    expect(shape(items)).toEqual(["# Needs you (1)", "p", "+ p folded 2/3", "  h3"]);
     const h3 = items.find((i) => i.key === "h3");
     expect(h3).toMatchObject({ surfaced: true, lastHelper: true });
   });
