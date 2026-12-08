@@ -2,6 +2,10 @@
 // terminal and pages its history back to the start. Read-only.
 //
 //   bun scripts/mobile-smoke.ts [--url http://127.0.0.1:7842] [--token <t> | state folder's token] [--watch <terminal>] [--turns 3]
+//                               [--origin [<origin>]]
+//
+// --origin sends an Origin header on the WebSocket upgrade, as React Native's WebSocket always
+// does: alone, the one it would send (http://<host>:<port> of the URL); with a value, that value.
 
 import { readFileSync } from "fs";
 import { homedir } from "os";
@@ -17,6 +21,9 @@ const state = process.env.HERDR_CLAUDE_VIEW_STATE ?? join(homedir(), ".local/sta
 const token = arg("token") ?? readFileSync(join(state, "mobile-token"), "utf8").trim();
 const turns = Number(arg("turns") ?? 3);
 const auth = { authorization: `Bearer ${token}` };
+const originAt = process.argv.indexOf("--origin");
+const next = process.argv[originAt + 1];
+const origin = originAt < 0 ? undefined : next && !next.startsWith("--") ? next : new URL(url).origin;
 
 const short = (s: string | null | undefined, n = 70) => (s ?? "").replace(/\s+/g, " ").slice(0, n);
 const age = (ms: number) => (ms ? `${Math.round((Date.now() - ms) / 60000)}m` : "?");
@@ -31,7 +38,9 @@ function printAgents(agents: AgentSummary[]) {
     );
 }
 
-const ws = new WebSocket(`${url.replace(/^http/, "ws")}/m/ws`);
+// Bun's WebSocket takes headers as an extension; React Native's sets Origin on its own.
+const ws = new WebSocket(`${url.replace(/^http/, "ws")}/m/ws`, (origin ? { headers: { origin } } : undefined) as any);
+if (origin) console.log(`Origin: ${origin}`);
 let watched: string | undefined = arg("watch");
 let gotAgents = false;
 let done = false;

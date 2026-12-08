@@ -165,7 +165,8 @@ HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun scripts/mobile-smoke.ts --url http://12
 ```
 
 `scripts/mobile-smoke.ts` is a scripted phone: it prints the inbox, watches a session and pages
-its history back to the start. It only reads. To resolve sessions started before the hook wrote
+its history back to the start. It only reads. `--origin` makes its WebSocket send the Origin that
+React Native's does (`--origin <value>` sends any other, to see it refused). To resolve sessions started before the hook wrote
 into the development state folder, link its `terminals` folder to the real one.
 
 ## How it works
