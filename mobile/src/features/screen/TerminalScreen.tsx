@@ -1,85 +1,321 @@
-// PLACEHOLDER screen view (phase 1b): the terminal's text, refreshed every second, and a key bar.
-// The chat agent replaces this file's body (zoom, better key bar). Keep the export and its props.
+// The terminal's screen as monospace text, refreshed every second while visible (paused when the
+// screen loses focus or the app goes to the background), with zoom (buttons and pinch), scrolling
+// both ways, a key bar and a small message field. It is the whole view for agents without a chat
+// (`chat: false`, or a session the bridge reports `unavailable`) and the fallback for dialogs the
+// bridge can't read.
 import { useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { runOnJS, useAnimatedStyle } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { KeyName, Screen as ScreenText } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
+import { cn } from "@/lib/cn";
 import { useConnection } from "@/state/connect";
-import { useAgent } from "@/state/hooks";
-import { Banner, Chip, Screen, Skeleton, Text, useIsWide } from "@/ui";
+import { useAgent, useSession } from "@/state/hooks";
+import { useColors, useTypeScale } from "@/theme/appearance";
+import { fonts } from "@/theme/tokens";
+import { AppBar, Banner, Icon, IconButton, Icons, Skeleton, StatusChip, Text, useIsWide } from "@/ui";
+import { ChatIcons } from "../chat/chatIcons";
+import { ConnectionBanner } from "../shell/ConnectionBanner";
 
-const KEYS: { label: string; keys: KeyName[] }[] = [
-  { label: "esc", keys: ["esc"] },
-  { label: "enter", keys: ["enter"] },
-  { label: "↑", keys: ["up"] },
-  { label: "↓", keys: ["down"] },
-  { label: "tab", keys: ["tab"] },
-  { label: "1", keys: ["1"] },
-  { label: "2", keys: ["2"] },
-  { label: "3", keys: ["3"] },
-  { label: "y", keys: ["y"] },
-  { label: "n", keys: ["n"] },
-  { label: "^C", keys: ["ctrl+c"] },
+const REFRESH_MS = 1000;
+const ZOOM_MIN = 0.55;
+const ZOOM_MAX = 2.2;
+const ZOOM_STEP = 1.15;
+
+type Key = { label: string; keys: KeyName[]; a11y: string; icon?: keyof typeof KEY_ICONS; danger?: boolean };
+
+const KEY_ICONS = { up: Icons.ArrowUp, down: Icons.ArrowDown, left: ChatIcons.ArrowLeft, right: ChatIcons.ArrowRight, enter: ChatIcons.CornerDownLeft } as const;
+
+const KEYS: Key[] = [
+  { label: "esc", keys: ["esc"], a11y: "Escape" },
+  { label: "enter", keys: ["enter"], a11y: "Enter", icon: "enter" },
+  { label: "↑", keys: ["up"], a11y: "Up arrow", icon: "up" },
+  { label: "↓", keys: ["down"], a11y: "Down arrow", icon: "down" },
+  { label: "←", keys: ["left"], a11y: "Left arrow", icon: "left" },
+  { label: "→", keys: ["right"], a11y: "Right arrow", icon: "right" },
+  { label: "tab", keys: ["tab"], a11y: "Tab" },
+  { label: "⇧tab", keys: ["shift+tab"], a11y: "Shift Tab" },
+  { label: "1", keys: ["1"], a11y: "1" },
+  { label: "2", keys: ["2"], a11y: "2" },
+  { label: "3", keys: ["3"], a11y: "3" },
+  { label: "y", keys: ["y"], a11y: "y" },
+  { label: "n", keys: ["n"], a11y: "n" },
+  { label: "^C", keys: ["ctrl+c"], a11y: "Control C", danger: true },
 ];
 
-export function TerminalScreen({ terminal }: { terminal: string }) {
+/**
+ * `primary`: this is the agent's main view (no chat), so on a phone it has the back button to the
+ * inbox and on a wide screen none. Otherwise it was opened from the chat and always goes back.
+ */
+export function TerminalScreen({ terminal, primary, note }: { terminal: string; primary?: boolean; note?: string | null }) {
   const connection = useConnection();
   const agent = useAgent(terminal);
+  const meta = useSession(terminal).meta;
   const wide = useIsWide();
+  const insets = useSafeAreaInsets();
+  const colors = useColors();
+  const type = useTypeScale();
   const [screen, setScreen] = useState<ScreenText | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [keyError, setKeyError] = useState<string | null>(null);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (!connection) return;
-      let alive = true;
-      const load = () =>
-        connection.screen(terminal).then(
-          (s) => alive && (setScreen(s), setError(null)),
-          (e) => alive && setError(e instanceof Error ? e.message : String(e)),
-        );
-      load();
-      const t = setInterval(load, 1000);
-      return () => {
-        alive = false;
-        clearInterval(t);
-      };
-    }, [connection, terminal]),
-  );
+  useScreenFeed(terminal, setScreen, setError);
 
-  const press = (keys: KeyName[]) => connection?.keys(terminal, keys).then((r) => !r.ok && haptic("error"));
+  const fontSize = Math.round(type.code.size * zoom * 2) / 2;
+  const lineHeight = Math.round(fontSize * 1.42);
+  const zoomBy = (k: number) => setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * k)));
+
+  const pinchStart = useRef(1);
+  const pinch = Gesture.Pinch()
+    .onStart(() => {
+      runOnJS(beginPinch)();
+    })
+    .onUpdate((e) => {
+      runOnJS(applyPinch)(e.scale);
+    });
+  function beginPinch() {
+    pinchStart.current = zoom;
+  }
+  function applyPinch(scale: number) {
+    const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, pinchStart.current * scale));
+    setZoom(Math.round(z * 20) / 20);
+  }
+
+  const press = async (k: Key) => {
+    if (!connection) return;
+    const go = async () => {
+      haptic("tap");
+      setKeyError(null);
+      try {
+        const r = await connection.keys(terminal, k.keys);
+        if (!r.ok) {
+          setKeyError(r.reason);
+          haptic("error");
+        }
+      } catch (e) {
+        setKeyError(e instanceof Error ? e.message : String(e));
+        haptic("error");
+      }
+    };
+    if (k.danger)
+      Alert.alert("Send Ctrl+C?", "It stops what the program is doing. Pressed twice, it can quit the program.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Send", style: "destructive", onPress: go },
+      ]);
+    else go();
+  };
+
+  const kb = useReanimatedKeyboardAnimation();
+  const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }), [insets.bottom]);
+  const state = meta?.state ?? agent?.state ?? "unknown";
+  const where = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
 
   return (
-    <Screen
-      back={!wide || agent?.chat !== false}
-      title={agent?.title ?? terminal}
-      subtitle="Terminal"
-      footer={
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-4 py-3" className="border-t border-border">
-          {KEYS.map((k) => (
-            <Chip key={k.label} label={k.label} onPress={() => press(k.keys)} />
-          ))}
-        </ScrollView>
-      }
-    >
-      {error && <Banner tone="error" title="Could not read the screen" message={error} className="mx-4 mb-2" />}
-      {!screen ? (
-        <View className="gap-2 p-4">
-          {Array.from({ length: 8 }, (_, i) => (
-            <Skeleton key={i} width={`${40 + ((i * 37) % 55)}%`} height={12} />
-          ))}
-        </View>
-      ) : (
-        <ScrollView className="flex-1 bg-code-bg">
-          <ScrollView horizontal contentContainerClassName="p-3">
-            <Text variant="code" className="text-code-fg">
-              {screen.text}
+    <View className="flex-1 bg-screen">
+      <AppBar
+        back={primary ? !wide : true}
+        subtitle={
+          <View className="min-w-0">
+            <Text variant="headline" numberOfLines={1} ellipsizeMode="middle">
+              {meta?.title || agent?.title || terminal}
             </Text>
-          </ScrollView>
-        </ScrollView>
+            <View className="mt-0.5 flex-row items-center gap-2">
+              <StatusChip state={state} size="sm" />
+              <Text variant="caption" tone="muted" numberOfLines={1} className="shrink">
+                {[primary ? agent?.program : "Terminal", where].filter(Boolean).join(" · ")}
+              </Text>
+            </View>
+          </View>
+        }
+        right={
+          <View className="flex-row">
+            <IconButton icon={ChatIcons.ZoomOut} label="Smaller text" disabled={zoom <= ZOOM_MIN} onPress={() => zoomBy(1 / ZOOM_STEP)} />
+            <IconButton icon={ChatIcons.ZoomIn} label="Larger text" disabled={zoom >= ZOOM_MAX} onPress={() => zoomBy(ZOOM_STEP)} />
+          </View>
+        }
+      />
+      <ConnectionBanner className="mx-4 mb-2" />
+      {!!note && <Banner tone="neutral" title="No chat for this agent" message={`${note}. This is its terminal screen.`} className="mx-4 mb-2" />}
+      {error && <Banner tone="error" title="Could not read the screen" message={error} className="mx-4 mb-2" />}
+      <GestureDetector gesture={pinch}>
+        <View className="mx-3 mb-2 flex-1 overflow-hidden rounded-md border border-border bg-code-bg">
+          {!screen ? (
+            <View className="gap-2.5 p-4">
+              {Array.from({ length: 10 }, (_, i) => (
+                <Skeleton key={i} width={`${35 + ((i * 37) % 60)}%`} height={11} />
+              ))}
+            </View>
+          ) : (
+            <ScrollView className="flex-1" contentContainerClassName="py-3" nestedScrollEnabled>
+              <ScrollView horizontal nestedScrollEnabled contentContainerClassName="px-3" showsHorizontalScrollIndicator>
+                <Text
+                  selectable
+                  accessibilityLabel="Terminal screen"
+                  style={{ fontFamily: fonts.mono, fontSize, lineHeight, color: colors["code-fg"] }}
+                  maxFontSizeMultiplier={1}
+                >
+                  {screen.text.replace(/\s+$/, "")}
+                </Text>
+              </ScrollView>
+            </ScrollView>
+          )}
+        </View>
+      </GestureDetector>
+      {!!keyError && (
+        <View className="mx-4 mb-1 flex-row items-center gap-2">
+          <Icon icon={Icons.AlertCircle} size={14} tone="error-text" />
+          <Text variant="label" tone="error" className="flex-1" numberOfLines={2}>
+            {keyError}
+          </Text>
+        </View>
       )}
-    </Screen>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="always"
+        contentContainerClassName="gap-1.5 px-3 py-1"
+        className="grow-0"
+        accessibilityLabel="Keys"
+      >
+        {KEYS.map((k) => (
+          <KeyCap key={k.label} k={k} onPress={() => press(k)} />
+        ))}
+      </ScrollView>
+      <MessageField terminal={terminal} />
+      <Animated.View style={bottomStyle} className="bg-screen" />
+    </View>
+  );
+}
+
+function KeyCap({ k, onPress }: { k: Key; onPress: () => void }) {
+  const icon = k.icon ? KEY_ICONS[k.icon] : null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={k.a11y}
+      onPress={onPress}
+      className={cn(
+        "h-11 min-w-11 items-center justify-center rounded-md border px-3 active:bg-surface-3",
+        k.danger ? "border-error/30 bg-error-soft" : "border-border bg-surface-2",
+      )}
+    >
+      {icon ? (
+        <Icon icon={icon} size={18} tone="fg" />
+      ) : (
+        <Text variant="label" mono weight="medium" tone={k.danger ? "error" : "default"}>
+          {k.label}
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
+/** A one-line message to the terminal (the bridge's send rules apply). */
+function MessageField({ terminal }: { terminal: string }) {
+  const connection = useConnection();
+  const colors = useColors();
+  const type = useTypeScale();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async () => {
+    if (!connection || !text.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const g = await connection.send(terminal, text.trim());
+      if (g.ok) {
+        setText("");
+        haptic("success");
+      } else {
+        setError(g.reason);
+        haptic("warning");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      haptic("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const can = !!text.trim() && !busy && !!connection;
+  return (
+    <View className="gap-1 px-3 pb-2 pt-1.5">
+      {!!error && (
+        <Text variant="label" tone="error" numberOfLines={2} className="px-1">
+          {error}
+        </Text>
+      )}
+      <View className="min-h-11 flex-row items-center rounded-[22px] border border-border bg-surface-2 pl-4 pr-1">
+        <TextInput
+          value={text}
+          onChangeText={(t) => {
+            setText(t);
+            if (error) setError(null);
+          }}
+          placeholder="Type into the terminal"
+          placeholderTextColor={colors["fg-subtle"]}
+          selectionColor={colors.accent}
+          cursorColor={colors.accent}
+          returnKeyType="send"
+          onSubmitEditing={send}
+          submitBehavior="submit"
+          accessibilityLabel="Message to the terminal"
+          maxFontSizeMultiplier={1.6}
+          style={{ flex: 1, color: colors.fg, fontFamily: fonts.regular, fontSize: type.body.size, paddingVertical: 10 }}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send"
+          accessibilityState={{ disabled: !can, busy }}
+          disabled={!can}
+          onPress={send}
+          hitSlop={4}
+          className={cn("size-9 items-center justify-center rounded-full", can || busy ? "bg-accent" : "bg-surface-3")}
+        >
+          {busy ? <ActivityIndicator size={16} color={colors["accent-fg"]} /> : <Icon icon={Icons.ArrowUp} size={18} tone={can ? "accent-fg" : "fg-subtle"} strokeWidth={2.4} />}
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** Poll the screen every second while this view is focused and the app is in the foreground. */
+function useScreenFeed(terminal: string, setScreen: (s: ScreenText) => void, setError: (e: string | null) => void) {
+  const connection = useConnection();
+  const [foreground, setForeground] = useState(AppState.currentState === "active");
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => setForeground(s === "active"));
+    return () => sub.remove();
+  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      if (!connection || !foreground) return;
+      let alive = true;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      // One request at a time: the next starts a second after the last one finished.
+      const load = () =>
+        connection.screen(terminal).then(
+          (s) => {
+            if (!alive) return;
+            setScreen(s);
+            setError(null);
+          },
+          (e) => alive && setError(e instanceof Error ? e.message : String(e)),
+        ).finally(() => {
+          if (alive) timer = setTimeout(load, REFRESH_MS);
+        });
+      load();
+      return () => {
+        alive = false;
+        if (timer) clearTimeout(timer);
+      };
+    }, [connection, terminal, foreground, setScreen, setError]),
   );
 }

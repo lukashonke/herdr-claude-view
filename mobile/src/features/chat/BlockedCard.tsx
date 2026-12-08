@@ -1,0 +1,166 @@
+// The card above the composer while Claude waits on a dialog: the question, what it is about,
+// and one button per option. The bridge presses the option's key after herdr's quiet wait
+// (about 3 s), so a pressed option shows progress and every button stays off until the next
+// `meta` arrives. A 409 ("The dialog changed") shows its reason. When the dialog could not be
+// read (`prompt: null`), the card offers the terminal screen instead.
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
+
+import type { Prompt, SessionMeta } from "@/client/protocol";
+import { haptic } from "@/lib/haptics";
+import { cn } from "@/lib/cn";
+import { useConnection } from "@/state/connect";
+import { useColors } from "@/theme/appearance";
+import { Button, Icon, Icons, Text } from "@/ui";
+
+const LONG_DETAIL_LINES = 6;
+
+/** Commands and paths read best in monospace; plans and questions don't. */
+function monoDetail(p: Prompt): boolean {
+  return p.kind === "permission" && p.title !== "Would you like to proceed?";
+}
+
+export function BlockedCard({ terminal, meta, onShowScreen, maxHeight }: { terminal: string; meta: SessionMeta; onShowScreen: () => void; maxHeight: number }) {
+  const p = meta.prompt;
+  if (!p)
+    return (
+      <View className="mx-3 my-2 flex-row items-center gap-3 rounded-lg border border-blocked/30 bg-blocked-soft px-3.5 py-3">
+        <Icon icon={Icons.AlertTriangle} size={18} tone="blocked-text" />
+        <View className="min-w-0 flex-1">
+          <Text variant="label" weight="semibold" tone="blocked">
+            Claude is waiting in the terminal
+          </Text>
+          <Text variant="label" tone="blocked" className="opacity-90">
+            This dialog can't be answered here. Answer it on the screen.
+          </Text>
+        </View>
+        <Button label="Screen" icon={Icons.Terminal} size="sm" variant="secondary" onPress={onShowScreen} />
+      </View>
+    );
+  return <PromptCard terminal={terminal} meta={meta} prompt={p} maxHeight={maxHeight} />;
+}
+
+function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string; meta: SessionMeta; prompt: Prompt; maxHeight: number }) {
+  const connection = useConnection();
+  const colors = useColors();
+  // The option being answered, and the meta it was answered against: a newer meta ends it.
+  const [answering, setAnswering] = useState<{ option: string; meta: SessionMeta } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    if (answering && answering.meta !== meta) setAnswering(null);
+  }, [meta, answering]);
+  useEffect(() => {
+    setError(null);
+    setExpanded(false);
+  }, [p.title, p.detail]);
+
+  const busy = !!answering && answering.meta === meta;
+  const detailLines = p.detail ? p.detail.split("\n") : [];
+  const long = detailLines.length > LONG_DETAIL_LINES || p.detail.length > 420;
+  const mono = monoDetail(p);
+
+  const answer = async (option: string) => {
+    if (!connection || busy) return;
+    haptic("tap");
+    setError(null);
+    setAnswering({ option, meta });
+    try {
+      const r = await connection.answer(terminal, option);
+      if (r.ok) haptic("success");
+      else {
+        setAnswering(null);
+        setError(r.reason);
+        haptic("error");
+      }
+    } catch (e) {
+      setAnswering(null);
+      setError(e instanceof Error ? e.message : String(e));
+      haptic("error");
+    }
+  };
+
+  return (
+    <View className="mx-3 my-2 overflow-hidden rounded-lg border border-blocked/35 bg-surface" style={maxHeight > 0 ? { maxHeight } : undefined}>
+      <View className="flex-row items-center gap-2 bg-blocked-soft px-3.5 py-2">
+        <Icon icon={Icons.AlertTriangle} size={14} tone="blocked-text" />
+        <Text variant="caption" weight="semibold" tone="blocked">
+          {p.kind === "question" ? "Claude asks" : p.title === "Would you like to proceed?" ? "Plan ready" : "Needs your permission"}
+        </Text>
+      </View>
+      <ScrollView nestedScrollEnabled bounces={false} contentContainerClassName="gap-2.5 px-3.5 pb-3.5 pt-3">
+        <Text weight="semibold">{p.title}</Text>
+        {!!p.detail && (
+          <View className="gap-1">
+            <View className={cn("rounded-md", mono ? "bg-code-bg px-3 py-2" : undefined)}>
+              <Text selectable variant={mono ? "code" : "label"} tone="muted" numberOfLines={long && !expanded ? LONG_DETAIL_LINES : undefined}>
+                {p.detail}
+              </Text>
+            </View>
+            {long && (
+              <Pressable accessibilityRole="button" hitSlop={6} onPress={() => setExpanded((x) => !x)} className="min-h-8 justify-center self-start">
+                <Text variant="label" weight="medium" tone="accent">
+                  {expanded ? "Show less" : "Show all"}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+        <View className="gap-2">
+          {p.options.map((o, i) => {
+            const pressed = answering?.option === o.id && busy;
+            return (
+              <Pressable
+                key={o.id}
+                accessibilityRole="button"
+                accessibilityLabel={o.description ? `${o.label}. ${o.description}` : o.label}
+                accessibilityState={{ disabled: busy, selected: o.selected, busy: pressed }}
+                disabled={busy}
+                onPress={() => answer(o.id)}
+                className={cn(
+                  "min-h-11 flex-row items-center gap-3 rounded-md border px-3 py-2.5",
+                  o.selected ? "border-accent bg-accent-soft" : "border-border bg-surface-2",
+                  busy && !pressed && "opacity-50",
+                  "active:opacity-80",
+                )}
+              >
+                <View className={cn("size-6 items-center justify-center rounded-full", o.selected ? "bg-accent" : "bg-surface-3")}>
+                  {pressed ? (
+                    <ActivityIndicator size={12} color={o.selected ? colors["accent-fg"] : colors.fg} />
+                  ) : (
+                    <Text variant="caption" weight="semibold" tone={o.selected ? "on-accent" : "muted"}>
+                      {i + 1}
+                    </Text>
+                  )}
+                </View>
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text variant="label" weight={o.selected ? "semibold" : "medium"} tone={o.selected ? "accent" : "default"}>
+                    {o.label}
+                  </Text>
+                  {!!o.description && (
+                    <Text variant="caption" tone="muted">
+                      {o.description}
+                    </Text>
+                  )}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+        {busy && (
+          <Text variant="caption" tone="subtle">
+            Answering… Claude picks it up in a few seconds.
+          </Text>
+        )}
+        {!!error && (
+          <View className="flex-row items-center gap-2">
+            <Icon icon={Icons.AlertCircle} size={14} tone="error-text" />
+            <Text variant="label" tone="error" className="flex-1">
+              {error}
+            </Text>
+          </View>
+        )}
+      </ScrollView>
+    </View>
+  );
+}

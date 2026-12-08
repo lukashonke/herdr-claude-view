@@ -1,179 +1,309 @@
-// PLACEHOLDER chat (phase 1b): shows the session's blocks plainly so the data path can be seen
-// end to end. The chat agent replaces this file's body (markdown, tool groups, composer, blocked
-// card, scrolling rules). Keep the export and its props: the route passes `terminal`.
-import { router } from "expo-router";
-import { useState } from "react";
-import { ScrollView, View } from "react-native";
+// A Claude Code session as a chat: header (title, space · tab, state, Screen button), the feed
+// (virtualized; opens at the bottom, follows new content only while at the bottom), the blocked
+// card and the composer, which ride the keyboard. Renders full-screen on a phone and inside the
+// detail pane of the wide layout, so it sizes from its own layout, never the window.
+import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState, Pressable, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import type { Block } from "@/client/protocol";
-import { haptic } from "@/lib/haptics";
+import type { AgentState } from "@/client/protocol";
 import { routes } from "@/navigation";
 import { useConnection } from "@/state/connect";
 import { useAgent, useSession, useWatch } from "@/state/hooks";
-import type { ToolResult } from "@/state/session";
-import { loadEarlier } from "@/state/stores";
-import { Banner, Button, Card, EmptyState, IconButton, Icons, Screen, Skeleton, StatusChip, Text, TextField, useIsWide } from "@/ui";
+import { loadEarlier, patchAgent } from "@/state/stores";
+import { AppBar, Banner, Button, Icon, IconButton, Icons, Skeleton, StatusChip, Text, useIsWide } from "@/ui";
+import { TerminalScreen } from "../screen/TerminalScreen";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
+import { BlockedCard } from "./BlockedCard";
+import { prunePending, toggleRow, useOpenRows, usePending } from "./chatStore";
+import { Composer } from "./Composer";
+import { feed, unmatchedSends, type FeedEntry } from "./feed";
+import { FeedContext, type FeedActions } from "./feedContext";
+import { FeedRow, WORK_ROW } from "./FeedRows";
+import { ContentWidth } from "./Markdown";
+
+const GUTTER = 16;
+/** Reading width cap on tablets; the chat centers in wider panes. */
+const MAX_CONTENT = 760;
+const AT_END_SLOP = 48;
 
 export function ChatScreen({ terminal }: { terminal: string }) {
   useWatch(terminal);
+  const agent = useAgent(terminal);
+  const session = useSession(terminal);
+  const meta = session.meta;
+  const state: AgentState = meta?.state ?? agent?.state ?? "unknown";
+
+  useMarkSeen(terminal, agent?.unread ?? false);
+
+  if (session.unavailable || agent?.chat === false) return <TerminalScreen terminal={terminal} primary note={session.unavailable} />;
+
+  return <Chat terminal={terminal} state={state} />;
+}
+
+function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   const connection = useConnection();
   const agent = useAgent(terminal);
   const session = useSession(terminal);
   const wide = useIsWide();
+  const insets = useSafeAreaInsets();
   const meta = session.meta;
-  const state = meta?.state ?? agent?.state ?? "unknown";
+  const open = useOpenRows(terminal);
+  const pending = usePending(terminal);
+  const listRef = useRef<LegendListRef>(null);
+  const [width, setWidth] = useState(0);
+  const [height, setHeight] = useState(0);
+  const [elevated, setElevated] = useState(false);
+  const [atEnd, setAtEnd] = useState(true);
+  const [fresh, setFresh] = useState(false);
+
+  const active = state === "working" || state === "blocked";
+  const cwd = session.info?.cwd ?? agent?.cwd ?? null;
+  const entries = useMemo(
+    () => feed({ blocks: session.blocks, results: session.results, active, open, pending, cwd }),
+    [session.blocks, session.results, active, open, pending, cwd],
+  );
+
+  // Forget sends the transcript now shows.
+  useEffect(() => {
+    prunePending(terminal, unmatchedSends(pending, session.blocks));
+  }, [terminal, pending, session.blocks]);
+
+  // New rows while scrolled up: the jump button says so.
+  const lastId = entries.at(-1)?.id;
+  const seenLast = useRef(lastId);
+  useEffect(() => {
+    if (lastId !== seenLast.current && !atEnd) setFresh(true);
+    seenLast.current = lastId;
+  }, [lastId, atEnd]);
+
+  const index = useMemo(() => new Set(entries.map((e) => e.id)), [entries]);
+  const actions = useMemo<FeedActions>(
+    () => ({
+      cwd,
+      isOpen: (id) => open.has(id),
+      toggle: (id) => {
+        // Keep the toggled row where it is on screen while the rows below it grow or shrink.
+        const key = anchorFor(id, index);
+        const list = listRef.current;
+        if (list && key) {
+          list.cancelScroll();
+          list.anchorVisibleContent({ key });
+        }
+        toggleRow(terminal, id);
+      },
+    }),
+    [cwd, open, index, terminal],
+  );
+
+  const onLayout = (e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width));
+  const gutter = Math.max(GUTTER, (width - MAX_CONTENT) / 2);
+  const content = useMemo(() => ({ width: Math.max(0, width - 2 * gutter), gutter }), [width, gutter]);
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const top = contentOffset.y > 2;
+    if (top !== elevated) setElevated(top);
+    const end = contentSize.height - contentOffset.y - layoutMeasurement.height < AT_END_SLOP;
+    if (end !== atEnd) setAtEnd(end);
+    if (end && fresh) setFresh(false);
+  };
+
+  const showScreen = () => router.push(routes.screen(terminal));
+  const kb = useReanimatedKeyboardAnimation();
+  const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }), [insets.bottom]);
+  const blocked = state === "blocked" && !!meta;
+  const subtitle = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
 
   return (
-    <Screen
-      back={!wide}
-      title={meta?.title ?? agent?.title ?? terminal}
-      subtitle={<StatusChip state={state} size="sm" className="mt-0.5" />}
-      right={<IconButton icon={Icons.Terminal} label="Show the terminal screen" onPress={() => router.push(routes.screen(terminal))} />}
-      footer={meta && !session.unavailable ? <Composer terminal={terminal} /> : undefined}
-    >
-      <ConnectionBanner className="mx-4 mb-2" />
-      {session.unavailable ? (
-        <EmptyState icon={Icons.Terminal} title="No chat for this agent" message={session.unavailable} action={{ label: "Show the screen", onPress: () => router.push(routes.screen(terminal)) }} />
-      ) : !session.loaded ? (
-        <View className="gap-3 p-4">
-          <Skeleton width="60%" height={14} />
-          <Skeleton width="90%" height={12} />
-          <Skeleton width="75%" height={12} />
-        </View>
-      ) : (
-        <ScrollView contentContainerClassName="gap-3 p-4">
-          {session.earlier && (
-            <Button
-              label={session.history.loading ? "Loading…" : "Show earlier"}
-              loading={session.history.loading}
-              size="sm"
-              className="self-center"
-              onPress={() => connection && loadEarlier(terminal, (c) => connection.history(terminal, c))}
-            />
-          )}
-          {session.history.error && <Banner tone="error" title="Could not load earlier turns" message={session.history.error} />}
-          {session.blocks.map((b) => (
-            <BlockView key={b.id} block={b} result={b.kind === "tool" ? session.results[b.id] : undefined} />
-          ))}
-          {meta?.prompt && (
-            <Card className="gap-3">
-              <Text weight="semibold">{meta.prompt.title}</Text>
-              {!!meta.prompt.detail && (
-                <Text variant="code" tone="muted">
-                  {meta.prompt.detail}
+    <View className="flex-1 bg-screen" onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+      <AppBar
+        back={!wide}
+        elevated={elevated}
+        subtitle={
+          <View className="min-w-0">
+            <Text variant="headline" numberOfLines={1} ellipsizeMode="middle">
+              {meta?.title || agent?.title || terminal}
+            </Text>
+            <View className="mt-0.5 flex-row items-center gap-2">
+              <StatusChip state={state} size="sm" />
+              {!!subtitle && (
+                <Text variant="caption" tone="muted" numberOfLines={1} className="shrink">
+                  {subtitle}
                 </Text>
               )}
-              {meta.prompt.options.map((o) => (
-                <Button
-                  key={o.id}
-                  label={o.label}
-                  variant={o.selected ? "primary" : "secondary"}
-                  block
-                  onPress={() => connection?.answer(terminal, o.id).then((r) => haptic(r.ok ? "success" : "error"))}
-                />
-              ))}
-            </Card>
-          )}
-          {state === "blocked" && meta && !meta.prompt && (
-            <Banner tone="warning" title="Claude is waiting in the terminal" action={{ label: "Open", onPress: () => router.push(routes.screen(terminal)) }} />
-          )}
-        </ScrollView>
+            </View>
+          </View>
+        }
+        right={<IconButton icon={Icons.Terminal} label="Show the terminal screen" onPress={showScreen} />}
+      />
+      <ConnectionBanner className="mx-4 mb-2" />
+      <View className="flex-1" onLayout={onLayout}>
+        {!session.loaded || width === 0 ? (
+          <FeedSkeleton />
+        ) : (
+          <ContentWidth.Provider value={content}>
+            <FeedContext.Provider value={actions}>
+              <LegendList
+                ref={listRef}
+                data={entries}
+                extraData={actions}
+                keyExtractor={(e) => e.id}
+                getItemType={itemType}
+                getFixedItemSize={fixedSize}
+                itemsAreEqual={sameEntry}
+                renderItem={({ item }) => <FeedRow entry={item} />}
+                estimatedItemSize={72}
+                drawDistance={800}
+                initialScrollAtEnd
+                alignItemsAtEnd
+                maintainScrollAtEnd={{ animated: false, on: { dataChange: true, itemLayout: true, layout: true } }}
+                maintainScrollAtEndThreshold={0.05}
+                maintainVisibleContentPosition
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                onScroll={onScroll}
+                scrollEventThrottle={32}
+                contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 12 }}
+                ListHeaderComponent={<EarlierControl terminal={terminal} />}
+              />
+            </FeedContext.Provider>
+          </ContentWidth.Provider>
+        )}
+        {!atEnd && session.loaded && (
+          <View pointerEvents="box-none" className="absolute bottom-3 left-0 right-0 items-center">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={fresh ? "New messages. Jump to the latest" : "Jump to the latest"}
+              onPress={() => {
+                setFresh(false);
+                listRef.current?.scrollToEnd({ animated: true });
+              }}
+              className="h-10 flex-row items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 shadow-sm active:bg-surface-2"
+            >
+              <Icon icon={Icons.ArrowDown} size={16} tone={fresh ? "accent-text" : "fg-muted"} />
+              <Text variant="label" weight="medium" tone={fresh ? "accent" : "muted"}>
+                {fresh ? "New messages" : "Latest"}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+      {/* While Claude waits on a dialog the card takes the composer's place: nothing can be sent anyway. */}
+      {blocked ? (
+        <BlockedCard terminal={terminal} meta={meta!} onShowScreen={showScreen} maxHeight={height * 0.62} />
+      ) : (
+        (meta || connection) && <Composer terminal={terminal} gate={meta?.input ?? null} />
       )}
-    </Screen>
+      <Animated.View style={bottomStyle} className="bg-screen" />
+    </View>
   );
 }
 
-function BlockView({ block: b, result }: { block: Block; result?: ToolResult }) {
-  switch (b.kind) {
-    case "user":
-      return (
-        <View className="max-w-[85%] self-end rounded-xl bg-bubble px-3.5 py-2.5">
-          {!!b.from && (
-            <Text variant="caption" tone="muted">
-              from {b.from}
-            </Text>
-          )}
-          <Text>{b.text}</Text>
-        </View>
-      );
-    case "text":
-      return <Text>{b.text}</Text>;
-    case "thinking":
-      return (
-        <Text variant="label" tone="subtle">
-          Thought{b.ms ? ` for ${(b.ms / 1000).toFixed(1)}s` : ""}
-        </Text>
-      );
-    case "command":
-      return (
-        <Text variant="code" tone="accent">
-          {b.name} {b.args}
-        </Text>
-      );
-    case "notice":
-      return (
-        <Text variant="label" tone={b.tone === "error" ? "error" : "muted"} className="self-center">
-          {b.text}
-        </Text>
-      );
-    case "tool": {
-      const first = Object.values(b.input)[0];
-      return (
-        <View className="gap-1 rounded-md bg-surface-2 px-3 py-2">
-          <Text variant="label" weight="medium" tone={result?.isError ? "error" : "default"} numberOfLines={1}>
-            {b.name} · {typeof first === "string" ? first : ""}
-          </Text>
-          {result ? (
-            <Text variant="code" tone={result.isError ? "error" : "muted"} numberOfLines={3}>
-              {result.text || "(no output)"}
-            </Text>
-          ) : (
-            <Text variant="caption" tone="subtle">
-              running…
-            </Text>
-          )}
-        </View>
-      );
-    }
+function EarlierControl({ terminal }: { terminal: string }) {
+  const connection = useConnection();
+  const session = useSession(terminal);
+  if (!session.earlier && !session.history.error) return <View className="h-2" />;
+  return (
+    <View className="items-center gap-2 pb-2 pt-3">
+      {session.history.error && <Banner tone="error" title="Could not load earlier turns" message={session.history.error} className="self-stretch" />}
+      {session.earlier && (
+        <Button
+          label={session.history.loading ? "Loading…" : "Show earlier"}
+          loading={session.history.loading}
+          icon={Icons.ArrowUp}
+          size="sm"
+          onPress={() => connection && loadEarlier(terminal, (c) => connection.history(terminal, c))}
+        />
+      )}
+    </View>
+  );
+}
+
+function FeedSkeleton() {
+  return (
+    <View className="flex-1 justify-end gap-4 px-4 pb-4">
+      <View className="items-end">
+        <Skeleton width="62%" height={44} radius={20} />
+      </View>
+      <Skeleton width="40%" height={14} />
+      <Skeleton width="92%" height={14} />
+      <Skeleton width="84%" height={14} />
+      <Skeleton width="70%" height={14} />
+      <View className="items-end">
+        <Skeleton width="48%" height={44} radius={20} />
+      </View>
+      <Skeleton width="56%" height={14} />
+    </View>
+  );
+}
+
+// ------------------------------------------------------------------ list helpers
+
+function itemType(e: FeedEntry): string {
+  if ((e.type === "tool" || e.type === "thought" || e.type === "agent") && e.open) return `${e.type}:open`;
+  return e.type;
+}
+
+/** Closed work rows have a known height; everything else is measured. */
+function fixedSize(e: FeedEntry): number | undefined {
+  switch (e.type) {
+    case "fold":
+    case "group":
+      return WORK_ROW;
+    case "tool":
+    case "thought":
+    case "agent":
+      return e.open ? undefined : WORK_ROW;
+    default:
+      return undefined;
   }
 }
 
-function Composer({ terminal }: { terminal: string }) {
+/** Rows are rebuilt on every change, but their fields point at the same blocks and results. */
+function sameEntry(a: FeedEntry, b: FeedEntry): boolean {
+  if (a === b) return true;
+  if (a.type !== b.type || a.id !== b.id) return false;
+  const ka = Object.keys(a) as (keyof FeedEntry)[];
+  return ka.every((k) => a[k] === b[k]);
+}
+
+/** The list row that holds a toggle: the row itself, or the call whose output or diff it is. */
+function anchorFor(id: string, rows: ReadonlySet<string>): string | null {
+  if (rows.has(id)) return id;
+  const m = id.match(/^(?:out|diff|prompt|more):([^:]+)/);
+  if (!m) return null;
+  for (const key of [m[1]!, `tool:${m[1]}`, `agent:${m[1]}`]) if (rows.has(key)) return key;
+  return null;
+}
+
+// ------------------------------------------------------------------ seen
+
+/** Tell the bridge the chat was looked at: when it opens, and when it turns unread while open. */
+function useMarkSeen(terminal: string, unread: boolean) {
   const connection = useConnection();
-  const gate = useSession(terminal).meta?.input;
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const closed = gate && !gate.ok ? gate.reason : null;
-  const send = async () => {
-    if (!connection || !text.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const g = await connection.send(terminal, text.trim());
-      if (g.ok) {
-        setText("");
-        haptic("success");
-      } else setError(g.reason);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      haptic("error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <View className="gap-2 border-t border-border bg-screen px-4 pb-2 pt-3">
-      <TextField
-        value={text}
-        onChangeText={setText}
-        editable={!closed}
-        placeholder={closed ?? "Message Claude"}
-        multiline
-        error={error}
-        trailing={<IconButton icon={Icons.ArrowUp} label="Send" variant="accent" size={18} disabled={!!closed || !text.trim() || busy} onPress={send} />}
-      />
-    </View>
+  const [focused, setFocused] = useState(false);
+  const [foreground, setForeground] = useState(AppState.currentState === "active");
+  const opened = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
   );
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (s) => setForeground(s === "active"));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!connection || !focused || !foreground) return;
+    if (opened.current && !unread) return;
+    opened.current = true;
+    patchAgent(terminal, { unread: false });
+    connection.seen(terminal).catch(() => {});
+  }, [connection, focused, foreground, unread, terminal]);
 }

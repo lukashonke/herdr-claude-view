@@ -1,0 +1,309 @@
+// Claude's markdown as React Native views: paragraphs and headings as selectable text, lists and
+// task lists, quotes, code blocks (language label, copy button, sideways scroll, syntax colors)
+// and tables that keep their columns readable and scroll sideways when wider than the chat.
+// Parsing lives in src/lib/markdown.ts; this file only draws the tree.
+import * as Clipboard from "expo-clipboard";
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Linking, Pressable, ScrollView, Text as RNText, View } from "react-native";
+
+import { haptic } from "@/lib/haptics";
+import { highlight, type Hl } from "@/lib/highlight";
+import { inlineText, parseMarkdown, type Align, type Inline, type MdBlock } from "@/lib/markdown";
+import { cn } from "@/lib/cn";
+import { useColors, useTypeScale } from "@/theme/appearance";
+import { Icon, Icons, Text } from "@/ui";
+
+/** The width the chat's content has (the list's width minus its gutters), and the gutter. */
+export const ContentWidth = createContext<{ width: number; gutter: number }>({ width: 360, gutter: 16 });
+
+export const Markdown = memo(function Markdown({ text, tone = "default" }: { text: string; tone?: "default" | "muted" }) {
+  const tree = useMemo(() => parseMarkdown(text), [text]);
+  return <Blocks blocks={tree} tone={tone} />;
+});
+
+function Blocks({ blocks, tone, tight }: { blocks: readonly MdBlock[]; tone: "default" | "muted"; tight?: boolean }) {
+  return (
+    <View className={tight ? "gap-1.5" : "gap-3"}>
+      {blocks.map((b, i) => (
+        <BlockView key={i} block={b} tone={tone} />
+      ))}
+    </View>
+  );
+}
+
+function BlockView({ block: b, tone }: { block: MdBlock; tone: "default" | "muted" }) {
+  switch (b.t) {
+    case "p":
+      return (
+        <Text selectable tone={tone}>
+          <Spans c={b.c} />
+        </Text>
+      );
+    case "h":
+      return (
+        <Text selectable variant={b.level === 1 ? "title" : b.level === 2 ? "headline" : "body"} weight="semibold" tone={tone} className={b.level <= 2 ? "mt-1" : undefined}>
+          <Spans c={b.c} />
+        </Text>
+      );
+    case "code":
+      return <CodeBlock code={b.text} lang={b.lang} />;
+    case "quote":
+      return (
+        <View className="border-l-[3px] border-border-strong pl-3">
+          <Blocks blocks={b.c} tone="muted" />
+        </View>
+      );
+    case "list":
+      return <List block={b} tone={tone} />;
+    case "table":
+      return <Table block={b} />;
+    case "hr":
+      return <View className="my-1 h-px bg-separator" />;
+  }
+}
+
+function List({ block: b, tone }: { block: Extract<MdBlock, { t: "list" }>; tone: "default" | "muted" }) {
+  const wide = b.ordered && b.start + b.items.length > 10;
+  return (
+    <View className="gap-1.5">
+      {b.items.map((it, i) => (
+        <View key={i} className="flex-row">
+          <View className={cn("items-end pr-2", wide ? "w-8" : "w-6")}>
+            {it.task !== null ? (
+              <View className={cn("mt-[3px] size-4 items-center justify-center rounded-xs border", it.task ? "border-accent bg-accent" : "border-border-strong")}>
+                {it.task && <Icon icon={Icons.Check} size={12} tone="accent-fg" strokeWidth={3} />}
+              </View>
+            ) : b.ordered ? (
+              <Text tone="muted">{`${b.start + i}.`}</Text>
+            ) : (
+              <Text tone="muted">•</Text>
+            )}
+          </View>
+          <View className="min-w-0 flex-1">
+            <Blocks blocks={it.c} tone={it.task ? "muted" : tone} tight />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** Inline runs inside one <Text>: nested <Text> spans, so a paragraph stays one selectable unit. */
+function Spans({ c }: { c: readonly Inline[] }) {
+  const colors = useColors();
+  const scale = useTypeScale();
+  return (
+    <>
+      {c.map((x, i) => {
+        switch (x.t) {
+          case "text":
+            return x.text;
+          case "br":
+            return "\n";
+          case "strong":
+            return (
+              <RNText key={i} className="font-ui-semibold">
+                <Spans c={x.c} />
+              </RNText>
+            );
+          case "em":
+            return (
+              <RNText key={i} className="font-ui-italic">
+                <Spans c={x.c} />
+              </RNText>
+            );
+          case "del":
+            return (
+              <RNText key={i} style={{ textDecorationLine: "line-through" }}>
+                <Spans c={x.c} />
+              </RNText>
+            );
+          case "code":
+            return (
+              <RNText key={i} className="font-code text-fg" style={{ fontSize: scale.body.size * 0.88, backgroundColor: colors["inline-code-bg"] }}>
+                {` ${x.text} `}
+              </RNText>
+            );
+          case "link": {
+            const href = x.href;
+            return (
+              <RNText
+                key={i}
+                className={href ? "text-accent-text underline" : undefined}
+                onPress={href ? () => Linking.openURL(href).catch(() => haptic("error")) : undefined}
+                accessibilityRole={href ? "link" : undefined}
+              >
+                <Spans c={x.c} />
+              </RNText>
+            );
+          }
+        }
+      })}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ code
+
+const HL_CLASS: Record<Exclude<Hl, null>, string> = {
+  keyword: "text-hl-keyword",
+  string: "text-hl-string",
+  number: "text-hl-number",
+  title: "text-hl-title",
+  attr: "text-hl-attr",
+  comment: "text-hl-comment",
+  meta: "text-hl-meta",
+};
+
+/** Copy text, with a short "Copied" state for the button that did it. */
+export function useCopy(): [boolean, (text: string) => void] {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return [
+    copied,
+    (text: string) => {
+      Clipboard.setStringAsync(text).then(
+        () => {
+          haptic("tap");
+          setCopied(true);
+        },
+        () => haptic("error"),
+      );
+    },
+  ];
+}
+
+export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [copied, copy] = useCopy();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={copied ? "Copied" : label}
+      hitSlop={10}
+      onPress={() => copy(text)}
+      className="h-7 flex-row items-center gap-1 rounded-sm px-1.5 active:bg-surface-3"
+    >
+      <Icon icon={copied ? Icons.Check : Icons.Copy} size={13} tone={copied ? "done-text" : "fg-subtle"} />
+      <Text variant="caption" tone={copied ? "done" : "subtle"}>
+        {copied ? "Copied" : label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** Highlighted code lines in one selectable <Text>. */
+export function CodeText({ code, lang, className }: { code: string; lang: string | null; className?: string }) {
+  const lines = useMemo(() => highlight(code, lang), [code, lang]);
+  return (
+    <Text selectable variant="code" className={cn("text-code-fg", className)}>
+      {lines.map((line, i) => (
+        <RNText key={i}>
+          {line.map((r, k) =>
+            r.hl ? (
+              <RNText key={k} className={HL_CLASS[r.hl]}>
+                {r.text}
+              </RNText>
+            ) : (
+              r.text
+            ),
+          )}
+          {i < lines.length - 1 ? "\n" : ""}
+        </RNText>
+      ))}
+    </Text>
+  );
+}
+
+export function CodeBlock({ code, lang, header = true }: { code: string; lang: string | null; header?: boolean }) {
+  return (
+    <View className="overflow-hidden rounded-md border border-border bg-code-bg">
+      {header && (
+        <View className="h-9 flex-row items-center justify-between border-b border-border pl-3 pr-1.5">
+          <Text variant="caption" mono tone="subtle" numberOfLines={1}>
+            {lang || "text"}
+          </Text>
+          <CopyButton text={code} />
+        </View>
+      )}
+      <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} contentContainerClassName="px-3 py-2.5">
+        <CodeText code={code} lang={lang} />
+      </ScrollView>
+    </View>
+  );
+}
+
+// ------------------------------------------------------------------ tables
+
+const MIN_COL = 72;
+const MAX_COL = 260;
+
+function Table({ block: b }: { block: Extract<MdBlock, { t: "table" }> }) {
+  const { width: avail, gutter } = useContext(ContentWidth);
+  const scale = useTypeScale();
+  const cols = b.header.length;
+  const widths = useMemo(() => {
+    // Size columns from their longest line, at an average glyph width of the cell font.
+    const glyph = scale.label.size * 0.56;
+    const pad = 24;
+    const raw = Array.from({ length: cols }, (_, c) => {
+      const cells = [b.header[c] ?? [], ...b.rows.map((r) => r[c] ?? [])];
+      const longest = Math.max(...cells.map((cell) => Math.max(...inlineText(cell).split("\n").map((l) => l.length))));
+      return Math.min(MAX_COL, Math.max(MIN_COL, Math.ceil(longest * glyph + pad)));
+    });
+    const total = raw.reduce((s, w) => s + w, 0);
+    // A table narrower than the chat stretches to fill it; a wider one scrolls.
+    return total < avail ? raw.map((w) => (w * avail) / total) : raw;
+  }, [b, cols, avail, scale.label.size]);
+  const total = widths.reduce((s, w) => s + w, 0);
+  const scrolls = total > avail + 0.5;
+
+  const grid = (
+    <View style={{ width: total }} className="overflow-hidden rounded-md border border-border">
+      <Row cells={b.header} widths={widths} align={b.align} header />
+      {b.rows.map((r, i) => (
+        <Row key={i} cells={r} widths={widths} align={b.align} last={i === b.rows.length - 1} />
+      ))}
+    </View>
+  );
+  if (!scrolls) return grid;
+  // Wide tables scroll from edge to edge of the chat, starting aligned with the text.
+  return (
+    <ScrollView
+      horizontal
+      nestedScrollEnabled
+      showsHorizontalScrollIndicator={false}
+      style={{ marginHorizontal: -gutter }}
+      contentContainerStyle={{ paddingHorizontal: gutter }}
+      accessibilityHint="Scrolls sideways"
+    >
+      {grid}
+    </ScrollView>
+  );
+}
+
+function Row({ cells, widths, align, header, last }: { cells: Inline[][]; widths: number[]; align: Align[]; header?: boolean; last?: boolean }) {
+  return (
+    <View className={cn("flex-row", header ? "bg-surface-2" : "bg-surface", !last && "border-b border-border")}>
+      {widths.map((w, c) => (
+        <View key={c} style={{ width: w }} className={cn("px-3 py-2", c > 0 && "border-l border-border")}>
+          <Text
+            selectable
+            variant="label"
+            weight={header ? "semibold" : "regular"}
+            style={{ textAlign: align[c] === "right" ? "right" : align[c] === "center" ? "center" : "left" }}
+          >
+            <Spans c={cells[c] ?? []} />
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export function Gap({ children }: { children: ReactNode }) {
+  return <View className="gap-3">{children}</View>;
+}
