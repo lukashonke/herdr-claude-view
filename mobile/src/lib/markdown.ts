@@ -1,0 +1,170 @@
+// Markdown as a small tree the chat renders with React Native components. The marked lexer does
+// the parsing (GitHub flavor: tables, task lists, strikethrough, autolinks); this file reduces its
+// tokens to what the app draws. Raw HTML is kept as plain text, never interpreted, and links that
+// are not http(s) lose their target. Pure; tested in markdown.test.ts.
+import { Lexer, type Token, type Tokens } from "marked";
+
+export type Inline =
+  | { t: "text"; text: string }
+  | { t: "strong"; c: Inline[] }
+  | { t: "em"; c: Inline[] }
+  | { t: "del"; c: Inline[] }
+  | { t: "code"; text: string }
+  /** `href` is null when the target is not an http(s) URL: show the text, don't open anything. */
+  | { t: "link"; href: string | null; c: Inline[] }
+  | { t: "br" };
+
+export type Align = "left" | "right" | "center" | null;
+
+export interface ListItem {
+  /** null: not a task; else whether it is checked. */
+  task: boolean | null;
+  c: MdBlock[];
+}
+
+export type MdBlock =
+  | { t: "p"; c: Inline[] }
+  | { t: "h"; level: number; c: Inline[] }
+  | { t: "code"; lang: string | null; text: string }
+  | { t: "quote"; c: MdBlock[] }
+  | { t: "list"; ordered: boolean; start: number; items: ListItem[] }
+  | { t: "table"; align: Align[]; header: Inline[][]; rows: Inline[][][] }
+  | { t: "hr" };
+
+export function safeHref(href: string | null | undefined): string | null {
+  const h = (href ?? "").trim();
+  return /^https?:\/\//i.test(h) ? h : null;
+}
+
+function inline(tokens: readonly Token[] | undefined): Inline[] {
+  const out: Inline[] = [];
+  const text = (s: string) => {
+    if (!s) return;
+    const prev = out.at(-1);
+    if (prev?.t === "text") prev.text += s;
+    else out.push({ t: "text", text: s });
+  };
+  for (const tok of tokens ?? []) {
+    switch (tok.type) {
+      case "text": {
+        const tt = tok as Tokens.Text;
+        if (tt.tokens?.length) out.push(...inline(tt.tokens));
+        else text(tt.text);
+        break;
+      }
+      case "escape":
+        text((tok as Tokens.Escape).text);
+        break;
+      case "strong":
+        out.push({ t: "strong", c: inline((tok as Tokens.Strong).tokens) });
+        break;
+      case "em":
+        out.push({ t: "em", c: inline((tok as Tokens.Em).tokens) });
+        break;
+      case "del":
+        out.push({ t: "del", c: inline((tok as Tokens.Del).tokens) });
+        break;
+      case "codespan":
+        out.push({ t: "code", text: (tok as Tokens.Codespan).text });
+        break;
+      case "br":
+        out.push({ t: "br" });
+        break;
+      case "link": {
+        const l = tok as Tokens.Link;
+        out.push({ t: "link", href: safeHref(l.href), c: inline(l.tokens) });
+        break;
+      }
+      case "image": {
+        const im = tok as Tokens.Image;
+        const href = safeHref(im.href);
+        out.push(href ? { t: "link", href, c: [{ t: "text", text: im.text || href }] } : { t: "text", text: im.text });
+        break;
+      }
+      case "html":
+        text((tok as Tokens.HTML).text);
+        break;
+      default:
+        if ("text" in tok && typeof tok.text === "string") text(tok.text);
+    }
+  }
+  return out;
+}
+
+function blocks(tokens: readonly Token[]): MdBlock[] {
+  const out: MdBlock[] = [];
+  for (const tok of tokens) {
+    switch (tok.type) {
+      case "space":
+      case "def":
+      case "checkbox":
+        break;
+      case "paragraph":
+        out.push({ t: "p", c: inline((tok as Tokens.Paragraph).tokens) });
+        break;
+      case "text": {
+        // Block-level text: the body of a tight list item.
+        const tt = tok as Tokens.Text;
+        out.push({ t: "p", c: tt.tokens?.length ? inline(tt.tokens) : [{ t: "text", text: tt.text }] });
+        break;
+      }
+      case "heading": {
+        const h = tok as Tokens.Heading;
+        out.push({ t: "h", level: h.depth, c: inline(h.tokens) });
+        break;
+      }
+      case "code": {
+        const c = tok as Tokens.Code;
+        out.push({ t: "code", lang: (c.lang ?? "").trim().split(/\s+/)[0] || null, text: c.text });
+        break;
+      }
+      case "blockquote":
+        out.push({ t: "quote", c: blocks((tok as Tokens.Blockquote).tokens) });
+        break;
+      case "list": {
+        const l = tok as Tokens.List;
+        out.push({
+          t: "list",
+          ordered: l.ordered,
+          start: typeof l.start === "number" ? l.start : 1,
+          items: l.items.map((it) => ({ task: it.task ? !!it.checked : null, c: blocks(it.tokens) })),
+        });
+        break;
+      }
+      case "table": {
+        const tb = tok as Tokens.Table;
+        out.push({
+          t: "table",
+          align: tb.align.map((a) => a ?? null),
+          header: tb.header.map((cell) => inline(cell.tokens)),
+          rows: tb.rows.map((r) => r.map((cell) => inline(cell.tokens))),
+        });
+        break;
+      }
+      case "hr":
+        out.push({ t: "hr" });
+        break;
+      case "html": {
+        const h = (tok as Tokens.HTML).text.trim();
+        if (h) out.push({ t: "p", c: [{ t: "text", text: h }] });
+        break;
+      }
+      default:
+        if ("text" in tok && typeof tok.text === "string" && tok.text.trim()) out.push({ t: "p", c: [{ t: "text", text: tok.text }] });
+    }
+  }
+  return out;
+}
+
+export function parseMarkdown(src: string): MdBlock[] {
+  try {
+    return blocks(Lexer.lex(src, { gfm: true }));
+  } catch {
+    return [{ t: "p", c: [{ t: "text", text: src }] }];
+  }
+}
+
+/** The plain text of inline content (table sizing, accessibility labels). */
+export function inlineText(c: readonly Inline[]): string {
+  return c.map((i) => (i.t === "text" || i.t === "code" ? i.text : i.t === "br" ? "\n" : "c" in i ? inlineText(i.c) : "")).join("");
+}

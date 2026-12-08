@@ -1,0 +1,265 @@
+// The chat as a flat list of rows, derived from a session's blocks. Pure (no React Native), so
+// it is tested in feed.test.ts and the list only renders what this returns.
+//
+//   blocks ──turns()──▶ turns (a prompt and everything after it)
+//          ──feed()───▶ rows: user bubble, assistant markdown, tool group, tool, thought,
+//                        subagent, run-fold ("Worked for 5m 18s · 12 steps"), notice, command,
+//                        and the person's not-yet-transcribed sends at the end.
+//
+// A finished turn folds its work behind one run-fold row and keeps its final reply open. The
+// live turn (the last one while the agent works or waits) shows its work, and its last group
+// is marked live so the row can shimmer. Which folds, groups and calls are open is UI state,
+// passed in as a set of row ids.
+import type { Block } from "@/client/protocol";
+import type { ToolResult } from "@/state/session";
+import { dominantKind, groupSummary, isAgent, type ThinkingBlock, type ToolBlock, type ToolKind } from "./tools";
+
+export type UserBlock = Extract<Block, { kind: "user" }>;
+export type CommandBlock = Extract<Block, { kind: "command" }>;
+export type TextBlock = Extract<Block, { kind: "text" }>;
+export type NoticeBlock = Extract<Block, { kind: "notice" }>;
+
+/** A message the person sent that the transcript doesn't show yet. */
+export interface PendingSend {
+  id: string;
+  text: string;
+  /** sending: waiting for the bridge; queued: accepted while Claude works; sent: accepted while idle. */
+  state: "sending" | "queued" | "sent";
+  /** How many user blocks with this exact text the session held when it was sent. */
+  baseline: number;
+}
+
+export type FeedEntry =
+  | { type: "user"; id: string; block: UserBlock }
+  | { type: "command"; id: string; block: CommandBlock }
+  | { type: "text"; id: string; block: TextBlock }
+  | { type: "notice"; id: string; block: NoticeBlock }
+  | {
+      type: "fold";
+      id: string;
+      /** "Worked for 5m 18s", from the turn's duration notice or its timestamps. */
+      label: string;
+      steps: number;
+      failed: number;
+      open: boolean;
+    }
+  | {
+      type: "group";
+      id: string;
+      summary: string;
+      kind: ToolKind | "thinking";
+      count: number;
+      failed: number;
+      /** A call in it has no result yet. */
+      pending: boolean;
+      /** The live turn's newest work: shimmers while the agent works. */
+      live: boolean;
+      open: boolean;
+    }
+  | {
+      type: "tool";
+      id: string;
+      block: ToolBlock;
+      result: ToolResult | undefined;
+      open: boolean;
+      /** Inside an open group (indented); `last` closes the group's rail. */
+      nested: boolean;
+      last: boolean;
+      live: boolean;
+    }
+  | { type: "thought"; id: string; block: ThinkingBlock; open: boolean; nested: boolean; last: boolean; live: boolean }
+  | { type: "agent"; id: string; block: ToolBlock; result: ToolResult | undefined; open: boolean; live: boolean }
+  | { type: "pending"; id: string; send: PendingSend };
+
+export type FeedEntryType = FeedEntry["type"];
+
+export interface Turn {
+  /** The id of the turn's first block. */
+  id: string;
+  /** The prompt or slash command that started it; null for blocks before the first prompt. */
+  head: UserBlock | CommandBlock | null;
+  body: Block[];
+}
+
+/** Split blocks into turns. A turn starts at a user block (any sender) or a command block. */
+export function turns(blocks: readonly Block[]): Turn[] {
+  const out: Turn[] = [];
+  let cur: Turn | null = null;
+  for (const b of blocks) {
+    if (b.kind === "user" || b.kind === "command") {
+      cur = { id: b.id, head: b, body: [] };
+      out.push(cur);
+    } else {
+      if (!cur) {
+        cur = { id: b.id, head: null, body: [] };
+        out.push(cur);
+      }
+      cur.body.push(b);
+    }
+  }
+  return out;
+}
+
+export interface FeedInput {
+  blocks: readonly Block[];
+  results: Readonly<Record<string, ToolResult>>;
+  /** The agent is working or waiting on a dialog: the last turn is still going. */
+  active: boolean;
+  /** Ids of the rows the person opened (folds, groups, calls, thoughts). */
+  open: ReadonlySet<string>;
+  pending?: readonly PendingSend[];
+  cwd?: string | null;
+}
+
+const isWork = (b: Block): boolean => (b.kind === "tool" && !isAgent(b.name)) || b.kind === "thinking";
+
+export function feed(input: FeedInput): FeedEntry[] {
+  const { results, open } = input;
+  const out: FeedEntry[] = [];
+  const all = turns(input.blocks);
+
+  all.forEach((turn, ti) => {
+    const last = ti === all.length - 1;
+    if (turn.head) out.push(turn.head.kind === "user" ? { type: "user", id: turn.head.id, block: turn.head } : { type: "command", id: turn.head.id, block: turn.head });
+
+    const durationNotice = turn.body.find((b): b is NoticeBlock => b.kind === "notice" && b.tone === "duration");
+    const body = turn.body.filter((b) => !(b.kind === "notice" && b.tone === "duration"));
+    const live = last && input.active && !durationNotice;
+
+    // The final reply: trailing text (and notices) after the last piece of work.
+    let replyStart = body.length;
+    while (replyStart > 0 && (body[replyStart - 1]!.kind === "text" || body[replyStart - 1]!.kind === "notice")) replyStart--;
+    const work = body.slice(0, replyStart);
+    const tools = work.filter((b): b is ToolBlock => b.kind === "tool");
+
+    if (!live && tools.length > 0) {
+      const id = `fold:${turn.id}`;
+      const isOpen = open.has(id);
+      out.push({
+        type: "fold",
+        id,
+        label: durationNotice ? durationNotice.text : workedFor(turn),
+        steps: tools.length,
+        failed: tools.filter((t) => results[t.id]?.isError).length,
+        open: isOpen,
+      });
+      if (isOpen) pushWork(out, work, input, false);
+      pushPlain(out, body.slice(replyStart));
+    } else {
+      pushWork(out, body, input, live);
+    }
+  });
+
+  for (const p of unmatchedSends(input.pending ?? [], input.blocks)) out.push({ type: "pending", id: `pending:${p.id}`, send: p });
+  return out;
+}
+
+function pushPlain(out: FeedEntry[], blocks: readonly Block[]) {
+  for (const b of blocks) {
+    if (b.kind === "text") out.push({ type: "text", id: b.id, block: b });
+    else if (b.kind === "notice") out.push({ type: "notice", id: b.id, block: b });
+  }
+}
+
+/** Work shown in place: runs of calls and thoughts become groups; text, notices and subagents stand alone. */
+function pushWork(out: FeedEntry[], blocks: readonly Block[], input: FeedInput, live: boolean) {
+  const { results, open } = input;
+  // The newest piece of work in a live turn shimmers, unless a reply already follows it.
+  let lastWork = -1;
+  if (live)
+    for (let k = blocks.length - 1; k >= 0 && lastWork < 0; k--) if (blocks[k]!.kind === "tool" || blocks[k]!.kind === "thinking") lastWork = k;
+  const liveAt = (k: number) => live && k === lastWork && blocks.slice(k + 1).every((b) => b.kind !== "text");
+
+  for (let k = 0; k < blocks.length; ) {
+    const b = blocks[k]!;
+    if (!isWork(b)) {
+      if (b.kind === "text") out.push({ type: "text", id: b.id, block: b });
+      else if (b.kind === "notice") out.push({ type: "notice", id: b.id, block: b });
+      else if (b.kind === "tool") {
+        const id = `agent:${b.id}`;
+        out.push({ type: "agent", id, block: b, result: results[b.id], open: open.has(id), live: liveAt(k) });
+      }
+      k++;
+      continue;
+    }
+    let e = k;
+    while (e < blocks.length && isWork(blocks[e]!)) e++;
+    const run = blocks.slice(k, e) as (ToolBlock | ThinkingBlock)[];
+    const runLive = liveAt(e - 1);
+    if (run.length === 1) pushMember(out, run[0]!, input, false, false, runLive);
+    else {
+      const tools = run.filter((m): m is ToolBlock => m.kind === "tool");
+      const thoughts = run.filter((m): m is ThinkingBlock => m.kind === "thinking");
+      const id = `group:${run[0]!.id}`;
+      const isOpen = open.has(id);
+      out.push({
+        type: "group",
+        id,
+        summary: groupSummary(tools, thoughts, input.cwd),
+        kind: dominantKind(tools),
+        count: tools.length,
+        failed: tools.filter((t) => results[t.id]?.isError).length,
+        pending: tools.some((t) => !results[t.id]),
+        live: runLive,
+        open: isOpen,
+      });
+      if (isOpen) {
+        // Thoughts without text have nothing to open; the summary already counts them.
+        const shown = run.filter((m) => m.kind === "tool" || m.text);
+        shown.forEach((m, i) => pushMember(out, m, input, true, i === shown.length - 1, runLive && i === shown.length - 1));
+      }
+    }
+    k = e;
+  }
+}
+
+function pushMember(out: FeedEntry[], m: ToolBlock | ThinkingBlock, input: FeedInput, nested: boolean, last: boolean, live: boolean) {
+  if (m.kind === "tool") {
+    const id = `tool:${m.id}`;
+    out.push({ type: "tool", id, block: m, result: input.results[m.id], open: input.open.has(id), nested, last, live });
+  } else {
+    const id = `thought:${m.id}`;
+    out.push({ type: "thought", id, block: m, open: input.open.has(id), nested, last, live });
+  }
+}
+
+/** "Worked for 2m 4s" from the turn's first and last timestamps, when it has them. */
+function workedFor(turn: Turn): string {
+  const stamps = [turn.head, ...turn.body]
+    .map((b) => (b && "ts" in b && b.ts ? Date.parse(b.ts) : NaN))
+    .filter((t) => Number.isFinite(t));
+  if (stamps.length < 2) return "Worked";
+  const ms = Math.max(...stamps) - Math.min(...stamps);
+  return ms >= 1000 ? `Worked for ${formatDuration(ms)}` : "Worked";
+}
+
+export function formatDuration(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** How many user blocks carry exactly this text (the transcript's copy of a send). */
+export function countUserText(blocks: readonly Block[], text: string): number {
+  const t = text.trim();
+  let n = 0;
+  for (const b of blocks) if (b.kind === "user" && b.text.trim() === t) n++;
+  return n;
+}
+
+/** Sends the transcript doesn't show yet: fewer matching user blocks than when sent, plus one. */
+export function unmatchedSends(pending: readonly PendingSend[], blocks: readonly Block[]): PendingSend[] {
+  if (!pending.length) return [];
+  const counts = new Map<string, number>();
+  const left: PendingSend[] = [];
+  for (const p of pending) {
+    const t = p.text.trim();
+    // Two identical sends need two new blocks: each later send waits for one more.
+    const need = p.baseline + 1 + (counts.get(t) ?? 0);
+    counts.set(t, (counts.get(t) ?? 0) + 1);
+    if (countUserText(blocks, t) < need) left.push(p);
+  }
+  return left;
+}
