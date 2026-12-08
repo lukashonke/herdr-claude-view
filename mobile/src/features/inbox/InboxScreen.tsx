@@ -2,12 +2,14 @@
 // with fixed props: InboxScreen is the `/` route (the whole inbox on a phone; the empty detail
 // pane on a wide screen), InboxPane is the wide layout's left pane. Both render InboxView, whose
 // view state (filter, folds, search) lives in stores, so folding the phone keeps it.
-import { LegendList, type LegendListRenderItemProps } from "@legendapp/list/react-native";
+import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { router, useGlobalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { DEMO_MACHINE } from "@/client/demo/data";
 import type { AgentSummary } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { useNow } from "@/lib/useNow";
@@ -46,6 +48,7 @@ function NothingSelected() {
   return (
     <View className="flex-1 bg-screen">
       <EmptyState
+        className="pb-16"
         icon={Icons.MessageSquare}
         title={received && waiting > 0 ? `${waiting} ${waiting === 1 ? "agent needs" : "agents need"} you` : "Pick an agent"}
         message={received && waiting > 0 ? "Pick one on the left to answer it." : "Its conversation opens here."}
@@ -143,18 +146,22 @@ function InboxView() {
       );
     if (list.length === 0)
       return (
-        <View className="flex-1">
+        <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom }} refreshControl={<Refresher />}>
           <ConnectionBanner className="mx-4 mb-2 mt-1" />
-          <EmptyState icon={Icons.Inbox} title="No agents running" message="Start Claude Code or another coding agent in a Herdr terminal and it shows up here." />
-        </View>
+          {/* Raised a little above the true center, where the eye expects it. */}
+          <EmptyState className="pb-24" icon={Icons.Inbox} title="No agents running" message="Start Claude Code or another coding agent in a Herdr terminal and it shows up here." />
+        </ScrollView>
       );
     return (
-      <LegendList
+      // The Reanimated variant: with the plain one, Android's RefreshControl wrapper keeps the
+      // native scroll offset from the sticky section headers, so they scroll away.
+      <AnimatedLegendList
         data={inbox.items}
         renderItem={renderItem}
         keyExtractor={(i) => i.key}
         getItemType={(i) => i.type}
         estimatedItemSize={72}
+        showImmediately
         stickyHeaderIndices={inbox.stickyIndices}
         extraData={inbox}
         keyboardShouldPersistTaps="handled"
@@ -174,7 +181,7 @@ function InboxView() {
 
   return (
     <View className="flex-1 bg-screen">
-      <InboxHeader elevated={elevated || searchOpen} />
+      <InboxHeader elevated={elevated && !searchOpen} />
       {searchOpen && <SearchField />}
       {body}
       <AgentActionsSheet terminal={sheetFor} onClose={() => setSheetFor(null)} actions={actions} />
@@ -196,7 +203,7 @@ function InboxHeader({ elevated }: { elevated: boolean }) {
   const [demoControls, setDemoControls] = useState(false);
 
   const demo = active?.kind === "demo";
-  const name = demo ? (status.kind === "online" ? status.machine : "Demo") : (machines.find((m) => active?.kind === "machine" && m.id === active.id)?.name ?? "No computer");
+  const name = demo ? DEMO_MACHINE : (machines.find((m) => active?.kind === "machine" && m.id === active.id)?.name ?? "No computer");
   const line =
     status.kind === "online"
       ? received
@@ -356,7 +363,7 @@ function NoMatches({ filter, query }: { filter: InboxFilter; query: string }) {
       <EmptyState
         className="py-16"
         icon={Icons.SearchX}
-        title={`Nothing matches "${query.trim()}"`}
+        title={`Nothing matches “${query.trim()}”`}
         message={filter === "all" ? "Search looks at titles, spaces, tabs and folders." : `Only ${FILTER_LABEL[filter].toLowerCase()} agents are searched.`}
         action={filter === "all" ? undefined : { label: "Search all agents", onPress: () => setFilter("all") }}
       />

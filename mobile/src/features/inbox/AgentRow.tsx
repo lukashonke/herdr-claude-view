@@ -73,6 +73,8 @@ export const AgentRow = memo(function AgentRow({ agent, depth, hasHelpers, lastH
   const placeRanges: Range[] = showCwd ? match!.cwd : (match?.place ?? []);
   const time = relativeTime(agent.since, now);
 
+  // A pressed tint instead of the native ripple: when a sideways swipe takes over, React Native
+  // ends the press and the tint goes, while a ripple would stay drawn over the sliding row.
   return (
     <Pressable
       accessibilityRole="button"
@@ -84,8 +86,8 @@ export const AgentRow = memo(function AgentRow({ agent, depth, hasHelpers, lastH
       onPress={() => onPress(agent)}
       onLongPress={() => onLongPress(agent)}
       delayLongPress={380}
-      android_ripple={{ color: colors["surface-3"], foreground: true }}
-      style={{ backgroundColor: bg }}
+      unstable_pressDelay={60}
+      style={({ pressed }) => ({ backgroundColor: pressed && !selected ? colors["surface-2"] : bg })}
       className="flex-row gap-3 py-2.5 pr-4"
     >
       {/* Tree guide: down from a parent's icon; through and into each helper. */}
@@ -150,7 +152,8 @@ export function HelpersToggle({ total, hidden, collapsed, onPress }: { total: nu
       className="min-h-9 flex-row items-center gap-3 pr-4"
       style={{ paddingLeft: ROW.helperInset }}
     >
-      <View pointerEvents="none" style={{ position: "absolute", left: ROW.guideX, top: 0, bottom: collapsed ? "50%" : 0, width: 1, backgroundColor: colors["border-strong"] }} />
+      {/* The guide runs on while helper rows follow (open, or helpers that need you surfaced). */}
+      <View pointerEvents="none" style={{ position: "absolute", left: ROW.guideX, top: 0, bottom: collapsed && hidden === total ? "50%" : 0, width: 1, backgroundColor: colors["border-strong"] }} />
       {collapsed && <View pointerEvents="none" style={{ position: "absolute", left: ROW.guideX, top: "50%", width: ROW.helperInset - ROW.guideX - 4, height: 1, backgroundColor: colors["border-strong"] }} />}
       {/* Over the helpers' icons, so the label lines up with their titles. */}
       <View className="items-center" style={{ width: ROW.helperIcon }}>
