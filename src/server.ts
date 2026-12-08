@@ -1,7 +1,9 @@
 import type { ServerWebSocket } from "bun";
 import { timingSafeEqual } from "crypto";
 import index from "../web/index.html";
+import { listenAddresses } from "./auth.ts";
 import { gate, MAX_MESSAGE, sendMessage } from "./input.ts";
+import { Mobile, type MobileSocketData } from "./mobile.ts";
 import { Transcript } from "./parse.ts";
 import { listTerminals, pickSession, terminalInfo, validTerminal, type Session, type TerminalInfo } from "./resolve.ts";
 import { Tail } from "./tail.ts";
@@ -10,7 +12,8 @@ export const PORT = Number(process.env.HERDR_CLAUDE_VIEW_PORT ?? 7841);
 const TICK = 400; // how often the transcript is checked for new lines
 const STATUS_TICK = 3000; // how often Herdr is asked for the agent's status
 
-type Socket = ServerWebSocket<{ terminal: string; stop?: () => void }>;
+type DesktopSocketData = { kind: "desktop"; terminal: string; stop?: () => void };
+type Socket = ServerWebSocket<DesktopSocketData | MobileSocketData>;
 
 // The page can type into a terminal whose agent may run in auto mode, so every API call must come
 // from this server's own page: the right Host (no DNS rebinding), no other site's Origin, and for
@@ -19,7 +22,7 @@ const TOKEN = crypto.randomUUID();
 const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const ORIGINS = new Set([...HOSTS].map((h) => `http://${h}`));
 
-function foreign(req: Request): Response | null {
+export function foreign(req: Request): Response | null {
   if (!HOSTS.has(req.headers.get("host") ?? "")) return new Response("wrong host", { status: 421 });
   const origin = req.headers.get("origin");
   if (origin && !ORIGINS.has(origin)) return new Response("wrong origin", { status: 403 });
@@ -36,13 +39,34 @@ function unauthorized(req: Request): Response | null {
   return null;
 }
 
-export function serve() {
-  return Bun.serve({
+/** The desktop page and its API on 127.0.0.1; the phone's /m/ API there and on every extra address
+ *  in $HERDR_CLAUDE_VIEW_LISTEN (src/auth.ts). Returns the addresses it listens on. */
+export function serve(): string[] {
+  const mobile = new Mobile();
+  const { addresses, problems } = listenAddresses();
+  for (const p of problems) console.error(`not listening: ${p}`);
+  const websocket = {
+    maxPayloadLength: 64 * 1024 * 1024,
+    open(ws: Socket) {
+      if (ws.data.kind === "mobile") return mobile.open(ws as ServerWebSocket<MobileSocketData>);
+      const desktop = ws.data;
+      ws.send(JSON.stringify({ event: "hello", data: { token: TOKEN } }));
+      desktop.stop = feed(desktop.terminal, (event, data) => ws.send(JSON.stringify({ event, data })));
+    },
+    close(ws: Socket) {
+      if (ws.data.kind === "mobile") return mobile.close(ws as ServerWebSocket<MobileSocketData>);
+      ws.data.stop?.();
+    },
+    message(ws: Socket, message: string | Buffer) {
+      if (ws.data.kind === "mobile") mobile.message(ws as ServerWebSocket<MobileSocketData>, message);
+    },
+  };
+  const options = { port: PORT, development: false, maxRequestBodySize: 1024 * 1024, websocket } as const;
+  Bun.serve({
+    ...options,
     hostname: "127.0.0.1",
-    port: PORT,
-    development: false,
-    maxRequestBodySize: 1024 * 1024,
     routes: {
+      ...mobile.routes(),
       "/": index,
       "/t/:id": index,
       "/api/health": (req) => foreign(req) ?? Response.json({ ok: true, pid: process.pid }),
@@ -75,22 +99,22 @@ export function serve() {
         const bad = foreign(req);
         if (bad) return bad;
         if (!validTerminal(req.params.id)) return new Response("bad terminal id", { status: 400 });
-        if (server.upgrade(req, { data: { terminal: req.params.id } })) return undefined;
+        if (server.upgrade(req, { data: { kind: "desktop", terminal: req.params.id } })) return undefined;
         return new Response("expected a WebSocket", { status: 426 });
       },
     },
-    websocket: {
-      maxPayloadLength: 64 * 1024 * 1024,
-      open(ws: Socket) {
-        ws.send(JSON.stringify({ event: "hello", data: { token: TOKEN } }));
-        ws.data.stop = feed(ws.data.terminal, (event, data) => ws.send(JSON.stringify({ event, data })));
-      },
-      close(ws: Socket) {
-        ws.data.stop?.();
-      },
-      message() {},
-    },
   });
+  // Only the phone's API on the extra addresses: the page and /api/ stay on this machine.
+  const listening = [addresses[0]!];
+  for (const hostname of addresses.slice(1)) {
+    try {
+      Bun.serve({ ...options, hostname, routes: mobile.routes() });
+      listening.push(hostname);
+    } catch (err) {
+      console.error(`not listening on ${hostname}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return listening;
 }
 
 async function terminals() {

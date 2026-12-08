@@ -1,0 +1,269 @@
+// The phone app's API under /m/: HTTP for reads and writes, one WebSocket for the inbox and the
+// watched sessions. The contract is src/protocol.ts. Every request needs the pairing token and
+// no Origin header (src/auth.ts); every write is limited to $HERDR_CLAUDE_VIEW_WRITE_ALLOW when
+// that is set, and logged.
+
+import type { ServerWebSocket } from "bun";
+import { hostname } from "os";
+import { readToken, refuseMobile, sameToken } from "./auth.ts";
+import { Inbox, type HerdrTerminal } from "./agents.ts";
+import { hc, hcError, json } from "./hc.ts";
+import { MAX_MESSAGE, sendMessage } from "./input.ts";
+import { optionKey, parsePrompt } from "./prompt.ts";
+import type { ActionResult, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
+import { STATE_DIR, validTerminal } from "./resolve.ts";
+import { Sessions } from "./session.ts";
+
+export const PROTOCOL = 1 as const;
+export const SERVER = "herdr-claude-view";
+export const MACHINE = hostname().replace(/\.local$/, "");
+const AUTH_WAIT = 5000;
+const MAX_WATCHES = 8;
+const MAX_FRAME = 64 * 1024;
+const KEYS = new Set<KeyName>(["enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "space", "backspace", "ctrl+c", "1", "2", "3", "4", "5", "6", "7", "8", "9", "y", "n"]);
+
+export interface MobileSocketData {
+  kind: "mobile";
+  token: string | null; // the token it authenticated with; null until then
+  stops: Map<string, () => void>; // watched terminals
+  stopInbox?: () => void;
+  timer?: ReturnType<typeof setTimeout>;
+}
+type Socket = ServerWebSocket<MobileSocketData>;
+
+export interface MobileOptions {
+  stateDir?: string;
+  /** Terminal addresses or names that may be written to; empty: any agent terminal. */
+  writeAllow?: string[];
+  inbox?: Inbox;
+  log?: (line: string) => void;
+}
+
+export const parseAllow = (s = process.env.HERDR_CLAUDE_VIEW_WRITE_ALLOW ?? "") =>
+  s.split(",").map((x) => x.trim()).filter(Boolean);
+
+const fail = (status: number, reason: string) => Response.json({ ok: false, reason }, { status });
+
+export class Mobile {
+  readonly inbox: Inbox;
+  private sessions: Sessions;
+  private stateDir: string;
+  private allow: string[];
+  private log: (line: string) => void;
+  private sockets = new Set<Socket>();
+  private rotationTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(o: MobileOptions = {}) {
+    this.stateDir = o.stateDir ?? STATE_DIR;
+    this.allow = o.writeAllow ?? parseAllow();
+    this.inbox = o.inbox ?? new Inbox();
+    this.sessions = new Sessions(this.inbox);
+    this.log = o.log ?? ((l) => console.log(l));
+  }
+
+  private token = () => readToken(this.stateDir);
+
+  // ---------------------------------------------------------------- HTTP
+
+  /** Bun.serve routes. Every handler checks the token first. */
+  routes() {
+    const guard =
+      (h: (req: Bun.BunRequest<any>) => Promise<Response> | Response) =>
+      async (req: Bun.BunRequest<any>): Promise<Response> => {
+        const bad = refuseMobile(req, this.token());
+        if (bad) return bad;
+        const id = (req.params as { id?: string }).id;
+        if (id !== undefined && !validTerminal(id)) return fail(400, "bad terminal id");
+        try {
+          return await h(req);
+        } catch (err) {
+          console.error(`${req.method} ${new URL(req.url).pathname}:`, err);
+          return fail(500, "internal error");
+        }
+      };
+    const write = (action: string, h: (t: HerdrTerminal, req: Bun.BunRequest<any>) => Promise<Response>) =>
+      guard(async (req) => {
+        const id = req.params.id as string;
+        const t = await this.agent(id);
+        const refused = !t ? "not a live agent terminal" : this.writable(t) ? null : "writes to this terminal are not allowed here";
+        if (refused) {
+          this.logWrite(id, action, `refused: ${refused}`);
+          return fail(t ? 403 : 404, refused);
+        }
+        const res = await h(t!, req);
+        this.logWrite(t!.address, action, res.ok ? "ok" : `refused (${res.status})`);
+        return res;
+      });
+
+    return {
+      "/m/health": guard(() => Response.json({ ok: true, protocol: PROTOCOL, machine: MACHINE, server: SERVER } satisfies Health)),
+      "/m/ws": (req: Request, server: { upgrade(req: Request, o: { data: MobileSocketData }): boolean }) => {
+        // The token comes in the first frame; refuse browsers before upgrading.
+        if (req.headers.has("origin")) return fail(403, "requests from web pages are not accepted");
+        if (server.upgrade(req, { data: { kind: "mobile", token: null, stops: new Map() } })) return undefined;
+        return fail(426, "expected a WebSocket");
+      },
+      "/m/t/:id/history": {
+        GET: guard(async (req) => {
+          const t = await this.agent(req.params.id as string);
+          if (!t) return fail(404, "not a live agent terminal");
+          const url = new URL(req.url);
+          const page = await this.sessions.get(t.address).history(url.searchParams.get("before"), Number(url.searchParams.get("turns") ?? 0));
+          return "error" in page ? fail(409, page.error) : Response.json(page);
+        }),
+      },
+      "/m/t/:id/screen": {
+        GET: guard(async (req) => {
+          const t = await this.agent(req.params.id as string);
+          if (!t) return fail(404, "not a live agent terminal");
+          const r = await hc(["read", t.address, "--json"]);
+          const text = json(r.out)?.text;
+          if (typeof text !== "string") return fail(502, hcError(r, "Couldn't read the screen"));
+          return Response.json({ text, cols: t.cols ?? 0, rows: t.rows ?? 0 } satisfies Screen);
+        }),
+      },
+      "/m/t/:id/send": {
+        POST: write("send", async (t, req) => {
+          const text = ((await req.json().catch(() => null)) as { text?: unknown } | null)?.text;
+          if (typeof text !== "string" || !text.trim()) return fail(400, "empty message");
+          if (text.length > MAX_MESSAGE) return fail(413, `longer than ${MAX_MESSAGE} characters`);
+          const g = await sendMessage(t.address, text);
+          return Response.json(g, { status: g.ok ? 200 : 409 });
+        }),
+      },
+      "/m/t/:id/interrupt": {
+        POST: write("interrupt", async (t) => {
+          if (t.status?.state !== "working") return action(409, "The agent isn't working");
+          const r = await hc(["interrupt", t.address, "--json"], 15_000);
+          return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't interrupt"));
+        }),
+      },
+      "/m/t/:id/keys": {
+        POST: write("keys", async (t, req) => {
+          const keys = ((await req.json().catch(() => null)) as { keys?: unknown } | null)?.keys;
+          if (!Array.isArray(keys) || !keys.length || keys.length > 16 || !keys.every((k) => KEYS.has(k)))
+            return action(400, "keys must be 1 to 16 names from the allowed list");
+          const r = await hc(["keys", t.address, ...keys, "--json"], 15_000);
+          return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't press the keys"));
+        }),
+      },
+      "/m/t/:id/answer": {
+        POST: write("answer", async (t, req) => {
+          const option = ((await req.json().catch(() => null)) as { option?: unknown } | null)?.option;
+          if (typeof option !== "string") return action(400, "no option");
+          return this.answer(t.address, option);
+        }),
+      },
+      "/m/t/:id/seen": {
+        POST: write("seen", async (t) => {
+          // Fresh, so a turn that ended since the phone's last frame isn't marked seen unread.
+          const now = json((await hc(["get", t.address, "--json"])).out) as HerdrTerminal | null;
+          if (!now) return action(502, "Can't reach this terminal");
+          const turn = now.turn ?? 0;
+          if (Number(now.labels?.["herdr.seen"] ?? -1) >= turn) return action(200);
+          const r = await hc(["label", t.address, `herdr.seen=${turn}`, "--json"]);
+          return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't mark it seen"));
+        }),
+      },
+    };
+  }
+
+  /** Re-reads the screen and presses the option's key only if the same dialog is still there. */
+  private async answer(terminal: string, option: string): Promise<Response> {
+    const key = optionKey(option);
+    if (!key) return action(400, "bad option id");
+    const [t, screen] = await Promise.all([
+      hc(["get", terminal, "--json"]).then((r) => json(r.out)),
+      hc(["read", terminal, "--json"]).then((r) => json(r.out)?.text),
+    ]);
+    if (t?.status?.state !== "blocked") return action(409, "Claude isn't waiting for an answer any more");
+    const prompt = typeof screen === "string" ? parsePrompt(screen, t.status) : null;
+    if (!prompt) return action(409, "The dialog on the screen can't be read; answer it from the screen");
+    if (!prompt.options.some((o) => o.id === option)) return action(409, "The dialog changed; look at it again");
+    const r = await hc(["keys", terminal, key, "--json"], 15_000);
+    return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't press the key"));
+  }
+
+  /** The terminal if it is live and runs a coding agent. */
+  private async agent(id: string): Promise<HerdrTerminal | null> {
+    const t = await this.inbox.find(id);
+    return t && t.state === "live" && t.status?.app ? t : null;
+  }
+
+  private writable(t: HerdrTerminal) {
+    return !this.allow.length || this.allow.includes(t.address) || (!!t.name && this.allow.includes(t.name));
+  }
+
+  private logWrite(terminal: string, action: string, outcome: string) {
+    this.log(`${new Date().toISOString()} write ${terminal} ${action}: ${outcome}`);
+  }
+
+  // ---------------------------------------------------------------- WebSocket
+
+  open(ws: Socket) {
+    this.sockets.add(ws);
+    ws.data.timer = setTimeout(() => this.deny(ws, "no auth frame in time"), AUTH_WAIT);
+    this.rotationTimer ??= setInterval(() => this.checkRotation(), 5000);
+  }
+
+  close(ws: Socket) {
+    this.sockets.delete(ws);
+    clearTimeout(ws.data.timer);
+    ws.data.stopInbox?.();
+    for (const stop of ws.data.stops.values()) stop();
+    ws.data.stops.clear();
+    if (!this.sockets.size && this.rotationTimer) clearInterval(this.rotationTimer), (this.rotationTimer = null);
+  }
+
+  message(ws: Socket, raw: string | Buffer) {
+    if (raw.length > MAX_FRAME) return ws.close(1009, "frame too big");
+    const f = json(String(raw)) as ClientFrame | null;
+    if (!f || typeof f.type !== "string") return ws.data.token ? undefined : this.deny(ws, "expected an auth frame");
+    if (!ws.data.token) {
+      const token = this.token();
+      if (f.type !== "auth" || typeof f.token !== "string") return this.deny(ws, "expected an auth frame");
+      if (!token) return this.deny(ws, "not paired yet: run `herdr-claude-view pair` on the computer");
+      if (!sameToken(f.token, token)) return this.deny(ws, "wrong token");
+      clearTimeout(ws.data.timer);
+      ws.data.token = token;
+      this.send(ws, { type: "hello", protocol: PROTOCOL, machine: MACHINE, server: SERVER });
+      ws.data.stopInbox = this.inbox.subscribe((agents) => this.send(ws, { type: "agents", agents }));
+      return;
+    }
+    switch (f.type) {
+      case "ping":
+        return this.send(ws, { type: "pong" });
+      case "watch": {
+        if (typeof f.terminal !== "string" || !validTerminal(f.terminal)) return;
+        ws.data.stops.get(f.terminal)?.();
+        if (ws.data.stops.size >= MAX_WATCHES && !ws.data.stops.has(f.terminal))
+          return this.send(ws, { type: "unavailable", terminal: f.terminal, reason: `at most ${MAX_WATCHES} sessions at once` });
+        const turns = typeof f.turns === "number" ? f.turns : undefined;
+        ws.data.stops.set(f.terminal, this.sessions.get(f.terminal).watch((frame) => this.send(ws, frame), turns));
+        return;
+      }
+      case "unwatch":
+        ws.data.stops.get(f.terminal)?.();
+        ws.data.stops.delete(f.terminal);
+        return;
+    }
+  }
+
+  private send(ws: Socket, frame: ServerFrame) {
+    if (ws.readyState === 1) ws.send(JSON.stringify(frame));
+  }
+
+  private deny(ws: Socket, reason: string) {
+    this.send(ws, { type: "denied", reason });
+    ws.close(4001, "denied");
+  }
+
+  /** After `pair --rotate`, sockets opened with the old token are closed. */
+  private checkRotation() {
+    const token = this.token();
+    for (const ws of this.sockets) if (ws.data.token && ws.data.token !== token) this.deny(ws, "the pairing token was renewed: pair again");
+  }
+}
+
+const action = (status: number, reason?: string) =>
+  Response.json((reason ? { ok: false, reason } : { ok: true }) satisfies ActionResult, { status });
