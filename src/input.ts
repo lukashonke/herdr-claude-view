@@ -2,6 +2,8 @@
 // never while Claude shows a dialog or menu (typed text would pick options), never on top of the
 // person's unsent draft, and never when the state can't be read for sure.
 
+import { hc, json } from "./hc.ts";
+
 export type Gate = { ok: true; working: boolean } | { ok: false; reason: string };
 
 export const WAITING = "Claude is waiting for you in the terminal";
@@ -33,36 +35,24 @@ export function inputBox(screen: string): { draft: string } | null {
   return null;
 }
 
-/** Runs hc without this process's own terminal identity, so a send arrives as the person's text
- *  (from a terminal, hc wraps it as <hc from="t…">). */
-async function hc(args: string[], timeoutMs = 4000): Promise<{ code: number; out: string; err: string }> {
-  const env = { ...process.env };
-  delete env.HC_TERMINAL_ID;
-  delete env.HC_TERMINAL_SOCKET;
-  const p = Bun.spawn(["hc", ...args], { stdout: "pipe", stderr: "pipe", env });
-  const timer = setTimeout(() => p.kill(), timeoutMs);
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  clearTimeout(timer);
-  return { code, out, err };
-}
-
-const json = (s: string) => {
-  try {
-    return JSON.parse(s);
-  } catch {
-    return null;
-  }
-};
-
 /** Whether a message can be typed into the terminal now, and if not, why (for the page). */
 export async function gate(terminal: string): Promise<Gate> {
   const t = json((await hc(["get", terminal, "--json"])).out);
+  if (!t) return no("Can't reach this terminal");
+  // Only read the screen when the state alone doesn't decide.
+  const early = gateOf(t, null);
+  if (early) return early;
+  return gateOf(t, json((await hc(["read", terminal, "--json"])).out)?.text) ?? no("Can't read the terminal's screen");
+}
+
+/** The gate from `hc get`'s terminal and `hc read`'s screen text. With no screen, null means "read the screen". */
+export function gateOf(t: any, screen: unknown): Gate | null {
   if (!t) return no("Can't reach this terminal");
   if (t.state !== "live" || t.status?.app !== "claude-code") return no("Claude isn't running in this terminal");
   const state = t.status?.state;
   if (state === "blocked") return no(WAITING);
   if (!["idle", "done", "working", "error"].includes(state)) return no("Can't tell what Claude is doing");
-  const screen = json((await hc(["read", terminal, "--json"])).out)?.text;
+  if (screen === null) return null;
   if (typeof screen !== "string") return no("Can't read the terminal's screen");
   const box = inputBox(screen);
   if (!box) return no(WAITING);
