@@ -1,0 +1,114 @@
+# Herdr Chat (mobile)
+
+An Android app (iOS later) for following and answering the coding agents running in Herdr on
+your computer. It talks to the `herdr-claude-view` bridge over `/m/` (HTTP plus one WebSocket),
+or to a built-in demo with invented data.
+
+Stack: Expo SDK 58 (React Native 0.88, New Architecture), expo-router, Uniwind (Tailwind 4),
+Reanimated 4, Gesture Handler 3, keyboard-controller, `@legendapp/list`, zustand, expo-secure-store,
+expo-camera. TypeScript is strict. Tests use vitest.
+
+## Prerequisites (macOS)
+
+- Node 22+ and npm. The app has its own `node_modules`. Run `npm install` here, not at the repo root.
+- Java 17 (`mise install java@temurin-17`), and the Android SDK in `~/Library/Android/sdk`
+  with NDK 27.x. The NDK version is pinned by `plugins/withAndroidNdkVersion.cjs`; override it
+  with `HCV_ANDROID_NDK_VERSION`.
+- An emulator called `hcv-phone` (Pixel 7, android-34, arm64), or set `HCV_AVD`.
+
+`source env.sh` sets `JAVA_HOME`, `ANDROID_HOME`, `PATH` and `HCV_AVD` for the current shell.
+Every command below assumes you did that.
+
+## Run it
+
+```sh
+cd mobile && source env.sh
+npm install
+
+# 1. Generate the native project (android/ is generated and git-ignored)
+npm run prebuild
+
+# 2. Build and install the debug dev client. The first clean build takes about 5-6 min.
+emulator -avd hcv-phone -no-audio -no-boot-anim &   # or start it from Android Studio
+(cd android && ./gradlew assembleDebug)
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+
+# 3. Start Metro and open the app on it
+npm start                                            # Metro on :8081
+adb reverse tcp:8081 tcp:8081
+adb shell am start -a android.intent.action.VIEW \
+  -d "herdrchat://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081" dev.honke.herdrchat
+```
+
+`npm run android` does steps 2 and 3 in one go through `expo run:android`. You only need to
+rebuild when native code or `app.json` changes. JS changes hot-reload.
+
+Tap **Try the demo** on the first screen to use the app without a computer.
+
+### Against a dev bridge
+
+```sh
+# repo root: a throwaway bridge on 7843 (never 7841, the real one)
+HERDR_CLAUDE_VIEW_PORT=7843 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts serve
+HERDR_CLAUDE_VIEW_PORT=7843 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts pair --url
+adb reverse tcp:7843 tcp:7843
+```
+
+Pair with a link whose `url` is `http://127.0.0.1:7843`. The bridge refuses `10.0.2.2`, because
+the Host header must be one of its listen addresses. To pair, paste the link on the Pair screen
+or open it with `adb shell am start -a android.intent.action.VIEW -d '<herdrchat://pair?...>'`.
+
+## Checks
+
+```sh
+npm run typecheck   # tsc --noEmit
+npm test            # vitest: reconnect state machine, op applying, demo, pairing links, tokens
+npm run gen:theme   # after editing src/theme/tokens.ts (a test fails if you forget)
+```
+
+## Layout
+
+```
+app.json, plugins/        Expo config; config plugins (NDK pin, Gradle heap, foldables)
+assets/                   icon, splash, brand SVG sources, fonts (Geist, Geist Mono)
+global.css                Uniwind entry and font utilities
+src/app/                  routes (expo-router), thin: each file renders a feature screen
+  _layout.tsx             providers, theme, splash, root Stack
+  (main)/_layout.tsx      redirects to /pair when nothing is paired; wide list + detail layout
+  (main)/index.tsx        Inbox          (main)/t/[terminal]/index.tsx   Chat
+  (main)/t/[terminal]/screen.tsx Screen  pair.tsx, settings.tsx
+src/features/             screens: pair, settings (done); inbox, chat, screen (placeholders)
+src/ui/                   design system primitives, see DESIGN.md
+src/theme/                tokens.ts (source of truth), generated CSS, appearance hooks
+src/client/               Connection interface, BridgeConnection, reconnect state machine,
+                          demo/ (DemoConnection and its invented data)
+src/state/                zustand stores, session reducer, settings, paired machines, hooks
+src/lib/                  cn, time, pairing link parser, haptics
+src/navigation.ts         route helpers (openAgent, goHome)
+```
+
+## How data flows
+
+`src/state/connect.ts` builds a `Connection` for the active machine: `BridgeConnection`, or
+`DemoConnection` in demo mode. It hands the connection `storeSink`, which writes every event
+into the stores. Screens read the stores through the hooks in `src/state/hooks.ts`
+(`useAgents`, `useAgent`, `useSession`, `useConnectionStatus`). They call the connection for
+actions (`useConnection()?.send(...)`; it is null before anything is paired). A chat holds its session live with
+`useWatch(terminal)`. The bridge connection re-sends every watch after a reconnect.
+
+The app reconnects on its own. Backoff is jittered, from 0.5 s up to 30 s. It retries at once
+when the app comes to the foreground or the network comes back. It pings every 15 s. After the
+bridge refuses the token (a `denied` frame or close code 4001), it stops and offers to pair again.
+
+Paired machines live in expo-secure-store. Each token is stored under its own key. Appearance
+settings are kept in AsyncStorage.
+
+## Where the next work goes
+
+- **Inbox**: replace `src/features/inbox/InboxScreen.tsx`. It renders both the phone screen and
+  the wide list pane (`InboxPane`).
+- **Chat**: replace `src/features/chat/ChatScreen.tsx`. `useSession` gives blocks, tool results,
+  `meta` (prompt and gate) and paging. `loadEarlier` from `src/state/stores.ts` pages back.
+- **Screen**: replace `src/features/screen/TerminalScreen.tsx`.
+
+The routes, stores and connection API stay as they are. Read `DESIGN.md` before adding UI.
