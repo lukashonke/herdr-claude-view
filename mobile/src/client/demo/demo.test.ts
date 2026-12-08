@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { agentsStore, connectionStore, getSession, loadEarlier, resetLiveData, storeSink } from "@/state/stores";
+import { DemoConnection } from "./demo";
+
+describe("DemoConnection", () => {
+  let demo: DemoConnection;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetLiveData();
+    demo = new DemoConnection(storeSink, { liveUpdates: false, latencyMs: 1 });
+  });
+  afterEach(() => {
+    demo.stop();
+    vi.useRealTimers();
+  });
+
+  it("covers every agent state, nesting, unread and pinned rows", async () => {
+    demo.start();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(connectionStore.getState().status.kind).toBe("online");
+    const list = agentsStore.getState().list;
+    expect(list.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(list.map((a) => a.state))).toEqual(new Set(["idle", "working", "done", "blocked", "error", "unknown"]));
+    expect(list.some((a) => a.parent)).toBe(true);
+    expect(list.some((a) => a.unread)).toBe(true);
+    expect(list.some((a) => a.pinned)).toBe(true);
+    expect(list.some((a) => !a.chat)).toBe(true);
+  });
+
+  it("sends the latest turns with a cursor, and pages back to the start", async () => {
+    demo.start();
+    demo.watch("t3");
+    await vi.advanceTimersByTimeAsync(600);
+    const first = getSession("t3");
+    expect(first.loaded).toBe(true);
+    expect(first.earlier).not.toBeNull();
+    const before = first.blocks.length;
+    for (let i = 0; i < 5 && getSession("t3").earlier; i++) {
+      const p = loadEarlier("t3", (c) => demo.history("t3", c));
+      await vi.advanceTimersByTimeAsync(10);
+      await p;
+    }
+    expect(getSession("t3").earlier).toBeNull();
+    expect(getSession("t3").blocks.length).toBeGreaterThan(before);
+    expect(getSession("t3").blocks.some((b) => b.kind === "command")).toBe(true);
+  });
+
+  it("the blocked agent has a prompt with 3 options and refuses messages; answering unblocks it", async () => {
+    demo.start();
+    demo.watch("t1");
+    await vi.advanceTimersByTimeAsync(600);
+    const meta = getSession("t1").meta!;
+    expect(meta.state).toBe("blocked");
+    expect(meta.prompt?.options).toHaveLength(3);
+    expect(meta.input.ok).toBe(false);
+
+    const sent = demo.send("t1", "hi");
+    await vi.advanceTimersByTimeAsync(5);
+    expect((await sent).ok).toBe(false);
+
+    const res = demo.answer("t1", "yes");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await res).toEqual({ ok: true });
+    expect(getSession("t1").meta?.prompt).toBeNull();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(agentsStore.getState().byTerminal.t1?.state).toBe("done");
+    const tool = getSession("t1").blocks.filter((b) => b.kind === "tool").at(-1)!;
+    expect(getSession("t1").results[tool.id]?.isError).toBe(false);
+  });
+
+  it("the other blocked agent has no readable prompt", async () => {
+    demo.start();
+    demo.watch("t5");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(getSession("t5").meta).toMatchObject({ state: "blocked", prompt: null });
+  });
+
+  it("agents without a chat view report unavailable", async () => {
+    demo.start();
+    demo.watch("t6");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(getSession("t6").unavailable).toMatch(/screen/);
+  });
+
+  it("the working agent's session keeps growing", async () => {
+    demo.stop();
+    demo = new DemoConnection(storeSink, { latencyMs: 1 });
+    demo.start();
+    demo.watch("t2");
+    await vi.advanceTimersByTimeAsync(600);
+    const n = getSession("t2").blocks.length;
+    await vi.advanceTimersByTimeAsync(3 * 2600);
+    expect(getSession("t2").blocks.length).toBeGreaterThan(n);
+  });
+
+  it("a sent message shows up and the agent works, then finishes", async () => {
+    demo.start();
+    demo.watch("t7");
+    await vi.advanceTimersByTimeAsync(600);
+    const sent = demo.send("t7", "Also index headings");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await sent).toEqual({ ok: true, working: false });
+    expect(getSession("t7").blocks.at(-1)).toMatchObject({ kind: "user", text: "Also index headings" });
+    expect(agentsStore.getState().byTerminal.t7?.state).toBe("working");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(agentsStore.getState().byTerminal.t7?.state).toBe("done");
+  });
+});

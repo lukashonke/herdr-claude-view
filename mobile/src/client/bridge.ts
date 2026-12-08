@@ -1,0 +1,384 @@
+// The real connection: HTTP + one WebSocket to the bridge's /m/ API (see src/protocol.ts at the
+// repo root). No React Native imports: the platform pieces (WebSocket, fetch, timers) come in
+// through BridgeDeps, so the unit tests can drive it with fakes. App lifecycle (foreground,
+// network change) is wired outside, in src/state/lifecycle.ts, which calls reconnectNow().
+import { RequestError, type Connection, type ConnectionSink } from "./connection";
+import type {
+  ActionResult,
+  ClientFrame,
+  Gate,
+  Health,
+  KeyName,
+  OpsPage,
+  Screen,
+  ServerFrame,
+} from "./protocol";
+import { step, toStatus, type LinkEffect, type LinkEvent, type LinkState } from "./reconnect";
+
+/** The part of the WebSocket API this file uses (the browser/React Native one). */
+export interface SocketLike {
+  onopen: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
+  onclose: ((ev: { code?: number; reason?: string }) => void) | null;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+export interface BridgeDeps {
+  openSocket(url: string): SocketLike;
+  fetch: typeof fetch;
+  now(): number;
+  random(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+export interface BridgeOptions {
+  /** The bridge's base URL from the pairing link, e.g. http://100.76.1.2:7841 */
+  url: string;
+  token: string;
+  client: { name: string; version: string };
+  sink: ConnectionSink;
+  deps?: Partial<BridgeDeps>;
+}
+
+/** Give up on a try when `hello` hasn't come by then (the bridge wants `auth` within 5 s). */
+export const HELLO_TIMEOUT_MS = 8_000;
+/** While online, ping this often... */
+export const PING_INTERVAL_MS = 15_000;
+/** ...and call the link dead when nothing at all arrives this long after a ping. */
+export const PONG_TIMEOUT_MS = 8_000;
+export const HTTP_TIMEOUT_MS = 12_000;
+const DEFAULT_TURNS = 20;
+
+export function defaultDeps(): BridgeDeps {
+  return {
+    openSocket: (url) => new WebSocket(url) as unknown as SocketLike,
+    fetch: (...args) => fetch(...args),
+    now: () => Date.now(),
+    random: () => Math.random(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  };
+}
+
+/** "http://host:7841/" -> "http://host:7841". Throws on anything that is not http(s). */
+export function normalizeBaseUrl(raw: string): string {
+  const url = raw.trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/[^/\s]+$/i.test(url)) throw new Error(`Not a bridge address: ${raw}`);
+  return url;
+}
+
+export function socketUrl(base: string): string {
+  return `${normalizeBaseUrl(base).replace(/^http/i, "ws")}/m/ws`;
+}
+
+export class BridgeConnection implements Connection {
+  readonly kind = "bridge" as const;
+  private readonly base: string;
+  private readonly deps: BridgeDeps;
+  private link: LinkState = { phase: "stopped" };
+  private socket: SocketLike | null = null;
+  /** Bumped for every socket, so events from an old one are ignored. */
+  private generation = 0;
+  private backoffTimer: unknown = null;
+  private helloTimer: unknown = null;
+  private pingTimer: unknown = null;
+  private pongTimer: unknown = null;
+  /** terminal -> number of live watch() handles, and the turns the first one asked for. */
+  private readonly watches = new Map<string, { count: number; turns: number }>();
+
+  constructor(private readonly options: BridgeOptions) {
+    this.base = normalizeBaseUrl(options.url);
+    this.deps = { ...defaultDeps(), ...options.deps };
+  }
+
+  // ---------------------------------------------------------------- life cycle
+
+  start() {
+    this.dispatch({ type: "start" });
+  }
+
+  stop() {
+    this.dispatch({ type: "stop" });
+  }
+
+  reconnectNow() {
+    this.dispatch({ type: "wake" });
+  }
+
+  /** For tests and diagnostics. */
+  get state(): LinkState {
+    return this.link;
+  }
+
+  private dispatch(event: LinkEvent) {
+    const { state, effects } = step(this.link, event, { now: this.deps.now(), random: this.deps.random() });
+    const changed = state !== this.link;
+    this.link = state;
+    for (const effect of effects) this.run(effect);
+    if (changed) this.options.sink.status(toStatus(state));
+    if (event.type === "hello" && state.phase === "online") this.onOnline();
+  }
+
+  private run(effect: LinkEffect) {
+    switch (effect.type) {
+      case "open":
+        return this.open();
+      case "close":
+        return this.closeSocket();
+      case "schedule":
+        this.clear("backoffTimer");
+        this.backoffTimer = this.deps.setTimeout(() => {
+          this.backoffTimer = null;
+          this.dispatch({ type: "timer" });
+        }, effect.ms);
+        return;
+      case "cancelTimer":
+        return this.clear("backoffTimer");
+      case "probe":
+        return this.ping();
+    }
+  }
+
+  private open() {
+    this.closeSocket();
+    const generation = ++this.generation;
+    let socket: SocketLike;
+    try {
+      socket = this.deps.openSocket(socketUrl(this.base));
+    } catch (e) {
+      // Defer, so the state machine is not re-entered from inside its own effect.
+      this.deps.setTimeout(() => this.lost(generation, `Could not open the socket: ${String(e)}`), 0);
+      return;
+    }
+    this.socket = socket;
+    const current = () => generation === this.generation;
+    socket.onopen = () => {
+      if (!current()) return;
+      this.sendFrame({ type: "auth", token: this.options.token, client: this.options.client });
+    };
+    socket.onmessage = (ev) => {
+      if (current()) this.onFrame(ev.data);
+    };
+    socket.onerror = () => {
+      // React Native follows an error with close; report on close only.
+    };
+    socket.onclose = (ev) => {
+      if (!current()) return;
+      this.lost(generation, ev.reason ? `Connection closed: ${ev.reason}` : "Connection lost");
+    };
+    this.helloTimer = this.deps.setTimeout(() => {
+      this.helloTimer = null;
+      this.lost(generation, "The bridge did not answer");
+    }, HELLO_TIMEOUT_MS);
+  }
+
+  private lost(generation: number, reason: string) {
+    if (generation !== this.generation) return;
+    this.dispatch({ type: "lost", reason });
+  }
+
+  private closeSocket() {
+    this.clear("helloTimer");
+    this.clear("pingTimer");
+    this.clear("pongTimer");
+    const socket = this.socket;
+    this.socket = null;
+    this.generation++;
+    if (socket) {
+      socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+      try {
+        socket.close(1000, "bye");
+      } catch {
+        // already closed
+      }
+    }
+  }
+
+  private clear(name: "backoffTimer" | "helloTimer" | "pingTimer" | "pongTimer") {
+    if (this[name] != null) this.deps.clearTimeout(this[name]);
+    this[name] = null;
+  }
+
+  private onOnline() {
+    this.clear("helloTimer");
+    for (const [terminal, w] of this.watches) this.sendFrame({ type: "watch", terminal, turns: w.turns });
+    this.schedulePing();
+  }
+
+  private schedulePing() {
+    this.clear("pingTimer");
+    this.pingTimer = this.deps.setTimeout(() => {
+      this.pingTimer = null;
+      this.ping();
+    }, PING_INTERVAL_MS);
+  }
+
+  private ping() {
+    if (this.link.phase !== "online") return;
+    this.sendFrame({ type: "ping" });
+    if (this.pongTimer == null) {
+      const generation = this.generation;
+      this.pongTimer = this.deps.setTimeout(() => {
+        this.pongTimer = null;
+        this.lost(generation, "The bridge stopped answering");
+      }, PONG_TIMEOUT_MS);
+    }
+  }
+
+  private onFrame(data: unknown) {
+    let frame: ServerFrame;
+    try {
+      frame = JSON.parse(String(data)) as ServerFrame;
+    } catch {
+      return; // not ours to crash on; the bridge only sends JSON
+    }
+    // Anything at all proves the link is alive.
+    this.clear("pongTimer");
+    if (this.link.phase === "online" && this.pingTimer == null) this.schedulePing();
+    const sink = this.options.sink;
+    switch (frame.type) {
+      case "hello":
+        return this.dispatch({ type: "hello", machine: frame.machine, server: frame.server });
+      case "denied":
+        return this.dispatch({ type: "denied", reason: frame.reason });
+      case "agents":
+        return sink.agents(frame.agents);
+      case "session":
+        return sink.session(frame.terminal, { sessionId: frame.sessionId, cwd: frame.cwd, guess: frame.guess });
+      case "ops":
+        return sink.ops(frame.terminal, { reset: frame.reset, ops: frame.ops, earlier: frame.earlier });
+      case "meta":
+        return sink.meta(frame.terminal, frame.meta);
+      case "unavailable":
+        return sink.unavailable(frame.terminal, frame.reason);
+      case "pong":
+        return;
+    }
+  }
+
+  private sendFrame(frame: ClientFrame) {
+    try {
+      this.socket?.send(JSON.stringify(frame));
+    } catch {
+      // a dead socket reports itself through onclose
+    }
+  }
+
+  // ---------------------------------------------------------------- watching
+
+  watch(terminal: string, turns = DEFAULT_TURNS): () => void {
+    const w = this.watches.get(terminal);
+    if (w) w.count++;
+    else {
+      this.watches.set(terminal, { count: 1, turns });
+      if (this.link.phase === "online") this.sendFrame({ type: "watch", terminal, turns });
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const cur = this.watches.get(terminal);
+      if (!cur) return;
+      if (--cur.count > 0) return;
+      this.watches.delete(terminal);
+      if (this.link.phase === "online") this.sendFrame({ type: "unwatch", terminal });
+    };
+  }
+
+  // ---------------------------------------------------------------- HTTP
+
+  health(): Promise<Health> {
+    return this.request<Health>("GET", "/m/health");
+  }
+
+  history(terminal: string, before: string, turns = DEFAULT_TURNS): Promise<OpsPage> {
+    const q = `before=${encodeURIComponent(before)}&turns=${turns}`;
+    return this.request<OpsPage>("GET", `/m/t/${encodeURIComponent(terminal)}/history?${q}`);
+  }
+
+  screen(terminal: string): Promise<Screen> {
+    return this.request<Screen>("GET", `/m/t/${encodeURIComponent(terminal)}/screen`);
+  }
+
+  send(terminal: string, text: string): Promise<Gate> {
+    // A closed gate comes back as 409 with the Gate as the body: that is an answer, not an error.
+    return this.request<Gate>("POST", `/m/t/${encodeURIComponent(terminal)}/send`, { text }, [409]);
+  }
+
+  interrupt(terminal: string): Promise<ActionResult> {
+    return this.action(terminal, "interrupt");
+  }
+
+  answer(terminal: string, option: string): Promise<ActionResult> {
+    return this.action(terminal, "answer", { option });
+  }
+
+  keys(terminal: string, keys: KeyName[]): Promise<ActionResult> {
+    return this.action(terminal, "keys", { keys });
+  }
+
+  seen(terminal: string): Promise<ActionResult> {
+    return this.action(terminal, "seen");
+  }
+
+  /** Write calls answer `{ ok: false, reason }` with a 4xx when refused: return it as a result. */
+  private action(terminal: string, name: string, body?: unknown): Promise<ActionResult> {
+    return this.request<ActionResult>("POST", `/m/t/${encodeURIComponent(terminal)}/${name}`, body ?? {}, "any-json");
+  }
+
+  private async request<T>(method: "GET" | "POST", path: string, body?: unknown, accept: number[] | "any-json" = []): Promise<T> {
+    return bridgeRequest<T>(this.deps, this.base, this.options.token, method, path, body, accept);
+  }
+}
+
+/** One HTTP call to the bridge. Exported for the pairing check, which has no connection yet. */
+export async function bridgeRequest<T>(
+  deps: Pick<BridgeDeps, "fetch" | "setTimeout" | "clearTimeout">,
+  base: string,
+  token: string,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+  accept: number[] | "any-json" = [],
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = deps.setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await deps.fetch(`${normalizeBaseUrl(base)}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (e) {
+    throw new RequestError(controller.signal.aborted ? "The bridge did not answer in time" : `Cannot reach the bridge (${errorText(e)})`, null);
+  } finally {
+    deps.clearTimeout(timer);
+  }
+  let json: unknown = undefined;
+  try {
+    json = await res.json();
+  } catch {
+    // fall through: handled below
+  }
+  const okStatus = res.ok || (accept !== "any-json" && accept.includes(res.status)) || (accept === "any-json" && isResult(json));
+  if (okStatus && json !== undefined) return json as T;
+  const reason = isResult(json) && !json.ok ? json.reason : `HTTP ${res.status}`;
+  throw new RequestError(res.status === 401 || res.status === 403 ? `Not allowed: ${reason}` : reason, res.status);
+}
+
+function isResult(v: unknown): v is ActionResult {
+  return typeof v === "object" && v !== null && typeof (v as { ok?: unknown }).ok === "boolean";
+}
+
+function errorText(e: unknown) {
+  return e instanceof Error ? e.message : String(e);
+}

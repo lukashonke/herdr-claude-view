@@ -1,0 +1,69 @@
+// The one interface the screens talk to. Two implementations: BridgeConnection (the real bridge,
+// HTTP + WebSocket) and DemoConnection (bundled invented data). A connection pushes everything it
+// hears into a ConnectionSink (the stores implement it), and answers commands with promises.
+import type {
+  ActionResult,
+  AgentSummary,
+  Gate,
+  KeyName,
+  Op,
+  OpsPage,
+  Screen,
+  SessionMeta,
+} from "./protocol";
+
+export type ConnectionStatus =
+  /** Not started, or stopped. */
+  | { kind: "idle" }
+  /** Opening the socket or waiting for `hello`. `attempt` 0 is the first try. */
+  | { kind: "connecting"; attempt: number }
+  | { kind: "online"; machine: string; server: string; since: number }
+  /** Lost or never reached; the next try is at `retryAt` (ms since epoch). */
+  | { kind: "offline"; reason: string; attempt: number; retryAt: number }
+  /** The bridge refused the token. No retries until the machine is paired again. */
+  | { kind: "denied"; reason: string };
+
+/** Where a connection reports what it hears. Implemented by the stores (src/state/sink.ts). */
+export interface ConnectionSink {
+  status(status: ConnectionStatus): void;
+  agents(agents: AgentSummary[]): void;
+  /** A watched terminal's session was found or replaced: drop what is held for it. */
+  session(terminal: string, info: { sessionId: string; cwd: string; guess: boolean }): void;
+  ops(terminal: string, frame: { reset: boolean; ops: Op[]; earlier?: string | null }): void;
+  meta(terminal: string, meta: SessionMeta): void;
+  unavailable(terminal: string, reason: string): void;
+}
+
+export interface Connection {
+  readonly kind: "bridge" | "demo";
+  /** Open the connection and keep it open (reconnecting) until stop(). */
+  start(): void;
+  stop(): void;
+  /** Try again now instead of waiting for the backoff timer (app foreground, pull to refresh). */
+  reconnectNow(): void;
+  /**
+   * Follow one terminal's session. Reference-counted: every call returns its own release
+   * function; the bridge is told to stop only when the last watcher releases. Survives reconnects.
+   */
+  watch(terminal: string, turns?: number): () => void;
+
+  history(terminal: string, before: string, turns?: number): Promise<OpsPage>;
+  screen(terminal: string): Promise<Screen>;
+  /** Resolves with the gate; a closed gate (409) resolves too, with `ok: false`. */
+  send(terminal: string, text: string): Promise<Gate>;
+  interrupt(terminal: string): Promise<ActionResult>;
+  answer(terminal: string, option: string): Promise<ActionResult>;
+  keys(terminal: string, keys: KeyName[]): Promise<ActionResult>;
+  seen(terminal: string): Promise<ActionResult>;
+}
+
+/** A failed HTTP call: network down, bad status, or a body that is not what was expected. */
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+  ) {
+    super(message);
+    this.name = "RequestError";
+  }
+}

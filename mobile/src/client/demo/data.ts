@@ -1,0 +1,449 @@
+// Invented demo data: agents, sessions and screens. Nothing here comes from a real session.
+// Covers every agent state, helper nesting, unread and pinned rows, and sessions with long
+// markdown (tables, code), many tool calls (one failed), thinking, compaction, a slash command,
+// a blocked agent with a readable prompt and one without, and a live session (see live.ts).
+import type { AgentSummary, Prompt, Screen } from "../protocol";
+import { turn, type Turn } from "./build";
+
+export const DEMO_MACHINE = "demo-mac";
+
+const MIN = 60_000;
+
+/** Agent rows, relative to `now`. */
+export function demoAgents(now: number): AgentSummary[] {
+  const a = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal" | "title" | "state">): AgentSummary => ({
+    program: "claude-code",
+    chat: true,
+    space: null,
+    tab: null,
+    cwd: null,
+    kind: null,
+    msg: null,
+    since: now - 5 * MIN,
+    parent: null,
+    unread: false,
+    pinned: false,
+    preview: null,
+    ...p,
+  });
+  return [
+    a({
+      terminal: "t1",
+      title: "Fix the checkout discount",
+      state: "blocked",
+      kind: "permission",
+      msg: "Wants to run npm test",
+      space: "shop",
+      tab: "api",
+      cwd: "/Users/demo/shop",
+      since: now - 2 * MIN,
+      unread: true,
+      preview: "The fix is in. I want to run the checkout tests to make sure nothing else depended on the old total.",
+    }),
+    a({
+      terminal: "t2",
+      title: "Migrate billing to the new ledger",
+      state: "working",
+      msg: "Editing src/ledger/migrate.ts",
+      space: "billing",
+      tab: "main",
+      cwd: "/Users/demo/billing",
+      since: now - 14 * MIN,
+      pinned: true,
+      preview: "Moving invoices first, then credit notes. Each batch runs in its own transaction.",
+    }),
+    a({
+      terminal: "t2a",
+      title: "Explore ledger schema",
+      state: "working",
+      msg: "Reading db/schema.sql",
+      space: "billing",
+      tab: "main",
+      cwd: "/Users/demo/billing",
+      since: now - 3 * MIN,
+      parent: "t2",
+      preview: null,
+    }),
+    a({
+      terminal: "t2b",
+      title: "Review migration SQL",
+      state: "done",
+      space: "billing",
+      tab: "main",
+      cwd: "/Users/demo/billing",
+      since: now - 6 * MIN,
+      parent: "t2",
+      unread: true,
+      preview: "Two issues: the credit-note insert misses ON CONFLICT, and the batch size of 50k will hold locks too long.",
+    }),
+    a({
+      terminal: "t3",
+      title: "Release notes for 4.2",
+      state: "done",
+      space: "shop",
+      tab: "release",
+      cwd: "/Users/demo/shop",
+      since: now - 9 * MIN,
+      unread: true,
+      preview: "Here are the release notes for 4.2, grouped by area, with the two breaking changes called out first.",
+    }),
+    a({
+      terminal: "t4",
+      title: "Flaky e2e on Safari",
+      state: "error",
+      msg: "API error: the model is overloaded",
+      space: "web",
+      tab: "e2e",
+      cwd: "/Users/demo/web",
+      since: now - 21 * MIN,
+      unread: true,
+      preview: "The flake comes from the cookie banner animating over the checkout button.",
+    }),
+    a({
+      terminal: "t5",
+      title: "Upgrade to Postgres 17",
+      state: "blocked",
+      kind: "question",
+      msg: "Waiting for your input",
+      space: "infra",
+      tab: "db",
+      cwd: "/Users/demo/infra",
+      since: now - 4 * MIN,
+      unread: true,
+      preview: "Before I touch the replica, which maintenance window should I plan for?",
+    }),
+    a({
+      terminal: "t6",
+      program: "codex",
+      chat: false,
+      title: "Refactor auth middleware",
+      state: "idle",
+      space: "web",
+      tab: "auth",
+      cwd: "/Users/demo/web",
+      since: now - 47 * MIN,
+      preview: null,
+    }),
+    a({
+      terminal: "t7",
+      title: "Docs site search",
+      state: "idle",
+      space: "docs",
+      tab: "search",
+      cwd: "/Users/demo/docs",
+      since: now - 3 * 60 * MIN,
+      pinned: true,
+      preview: "Search now indexes code blocks too. The index grew from 1.2 MB to 1.9 MB.",
+    }),
+    a({
+      terminal: "t8",
+      title: "Benchmark the parser",
+      state: "done",
+      space: "core",
+      tab: "bench",
+      cwd: "/Users/demo/core",
+      since: now - 95 * MIN,
+      preview: "The streaming parser is 3.4x faster on files over 10 MB and the same on small ones.",
+    }),
+    a({
+      terminal: "t9",
+      title: "Terraform drift check",
+      state: "working",
+      msg: "Running terraform plan",
+      space: "infra",
+      tab: "tf",
+      cwd: "/Users/demo/infra",
+      since: now - 1 * MIN,
+      preview: null,
+    }),
+    a({
+      terminal: "t10",
+      program: "opencode",
+      chat: false,
+      title: "scratch",
+      state: "unknown",
+      space: "core",
+      tab: "scratch",
+      cwd: "/Users/demo/core",
+      since: 0,
+    }),
+  ];
+}
+
+// ------------------------------------------------------------------ prompts
+
+export const CHECKOUT_PROMPT: Prompt = {
+  kind: "permission",
+  title: "Run this command?",
+  detail: "npm test -- src/checkout\n\nRun the checkout unit tests",
+  options: [
+    { id: "yes", label: "Yes", selected: true },
+    { id: "always", label: "Yes, and don't ask again for npm test in this folder", selected: false },
+    { id: "no", label: "No, and tell Claude what to do differently", selected: false },
+  ],
+};
+
+// ------------------------------------------------------------------ sessions
+
+const RELEASE_NOTES = `Here are the release notes for **4.2**, grouped by area, with the two breaking changes called out first.
+
+## Breaking changes
+
+1. \`total()\` now takes the coupon as an option object: \`total(cart, { coupon })\`.
+2. Prices are integers in **minor units** everywhere. \`formatPrice(1999)\` prints \`$19.99\`.
+
+> If you call \`total()\` from a plugin, update it before you upgrade. The old signature throws.
+
+## By area
+
+| Area | Change | PR | Risk |
+|---|---|---|---|
+| Checkout | Coupons apply before shipping, as they did before 4.1 | #812 | Low |
+| Checkout | Free-shipping threshold uses the discounted subtotal | #812 | Medium |
+| Catalog | Search ranks exact SKU matches first | #799 | Low |
+| Catalog | Image variants are generated lazily on first request | #803 | Medium |
+| Accounts | Sessions expire after 30 days of inactivity instead of 90 | #790 | High |
+| Payments | Retries use idempotency keys for every provider | #805 | Low |
+| Admin | Bulk price edit accepts CSV with a header row | #808 | Low |
+
+## Migrating a plugin
+
+Before:
+
+\`\`\`ts
+import { total } from "@shop/checkout";
+
+export function quote(cart: Cart, code?: string) {
+  const coupon = code ? lookupCoupon(code) : undefined;
+  return total(cart, coupon); // 4.1 signature
+}
+\`\`\`
+
+After:
+
+\`\`\`ts
+import { total } from "@shop/checkout";
+
+export function quote(cart: Cart, code?: string) {
+  const coupon = code ? lookupCoupon(code) : undefined;
+  return total(cart, { coupon });
+}
+\`\`\`
+
+To find every call site in a plugin repository:
+
+\`\`\`bash
+rg --type ts -n "total\\(" src/ | grep -v "{ coupon"
+\`\`\`
+
+## Numbers
+
+- 41 PRs merged, 6 from outside contributors
+- Bundle size: **-38 kB** gzip (lazy image variants)
+- p95 checkout latency: 212 ms → 168 ms
+
+Want me to open a PR that adds these notes to \`CHANGELOG.md\` and bumps the version?`;
+
+const LEDGER_PLAN = `Plan for the ledger migration:
+
+1. **Invoices** – copy in batches of 5,000 ordered by \`id\`, one transaction per batch.
+2. **Credit notes** – same, with \`ON CONFLICT (source_id) DO NOTHING\` so a rerun is safe.
+3. **Balances** – recompute from the ledger, then compare with the old table.
+
+| Table | Rows | Batches | Estimate |
+|---|---:|---:|---:|
+| invoices | 1,284,113 | 257 | 6 min |
+| credit_notes | 48,702 | 10 | 15 s |
+| balances | 91,377 | – | 40 s |
+
+I'll start with a dry run against the staging snapshot.`;
+
+/** Turns of each chat session, oldest first. Built once per app run, timed relative to `now`. */
+export function demoSessions(now: number): Record<string, { turns: Turn[]; pendingTool?: string }> {
+  const sessions: Record<string, { turns: Turn[]; pendingTool?: string }> = {};
+
+  // t1: blocked on a permission prompt, after many tool calls and a failed test run.
+  let pending = "";
+  sessions.t1 = {
+    turns: [
+      turn(now - 40 * MIN, (t) =>
+        t
+          .user("Can you add a coupon field to the cart page? Just the input and the apply button, no styling yet.")
+          .thinking(2400)
+          .tool("Read", { file_path: "/Users/demo/shop/src/cart/CartPage.tsx" }, "     1→export function CartPage() {\n     2→  const cart = useCart();\n     3→  return <CartTable cart={cart} />;\n     4→}")
+          .tool("Edit", {
+            file_path: "/Users/demo/shop/src/cart/CartPage.tsx",
+            old_string: "  return <CartTable cart={cart} />;",
+            new_string: "  return (\n    <>\n      <CartTable cart={cart} />\n      <CouponField onApply={cart.applyCoupon} />\n    </>\n  );",
+          }, "The file has been updated.")
+          .text("Added `CouponField` under the cart table. It calls `cart.applyCoupon(code)` and shows the error inline when the code is unknown.")
+          .done(48_000),
+      ),
+      turn(now - 12 * MIN, (t) => {
+        t.user("The checkout total ignores coupon codes since yesterday's release. Can you find out why and fix it?")
+          .thinking(3800)
+          .tool("Bash", { command: "git log --oneline -5 -- src/checkout", description: "Recent checkout commits" }, "a41c9e2 Move totals into a pure function\n7d02b11 Add free-shipping threshold\n19fe0aa Format prices with Intl")
+          .tool("Grep", { pattern: "applyCoupon", path: "/Users/demo/shop/src" }, "src/checkout/totals.ts\nsrc/checkout/cart.ts")
+          .tool("Read", { file_path: "/Users/demo/shop/src/checkout/totals.ts" }, "     1→export function total(cart: Cart, coupon?: Coupon) {\n     2→  const subtotal = sum(cart.items);\n     3→  const discount = 0;\n     4→  return subtotal - discount + shipping(subtotal);\n     5→}")
+          .tool("Read", { file_path: "/Users/demo/shop/src/checkout/cart.ts" }, "     1→export function applyCoupon(subtotal: number, coupon: Coupon) {\n     2→  return Math.min(subtotal, coupon.percent ? (subtotal * coupon.percent) / 100 : coupon.amount);\n     3→}")
+          .tool("Glob", { pattern: "src/checkout/**/*.test.ts" }, "src/checkout/totals.test.ts\nsrc/checkout/cart.test.ts")
+          .thinking(2100)
+          .text(
+            "Found it. Commit `a41c9e2` moved the totals into a pure function and left the discount **hard-coded to 0**, so `applyCoupon` is never called.\n\n| Before `a41c9e2` | After `a41c9e2` |\n|---|---|\n| `total()` called `applyCoupon(cart, coupon)` | `total()` uses `const discount = 0` |\n| Free shipping used the discounted subtotal | Free shipping uses the full subtotal |\n\nI'll restore the call and add a test.",
+          )
+          .tool("Edit", {
+            file_path: "/Users/demo/shop/src/checkout/totals.ts",
+            old_string: "  const discount = 0;\n  return subtotal - discount + shipping(subtotal);",
+            new_string: "  const discount = coupon ? applyCoupon(subtotal, coupon) : 0;\n  return subtotal - discount + shipping(subtotal - discount);",
+          }, "The file has been updated.")
+          .tool("Write", {
+            file_path: "/Users/demo/shop/src/checkout/totals.test.ts",
+            content: 'import { total } from "./totals";\n\ntest("applies a percent coupon before shipping", () => {\n  expect(total(cart(100), { percent: 10 })).toBe(90 + 4.99);\n});\n',
+          }, "File created successfully.")
+          .tool("Bash", { command: "npx tsc --noEmit -p .", description: "Typecheck" }, { error: "src/checkout/totals.ts(3,37): error TS2304: Cannot find name 'applyCoupon'.\nExit code 2" })
+          .tool("Edit", {
+            file_path: "/Users/demo/shop/src/checkout/totals.ts",
+            old_string: "export function total(",
+            new_string: 'import { applyCoupon } from "./cart";\n\nexport function total(',
+          }, "The file has been updated.")
+          .tool("Bash", { command: "npx tsc --noEmit -p .", description: "Typecheck" }, "")
+          .text("The fix is in. I want to run the checkout tests to make sure nothing else depended on the old total.")
+          .tool("Bash", { command: "npm test -- src/checkout", description: "Run the checkout unit tests" });
+        pending = t.lastToolId;
+      }),
+    ],
+  };
+  sessions.t1.pendingTool = pending;
+
+  // t3: a long markdown reply, a compaction, a slash command, and earlier turns to page through.
+  sessions.t3 = {
+    turns: [
+      turn(now - 3 * 60 * MIN, (t) =>
+        t
+          .user("What changed in checkout since 4.1? Just a list of PR titles.")
+          .tool("Bash", { command: "gh pr list --state merged --search 'checkout merged:>2026-10-01' --json number,title", description: "Merged checkout PRs" }, '[{"number":812,"title":"Restore coupon discount"},{"number":805,"title":"Idempotency keys for retries"}]')
+          .text("- #812 Restore coupon discount\n- #805 Idempotency keys for retries")
+          .done(21_000),
+      ),
+      turn(now - 2 * 60 * MIN, (t) =>
+        t
+          .user("And catalog?")
+          .tool("Bash", { command: "gh pr list --state merged --search 'catalog merged:>2026-10-01' --json number,title", description: "Merged catalog PRs" }, '[{"number":799,"title":"Rank exact SKU matches first"},{"number":803,"title":"Lazy image variants"}]')
+          .text("- #799 Rank exact SKU matches first\n- #803 Lazy image variants")
+          .done(17_000),
+      ),
+      turn(now - 30 * MIN, (t) => t.command("/compact", "keep the PR numbers").notice("Context compacted", "compact")),
+      turn(now - 20 * MIN, (t) =>
+        t
+          .user("Write the release notes for 4.2. Breaking changes first, then a table by area, and a short migration guide for plugin authors.")
+          .thinking(6200, "The user wants release notes. Breaking changes: total() signature and minor units. Group the rest by area in a table.")
+          .tool("Bash", { command: "git log v4.1.0..HEAD --oneline | wc -l", description: "Count commits since 4.1" }, "137")
+          .tool("Bash", { command: "gh pr list --state merged --base main --search 'merged:>2026-10-01' --limit 100 --json number,title,labels", description: "Merged PRs since 4.1" }, "[… 41 pull requests …]")
+          .tool("Read", { file_path: "/Users/demo/shop/CHANGELOG.md" }, "# Changelog\n\n## 4.1.0\n\n- Totals move into a pure function\n- Free-shipping threshold")
+          .tool("Grep", { pattern: "BREAKING", path: "/Users/demo/shop", output_mode: "content" }, "src/checkout/totals.ts:1:// BREAKING: coupon moves into an options object\nsrc/money/format.ts:3:// BREAKING: prices are integers in minor units")
+          .text(RELEASE_NOTES)
+          .done(5 * MIN + 18_000),
+      ),
+    ],
+  };
+
+  // t2: the live session's opening; live.ts keeps adding to it.
+  sessions.t2 = {
+    turns: [
+      turn(now - 14 * MIN, (t) =>
+        t
+          .user("Migrate billing from the old balances table to the new ledger. Do a dry run on the staging snapshot first and show me the plan before you write anything.")
+          .thinking(5100)
+          .tool("Task", { description: "Explore ledger schema", subagent_type: "Explore", prompt: "Map the ledger tables and their constraints" }, "ledger_entries(id, account_id, amount_minor, currency, source, source_id UNIQUE, created_at)")
+          .tool("Read", { file_path: "/Users/demo/billing/db/schema.sql" }, "CREATE TABLE ledger_entries (\n  id bigserial PRIMARY KEY,\n  account_id bigint NOT NULL,\n  amount_minor bigint NOT NULL,\n  currency char(3) NOT NULL,\n  source text NOT NULL,\n  source_id text UNIQUE\n);")
+          .tool("Bash", { command: "psql $STAGING -c 'select count(*) from invoices'", description: "Count invoices on staging" }, " count\n---------\n 1284113")
+          .text(LEDGER_PLAN),
+      ),
+    ],
+  };
+
+  // t4: ended in an API error.
+  sessions.t4 = {
+    turns: [
+      turn(now - 30 * MIN, (t) =>
+        t
+          .user("The Safari e2e run fails about one in five times on checkout. Find out why.")
+          .tool("Bash", { command: "npx playwright test checkout --project=webkit --repeat-each=10", description: "Repeat the checkout test on WebKit" }, { error: "2 failed\n  checkout › pays with a saved card (timeout 30000ms)\n8 passed" })
+          .tool("Read", { file_path: "/Users/demo/web/test-results/checkout-webkit/trace.txt" }, "… click intercepted by <div class=\"cookie-banner\"> …")
+          .text("The flake comes from the cookie banner animating over the checkout button. Playwright clicks while the banner is still sliding in.")
+          .notice("API Error: 529 the model is overloaded. Please try again.", "error"),
+      ),
+    ],
+  };
+
+  // t5: blocked, but the dialog could not be read (prompt null): the app falls back to the screen.
+  sessions.t5 = {
+    turns: [
+      turn(now - 8 * MIN, (t) =>
+        t
+          .user("Plan the Postgres 17 upgrade for the primary and the replica.")
+          .tool("Bash", { command: "psql $PRIMARY -c 'select version()'", description: "Current version" }, "PostgreSQL 15.8 on aarch64-unknown-linux-gnu")
+          .text("Before I touch the replica, which maintenance window should I plan for?"),
+      ),
+    ],
+  };
+
+  // t7, t8, t9, t2a, t2b: short sessions.
+  sessions.t7 = { turns: [turn(now - 3 * 60 * MIN, (t) => t.user("Make the docs search index code blocks too.").tool("Edit", { file_path: "/Users/demo/docs/search/index.ts", old_string: "skip: ['code']", new_string: "skip: []" }, "The file has been updated.").text("Search now indexes code blocks too. The index grew from 1.2 MB to 1.9 MB.").done(2 * MIN))] };
+  sessions.t8 = { turns: [turn(now - 100 * MIN, (t) => t.user("Benchmark the streaming parser against the old one on the fixtures folder.").tool("Bash", { command: "npm run bench -- fixtures/", description: "Run the parser benchmark" }, "old  10 MB: 812 ms\nnew  10 MB: 238 ms\nold  10 kB: 1.9 ms\nnew  10 kB: 1.8 ms").text("The streaming parser is **3.4x faster** on files over 10 MB and the same on small ones.").done(4 * MIN))] };
+  sessions.t9 = { turns: [turn(now - 1 * MIN, (t) => t.user("Check the prod workspace for drift.").tool("Bash", { command: "terraform plan -detailed-exitcode", description: "Plan the prod workspace" }))] };
+  sessions.t2a = { turns: [turn(now - 3 * MIN, (t) => t.user("Map the ledger tables and their constraints", "t2").tool("Read", { file_path: "/Users/demo/billing/db/schema.sql" }))] };
+  sessions.t2b = { turns: [turn(now - 7 * MIN, (t) => t.user("Review db/migrations/0042_ledger.sql for safety", "t2").tool("Read", { file_path: "/Users/demo/billing/db/migrations/0042_ledger.sql" }, "INSERT INTO ledger_entries …").text("Two issues: the credit-note insert misses `ON CONFLICT`, and the batch size of 50k will hold locks too long. Suggest 5k.").done(70_000))] };
+
+  return sessions;
+}
+
+/** The live session's script (t2): one step every few seconds, then it starts over. */
+export function ledgerScript(): ((t: import("./build").TurnBuilder) => unknown)[] {
+  return [
+    (t) => t.thinking(1800),
+    (t) => t.tool("Bash", { command: "npm run migrate:dry -- --table invoices --batch 5000", description: "Dry run: invoices" }, "batch 1/257 ok (5000 rows, 212 ms)\nbatch 2/257 ok (5000 rows, 198 ms)\n…\nbatch 257/257 ok (4113 rows, 171 ms)"),
+    (t) => t.tool("Bash", { command: "npm run migrate:dry -- --table credit_notes --batch 5000", description: "Dry run: credit notes" }, "batch 1/10 ok\n…\nbatch 10/10 ok"),
+    (t) => t.tool("Read", { file_path: "/Users/demo/billing/src/ledger/migrate.ts" }, "export async function migrate(table: string, batch: number) {\n  // …\n}"),
+    (t) => t.tool("Edit", { file_path: "/Users/demo/billing/src/ledger/migrate.ts", old_string: "  // …", new_string: "  for await (const rows of batches(table, batch)) {\n    await db.tx((tx) => insertEntries(tx, rows));\n  }" }, "The file has been updated."),
+    (t) => t.tool("Bash", { command: "npm test -- ledger", description: "Run the ledger tests" }, "✓ migrates invoices in batches (41 ms)\n✓ rerun skips existing source ids (12 ms)\n✓ balances match the old table (88 ms)"),
+    (t) => t.text("The dry run is clean: **1,332,815 rows** in 267 batches, and a rerun inserts nothing. Balances match the old table to the cent.\n\nNext I'll run it for real on staging."),
+    (t) => t.notice("Worked for 2m 40s", "duration"),
+    (t) => t.user("Go ahead on staging. Stop if any batch takes longer than a second."),
+  ];
+}
+
+// ------------------------------------------------------------------ screens
+
+export function demoScreen(terminal: string, title: string): Screen {
+  const rows: string[] = [];
+  if (terminal === "t5") {
+    rows.push(
+      "╭──────────────────────────────────────────────────────────────╮",
+      "│ Which maintenance window should I plan the replica for?       │",
+      "│                                                              │",
+      "│   Tonight 22:00–23:00 (low traffic)                          │",
+      "│   Saturday 06:00–08:00                                       │",
+      "│   Let me pick a custom time                                  │",
+      "│                                                              │",
+      "│ ↑/↓ to move · enter to choose · esc to cancel                │",
+      "╰──────────────────────────────────────────────────────────────╯",
+    );
+  } else if (terminal === "t6") {
+    rows.push(
+      ">_ codex",
+      "",
+      "• Refactor the auth middleware so each route declares its scope.",
+      "",
+      "  Done. 6 files changed: src/auth/*.ts, src/routes/admin.ts",
+      "  Tests: 48 passed",
+      "",
+      "▌ Ask codex to do anything",
+    );
+  } else {
+    rows.push(`  ${title}`, "", "  (demo screen)", "", "> ");
+  }
+  const cols = Math.max(...rows.map((r) => r.length), 64);
+  while (rows.length < 24) rows.push("");
+  return { text: rows.join("\n"), cols, rows: rows.length };
+}

@@ -1,0 +1,112 @@
+// The live data stores, and the ConnectionSink that fills them. Plain zustand vanilla stores (no
+// React Native imports) so the unit tests can use them; components read them through the hooks
+// in src/state/hooks.ts.
+import { createStore } from "zustand/vanilla";
+
+import type { ConnectionSink, ConnectionStatus } from "@/client/connection";
+import type { AgentSummary } from "@/client/protocol";
+import {
+  applyOps,
+  emptySession,
+  prependPage,
+  withHistory,
+  withInfo,
+  withMeta,
+  withUnavailable,
+  type SessionState,
+} from "./session";
+import type { OpsPage } from "@/client/protocol";
+
+// ------------------------------------------------------------------ connection
+
+export interface ConnectionStore {
+  status: ConnectionStatus;
+}
+
+export const connectionStore = createStore<ConnectionStore>(() => ({ status: { kind: "idle" } }));
+
+// ------------------------------------------------------------------ agents (the inbox)
+
+export interface AgentsStore {
+  /** In the bridge's order. Grouping and sorting are the inbox's job. */
+  list: readonly AgentSummary[];
+  byTerminal: Readonly<Record<string, AgentSummary>>;
+  /** False until the first `agents` frame: the inbox shows skeleton rows until then. */
+  received: boolean;
+}
+
+export const agentsStore = createStore<AgentsStore>(() => ({ list: [], byTerminal: {}, received: false }));
+
+export function setAgents(list: readonly AgentSummary[]) {
+  const byTerminal: Record<string, AgentSummary> = {};
+  for (const a of list) byTerminal[a.terminal] = a;
+  agentsStore.setState({ list, byTerminal, received: true });
+}
+
+/** Optimistic local change, e.g. unread -> false right after `seen`. The next frame overrides it. */
+export function patchAgent(terminal: string, patch: Partial<AgentSummary>) {
+  const { list } = agentsStore.getState();
+  if (!list.some((a) => a.terminal === terminal)) return;
+  setAgents(list.map((a) => (a.terminal === terminal ? { ...a, ...patch } : a)));
+}
+
+// ------------------------------------------------------------------ sessions (one per watched terminal)
+
+export interface SessionsStore {
+  byTerminal: Readonly<Record<string, SessionState>>;
+}
+
+export const sessionsStore = createStore<SessionsStore>(() => ({ byTerminal: {} }));
+
+export function getSession(terminal: string): SessionState {
+  return sessionsStore.getState().byTerminal[terminal] ?? emptySession;
+}
+
+export function updateSession(terminal: string, fn: (s: SessionState) => SessionState) {
+  sessionsStore.setState((st) => ({ byTerminal: { ...st.byTerminal, [terminal]: fn(st.byTerminal[terminal] ?? emptySession) } }));
+}
+
+/** Forget a terminal's session (its chat closed and nothing watches it). */
+export function dropSession(terminal: string) {
+  sessionsStore.setState((st) => {
+    if (!(terminal in st.byTerminal)) return st;
+    const { [terminal]: _, ...rest } = st.byTerminal;
+    return { byTerminal: rest };
+  });
+}
+
+/**
+ * Load the turns before what the chat holds. No-op while a page is loading or when the session's
+ * start is already shown. `fetchPage` is Connection.history bound to the terminal.
+ */
+export async function loadEarlier(terminal: string, fetchPage: (before: string) => Promise<OpsPage>): Promise<void> {
+  const s = getSession(terminal);
+  if (s.history.loading || s.earlier === null) return;
+  const cursor = s.earlier;
+  updateSession(terminal, (cur) => withHistory(cur, { loading: true, error: null }));
+  try {
+    const page = await fetchPage(cursor);
+    // Drop the page if the session was reset meanwhile (its cursor no longer matches).
+    updateSession(terminal, (cur) => (cur.earlier === cursor ? prependPage(cur, page) : withHistory(cur, { loading: false, error: null })));
+  } catch (e) {
+    updateSession(terminal, (cur) => withHistory(cur, { loading: false, error: e instanceof Error ? e.message : String(e) }));
+  }
+}
+
+// ------------------------------------------------------------------ the sink
+
+/** Clear everything the last connection left (switching machines, unpairing). */
+export function resetLiveData() {
+  connectionStore.setState({ status: { kind: "idle" } });
+  agentsStore.setState({ list: [], byTerminal: {}, received: false });
+  sessionsStore.setState({ byTerminal: {} });
+}
+
+export const storeSink: ConnectionSink = {
+  status: (status) => connectionStore.setState({ status }),
+  agents: (list) => setAgents(list),
+  session: (terminal, info) => updateSession(terminal, (s) => withInfo(s, info)),
+  ops: (terminal, frame) => updateSession(terminal, (s) => applyOps(s, frame)),
+  meta: (terminal, meta) => updateSession(terminal, (s) => withMeta(s, meta)),
+  unavailable: (terminal, reason) => updateSession(terminal, (s) => withUnavailable(s, reason)),
+};

@@ -1,0 +1,235 @@
+// A fake connection that runs the whole app on invented data (data.ts): "Try the demo" on the
+// Pair screen, and how screens are built and screenshotted without a bridge. It behaves like the
+// bridge: watch sends the latest turns with a history cursor, writes change agent state, and one
+// agent (t2) keeps working on a timer so live updates can be seen.
+import type { Connection, ConnectionSink } from "../connection";
+import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta } from "../protocol";
+import { TurnBuilder, type Turn } from "./build";
+import { CHECKOUT_PROMPT, DEMO_MACHINE, demoAgents, demoScreen, demoSessions, ledgerScript } from "./data";
+
+/** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
+const PAGE_TURNS = 2;
+const LIVE_STEP_MS = 2600;
+const LATENCY_MS = 180;
+
+interface DemoSession {
+  turns: Turn[];
+  pendingTool?: string;
+}
+
+export class DemoConnection implements Connection {
+  readonly kind = "demo" as const;
+  private agents: AgentSummary[] = [];
+  private sessions: Record<string, DemoSession> = {};
+  private readonly watched = new Map<string, number>();
+  private timers = new Set<ReturnType<typeof setTimeout>>();
+  private live: ReturnType<typeof setInterval> | null = null;
+  private liveStep = 0;
+  private running = false;
+
+  constructor(
+    private readonly sink: ConnectionSink,
+    private readonly opts: { liveUpdates?: boolean; latencyMs?: number } = {},
+  ) {}
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    const now = Date.now();
+    this.agents = demoAgents(now);
+    this.sessions = demoSessions(now);
+    this.sink.status({ kind: "connecting", attempt: 0 });
+    this.later(350, () => {
+      this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
+      this.emitAgents();
+      for (const terminal of this.watched.keys()) this.sendSession(terminal);
+      if (this.opts.liveUpdates !== false) this.live = setInterval(() => this.tick(), LIVE_STEP_MS);
+    });
+  }
+
+  stop() {
+    this.running = false;
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.clear();
+    if (this.live) clearInterval(this.live);
+    this.live = null;
+    this.sink.status({ kind: "idle" });
+  }
+
+  reconnectNow() {}
+
+  watch(terminal: string): () => void {
+    this.watched.set(terminal, (this.watched.get(terminal) ?? 0) + 1);
+    if (this.running && this.watched.get(terminal) === 1) this.later(120, () => this.sendSession(terminal));
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const n = (this.watched.get(terminal) ?? 1) - 1;
+      if (n > 0) this.watched.set(terminal, n);
+      else this.watched.delete(terminal);
+    };
+  }
+
+  async history(terminal: string, before: string): Promise<OpsPage> {
+    await this.delay();
+    const s = this.sessions[terminal];
+    const end = Number(before.replace("turn:", ""));
+    if (!s || !Number.isInteger(end)) throw new Error("Unknown history cursor");
+    const start = Math.max(0, end - PAGE_TURNS);
+    return { ops: s.turns.slice(start, end).flat(), earlier: start > 0 ? `turn:${start}` : null };
+  }
+
+  async screen(terminal: string): Promise<Screen> {
+    await this.delay();
+    return demoScreen(terminal, this.agent(terminal)?.title ?? terminal);
+  }
+
+  async send(terminal: string, text: string): Promise<Gate> {
+    await this.delay();
+    const gate = this.gate(terminal);
+    if (!gate.ok) return gate;
+    const t = new TurnBuilder(Date.now());
+    t.user(text);
+    this.append(terminal, t.ops, true);
+    this.setState(terminal, "working", { msg: "Thinking" });
+    this.later(1200, () => this.append(terminal, new TurnBuilder(Date.now()).thinking(1100).ops));
+    this.later(2600, () => {
+      this.append(terminal, new TurnBuilder(Date.now()).text(`This is the demo, so nothing ran. On a real machine Claude would now work on:\n\n> ${text}`).notice("Worked for 3s", "duration").ops);
+      this.setState(terminal, "done", { msg: null, unread: true, preview: "This is the demo, so nothing ran." });
+    });
+    return { ok: true, working: gate.working };
+  }
+
+  async interrupt(terminal: string): Promise<ActionResult> {
+    await this.delay();
+    const a = this.agent(terminal);
+    if (!a || a.state !== "working") return { ok: false, reason: "The agent is not working" };
+    this.append(terminal, new TurnBuilder(Date.now()).notice("Interrupted").ops);
+    this.setState(terminal, "idle", { msg: null });
+    return { ok: true };
+  }
+
+  async answer(terminal: string, option: string): Promise<ActionResult> {
+    await this.delay();
+    const meta = this.meta(terminal);
+    const chosen = meta.prompt?.options.find((o) => o.id === option);
+    if (!meta.prompt || !chosen) return { ok: false, reason: "The dialog has changed. Look again." };
+    const s = this.sessions[terminal];
+    const tool = s?.pendingTool;
+    if (s) s.pendingTool = undefined;
+    if (option === "no") {
+      if (tool) this.append(terminal, [{ op: "result", id: tool, text: "The user doesn't want to proceed with this tool use.", isError: true }]);
+      this.setState(terminal, "idle", { msg: null, kind: null });
+      return { ok: true };
+    }
+    this.setState(terminal, "working", { msg: "Running npm test", kind: null });
+    this.later(1800, () => {
+      if (tool) this.append(terminal, [{ op: "result", id: tool, text: " ✓ applies a percent coupon before shipping (3 ms)\n ✓ applies a fixed coupon (1 ms)\n ✓ free shipping uses the discounted subtotal (1 ms)\n\nTests: 3 passed", isError: false }]);
+    });
+    this.later(3400, () => {
+      this.append(terminal, new TurnBuilder(Date.now()).text("All three checkout tests pass. Coupons apply again, and free shipping now uses the discounted subtotal.").notice("Worked for 4m 2s", "duration").ops);
+      this.setState(terminal, "done", { msg: null, unread: true, preview: "All three checkout tests pass." });
+    });
+    return { ok: true };
+  }
+
+  async keys(_terminal: string, _keys: KeyName[]): Promise<ActionResult> {
+    await this.delay();
+    return { ok: true };
+  }
+
+  async seen(terminal: string): Promise<ActionResult> {
+    await this.delay();
+    this.patch(terminal, { unread: false });
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  private agent(terminal: string) {
+    return this.agents.find((a) => a.terminal === terminal);
+  }
+
+  private gate(terminal: string): Gate {
+    const a = this.agent(terminal);
+    if (!a) return { ok: false, reason: "No such terminal" };
+    if (a.state === "blocked") return { ok: false, reason: "Claude is waiting for an answer to its question" };
+    if (a.state === "unknown") return { ok: false, reason: "Can't tell whether the terminal is ready for input" };
+    return { ok: true, working: a.state === "working" };
+  }
+
+  private meta(terminal: string): SessionMeta {
+    const a = this.agent(terminal);
+    return {
+      title: a?.title ?? terminal,
+      state: a?.state ?? "unknown",
+      input: this.gate(terminal),
+      prompt: a?.state === "blocked" && terminal === "t1" ? CHECKOUT_PROMPT : null,
+    };
+  }
+
+  private sendSession(terminal: string) {
+    if (!this.watched.has(terminal)) return;
+    const a = this.agent(terminal);
+    const s = this.sessions[terminal];
+    if (!a || !a.chat || !s) {
+      this.sink.unavailable(terminal, a && !a.chat ? `${a.program} has no chat view. Use the screen.` : "No Claude session found for this terminal");
+      return;
+    }
+    this.sink.session(terminal, { sessionId: `demo-${terminal}`, cwd: a.cwd ?? "/", guess: false });
+    const start = Math.max(0, s.turns.length - PAGE_TURNS);
+    this.sink.ops(terminal, { reset: true, ops: s.turns.slice(start).flat(), earlier: start > 0 ? `turn:${start}` : null });
+    this.sink.meta(terminal, this.meta(terminal));
+  }
+
+  /** Add ops to the session's last turn (or start a new turn), and tell watchers. */
+  private append(terminal: string, ops: Op[], newTurn = false) {
+    const s = this.sessions[terminal];
+    if (!s) return;
+    if (newTurn || s.turns.length === 0) s.turns.push([...ops]);
+    else s.turns[s.turns.length - 1]!.push(...ops);
+    if (this.watched.has(terminal)) this.sink.ops(terminal, { reset: false, ops });
+  }
+
+  private setState(terminal: string, state: AgentState, patch: Partial<AgentSummary> = {}) {
+    this.patch(terminal, { state, since: Date.now(), ...patch });
+  }
+
+  private patch(terminal: string, patch: Partial<AgentSummary>) {
+    this.agents = this.agents.map((a) => (a.terminal === terminal ? { ...a, ...patch } : a));
+    this.emitAgents();
+    if (this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
+  }
+
+  private emitAgents() {
+    this.sink.agents(this.agents.map((a) => ({ ...a })));
+  }
+
+  /** One step of the live session (t2). */
+  private tick() {
+    const script = ledgerScript();
+    const stepFn = script[this.liveStep % script.length]!;
+    const t = new TurnBuilder(Date.now());
+    stepFn(t);
+    const isPrompt = t.ops.some((o) => o.op === "block" && o.block.kind === "user");
+    this.append("t2", t.ops, isPrompt);
+    const tool = t.ops.find((o) => o.op === "block" && o.block.kind === "tool");
+    const msg = tool && tool.op === "block" && tool.block.kind === "tool" ? `${tool.block.name} ${String(Object.values(tool.block.input)[0] ?? "").slice(0, 40)}` : "Thinking";
+    this.patch("t2", { msg, preview: this.agent("t2")?.preview ?? null });
+    this.liveStep++;
+  }
+
+  private later(ms: number, fn: () => void) {
+    const t = setTimeout(() => {
+      this.timers.delete(t);
+      if (this.running) fn();
+    }, ms);
+    this.timers.add(t);
+  }
+
+  private delay() {
+    return new Promise<void>((res) => setTimeout(res, this.opts.latencyMs ?? LATENCY_MS));
+  }
+}
+
