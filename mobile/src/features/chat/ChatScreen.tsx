@@ -24,11 +24,9 @@ import { Composer } from "./Composer";
 import { feed, unmatchedSends, type FeedEntry } from "./feed";
 import { FeedContext, type FeedActions } from "./feedContext";
 import { FeedRow, WORK_ROW } from "./FeedRows";
+import { BOTTOM_WIDTH, GUTTER, READING_WIDTH } from "./layout";
 import { ContentWidth } from "./Markdown";
 
-const GUTTER = 16;
-/** Reading width cap on tablets; the chat centers in wider panes. */
-const MAX_CONTENT = 760;
 const AT_END_SLOP = 48;
 
 export function ChatScreen({ terminal }: { terminal: string }) {
@@ -101,7 +99,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   );
 
   const onLayout = (e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width));
-  const gutter = Math.max(GUTTER, (width - MAX_CONTENT) / 2);
+  const gutter = Math.max(GUTTER, (width - READING_WIDTH) / 2);
   const content = useMemo(() => ({ width: Math.max(0, width - 2 * gutter), gutter }), [width, gutter]);
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -210,7 +208,9 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
       </View>
       {/* While Claude waits on a dialog the card takes the composer's place: nothing can be sent anyway. */}
       {blocked ? (
-        <BlockedCard terminal={terminal} meta={meta!} onShowScreen={showScreen} maxHeight={height * 0.62} />
+        <View className="w-full self-center" style={{ maxWidth: BOTTOM_WIDTH + 24 }}>
+          <BlockedCard terminal={terminal} meta={meta!} onShowScreen={showScreen} maxHeight={height * 0.62} />
+        </View>
       ) : (
         (meta || connection) && <Composer terminal={terminal} gate={meta?.input ?? null} />
       )}

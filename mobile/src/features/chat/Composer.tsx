@@ -19,6 +19,7 @@ import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
 import { Icon, Icons, Text } from "@/ui";
 import { ChatIcons } from "./chatIcons";
+import { BOTTOM_WIDTH } from "./layout";
 import { addPending, setDraft, updatePending, useDraft } from "./chatStore";
 import { countUserText } from "./feed";
 
@@ -121,76 +122,78 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const lineHeight = type.body.line;
 
   return (
-    <View className="gap-2 border-t border-border bg-screen px-3 pb-2 pt-2">
-      {!!note && (
-        <View className="min-h-8 flex-row items-center gap-2 px-1">
-          <Icon icon={error ? Icons.AlertCircle : Icons.Info} size={14} tone={error ? "error-text" : "fg-muted"} />
-          <Text variant="label" tone={error ? "error" : "muted"} className="flex-1" numberOfLines={3}>
-            {note}
-          </Text>
-          {!error && closed && isDraftReason(closed) && (
+    <View className="border-t border-border bg-screen px-3 pb-2 pt-2">
+      <View className="w-full gap-2 self-center" style={{ maxWidth: BOTTOM_WIDTH }}>
+        {!!note && (
+          <View className="min-h-8 flex-row items-center gap-2 px-1">
+            <Icon icon={error ? Icons.AlertCircle : Icons.Info} size={14} tone={error ? "error-text" : "fg-muted"} />
+            <Text variant="label" tone={error ? "error" : "muted"} className="flex-1" numberOfLines={3}>
+              {note}
+            </Text>
+            {!error && closed && isDraftReason(closed) && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear the draft in Claude's input box"
+                disabled={clearing}
+                hitSlop={6}
+                onPress={clearDraft}
+                className="h-8 flex-row items-center gap-1.5 rounded-full bg-surface-2 px-3 active:bg-surface-3"
+              >
+                {clearing ? <ActivityIndicator size={12} color={colors["fg-muted"]} /> : <Icon icon={ChatIcons.Eraser} size={14} tone="fg-muted" />}
+                <Text variant="label" weight="medium">
+                  Clear the draft
+                </Text>
+              </Pressable>
+            )}
+            {!!error && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10} onPress={() => setError(null)} className="size-8 items-center justify-center">
+                <Icon icon={Icons.X} size={14} tone="fg-subtle" />
+              </Pressable>
+            )}
+          </View>
+        )}
+        <View className="flex-row items-end gap-2">
+          <View className={cn("min-h-11 flex-1 flex-row items-end rounded-[22px] border border-border bg-surface-2 pl-4 pr-1", closed && "opacity-60")}>
+            <TextInput
+              value={text}
+              onChangeText={(t) => {
+                setDraft(terminal, t);
+                if (error) setError(null);
+              }}
+              editable={!closed && !offline}
+              multiline
+              placeholder={closed ? "Can't send right now" : offline ? "Connecting…" : working ? "Queue a message for Claude" : "Message Claude"}
+              placeholderTextColor={colors["fg-subtle"]}
+              selectionColor={colors.accent}
+              cursorColor={colors.accent}
+              accessibilityLabel="Message"
+              textAlignVertical="center"
+              maxFontSizeMultiplier={1.6}
+              style={{
+                flex: 1,
+                color: colors.fg,
+                fontFamily: fonts.regular,
+                fontSize: type.body.size,
+                lineHeight,
+                paddingTop: 10,
+                paddingBottom: 10,
+                maxHeight: lineHeight * MAX_LINES + 20,
+              }}
+            />
+            <SendButton working={working} sending={sending} enabled={canSend} onPress={send} />
+          </View>
+          {working && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Clear the draft in Claude's input box"
-              disabled={clearing}
-              hitSlop={6}
-              onPress={clearDraft}
-              className="h-8 flex-row items-center gap-1.5 rounded-full bg-surface-2 px-3 active:bg-surface-3"
+              accessibilityLabel="Stop Claude"
+              disabled={stopping}
+              onPress={stop}
+              className="size-11 items-center justify-center rounded-full border border-border bg-surface-2 active:bg-surface-3"
             >
-              {clearing ? <ActivityIndicator size={12} color={colors["fg-muted"]} /> : <Icon icon={ChatIcons.Eraser} size={14} tone="fg-muted" />}
-              <Text variant="label" weight="medium">
-                Clear the draft
-              </Text>
-            </Pressable>
-          )}
-          {!!error && (
-            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10} onPress={() => setError(null)} className="size-8 items-center justify-center">
-              <Icon icon={Icons.X} size={14} tone="fg-subtle" />
+              {stopping ? <ActivityIndicator size={16} color={colors.fg} /> : <View className="size-3.5 rounded-[3px] bg-fg" />}
             </Pressable>
           )}
         </View>
-      )}
-      <View className="flex-row items-end gap-2">
-        <View className={cn("min-h-11 flex-1 flex-row items-end rounded-[22px] border border-border bg-surface-2 pl-4 pr-1", closed && "opacity-60")}>
-          <TextInput
-            value={text}
-            onChangeText={(t) => {
-              setDraft(terminal, t);
-              if (error) setError(null);
-            }}
-            editable={!closed && !offline}
-            multiline
-            placeholder={closed ? "Can't send right now" : offline ? "Connecting…" : working ? "Queue a message for Claude" : "Message Claude"}
-            placeholderTextColor={colors["fg-subtle"]}
-            selectionColor={colors.accent}
-            cursorColor={colors.accent}
-            accessibilityLabel="Message"
-            textAlignVertical="center"
-            maxFontSizeMultiplier={1.6}
-            style={{
-              flex: 1,
-              color: colors.fg,
-              fontFamily: fonts.regular,
-              fontSize: type.body.size,
-              lineHeight,
-              paddingTop: 10,
-              paddingBottom: 10,
-              maxHeight: lineHeight * MAX_LINES + 20,
-            }}
-          />
-          <SendButton working={working} sending={sending} enabled={canSend} onPress={send} />
-        </View>
-        {working && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Stop Claude"
-            disabled={stopping}
-            onPress={stop}
-            className="size-11 items-center justify-center rounded-full border border-border bg-surface-2 active:bg-surface-3"
-          >
-            {stopping ? <ActivityIndicator size={16} color={colors.fg} /> : <View className="size-3.5 rounded-[3px] bg-fg" />}
-          </Pressable>
-        )}
       </View>
     </View>
   );
