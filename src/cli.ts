@@ -1,17 +1,23 @@
 import { spawn } from "child_process";
 import { mkdirSync, openSync, readdirSync } from "fs";
+import { hostname } from "os";
 import { join } from "path";
+import { renderUnicodeCompact } from "uqr";
+import { ensureToken, listenAddresses } from "./auth.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 
 const PORT = Number(process.env.HERDR_CLAUDE_VIEW_PORT ?? 7841);
 const BASE = `http://127.0.0.1:${PORT}`;
-const USAGE = `usage: herdr-claude-view serve | start | open [terminal-id] | status
+const USAGE = `usage: herdr-claude-view serve | start | open [terminal-id] | status | pair [--rotate] [--url <base>]
 
   serve               run the server in the foreground (${BASE})
   start               start the server in the background if it isn't running
   open [terminal-id]  start the server in the background if needed and show that terminal's
                       Claude session in a webview pane beside you (default: $HC_TERMINAL_ID)
-  status              is the server running, and which terminals the hook has mapped`;
+  status              is the server running, and which terminals the hook has mapped
+  pair                print the link and QR code that pair the phone app with this machine
+                      (--rotate: a new token, which unpairs every phone; --url: the address
+                      the phone should use, default the first of $HERDR_CLAUDE_VIEW_LISTEN)`;
 
 async function health(): Promise<{ pid: number } | null> {
   try {
@@ -43,8 +49,8 @@ async function main(cmd = "", arg?: string) {
   switch (cmd) {
     case "serve": {
       const { serve } = await import("./server.ts");
-      serve();
-      console.log(`herdr-claude-view on ${BASE} (pid ${process.pid})`);
+      const extra = serve().slice(1);
+      console.log(`herdr-claude-view on ${BASE} (pid ${process.pid})${extra.length ? `; phone API also on ${extra.join(", ")}` : ""}`);
       return;
     }
     case "start":
@@ -71,10 +77,35 @@ async function main(cmd = "", arg?: string) {
       console.log(`terminals mapped by the hook: ${mapped.length ? mapped.join(", ") : "none"}`);
       return;
     }
+    case "pair":
+      return pair(process.argv.slice(3));
     default:
       console.error(USAGE);
       process.exit(cmd ? 2 : 0);
   }
+}
+
+/** Prints the link the phone app scans: the server's address for the phone, the token, this machine's name. */
+function pair(args: string[]) {
+  const rotate = args.includes("--rotate");
+  const i = args.indexOf("--url");
+  const token = ensureToken(STATE_DIR, rotate);
+  const { addresses, problems } = listenAddresses();
+  for (const p of problems) console.error(`warning: ${p}`);
+  const base = (i >= 0 ? args[i + 1] : undefined) ?? `http://${addresses[1] ?? addresses[0]}:${PORT}`;
+  if (!/^https?:\/\/[^/]+$/.test(base)) {
+    console.error(`--url needs a base URL such as http://100.64.0.1:${PORT}`);
+    process.exit(2);
+  }
+  const name = hostname().replace(/\.local$/, "");
+  const link = `herdrchat://pair?url=${encodeURIComponent(base)}&token=${encodeURIComponent(token)}&name=${encodeURIComponent(name)}`;
+  console.log(renderUnicodeCompact(link, { border: 2 }));
+  console.log(link);
+  console.log();
+  if (rotate) console.log("New token: phones paired before must pair again. A running server picks it up within 5 s.");
+  if (addresses.length < 2 && i < 0)
+    console.log(`The server listens on 127.0.0.1 only. For a phone on Tailscale, start it with HERDR_CLAUDE_VIEW_LISTEN=tailscale.`);
+  console.log("Anyone with this link can type into your agents' terminals. Don't share it.");
 }
 
 await main(process.argv[2], process.argv[3]);
