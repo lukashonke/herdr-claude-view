@@ -3,7 +3,7 @@
 // in src/state/hooks.ts.
 import { createStore } from "zustand/vanilla";
 
-import type { ConnectionSink, ConnectionStatus } from "@/client/connection";
+import { RequestError, type ConnectionSink, type ConnectionStatus } from "@/client/connection";
 import type { AgentSummary } from "@/client/protocol";
 import {
   applyOps,
@@ -89,7 +89,10 @@ export async function loadEarlier(terminal: string, fetchPage: (before: string) 
     // Drop the page if the session was reset meanwhile (its cursor no longer matches).
     updateSession(terminal, (cur) => (cur.earlier === cursor ? prependPage(cur, page) : withHistory(cur, { loading: false, error: null })));
   } catch (e) {
-    updateSession(terminal, (cur) => withHistory(cur, { loading: false, error: e instanceof Error ? e.message : String(e) }));
+    // 409: the session changed under the cursor. The connection re-watches and a reset batch
+    // replaces what the chat holds, so this is not an error to show.
+    const stale = e instanceof RequestError && e.status === 409;
+    updateSession(terminal, (cur) => withHistory(cur, { loading: false, error: stale ? null : e instanceof Error ? e.message : String(e) }));
   }
 }
 

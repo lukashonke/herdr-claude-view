@@ -100,12 +100,12 @@ class FakeSocket implements SocketLike {
   frame(f: ServerFrame) {
     this.onmessage?.({ data: JSON.stringify(f) });
   }
-  drop(reason = "") {
-    this.onclose?.({ code: 1006, reason });
+  drop(reason = "", code = 1006) {
+    this.onclose?.({ code, reason });
   }
 }
 
-function harness() {
+function harness(fetchImpl: typeof fetch = () => Promise.reject(new Error("no http in this test"))) {
   let now = 0;
   let seq = 0;
   const timers = new Map<number, { at: number; fn: () => void }>();
@@ -131,7 +131,7 @@ function harness() {
         sockets.push(s);
         return s;
       },
-      fetch: () => Promise.reject(new Error("no http in this test")),
+      fetch: fetchImpl,
       now: () => now,
       random: () => 0,
       setTimeout: (fn, ms) => {
@@ -247,6 +247,26 @@ describe("BridgeConnection", () => {
     h.advance(60_000);
     h.conn.reconnectNow();
     expect(h.sockets).toHaveLength(1);
+  });
+
+  it("treats close code 4001 as denied even without a denied frame", () => {
+    const h = harness();
+    h.conn.start();
+    h.last().open();
+    h.last().drop("", 4001);
+    expect(h.statuses.at(-1)?.kind).toBe("denied");
+    h.advance(60_000);
+    expect(h.sockets).toHaveLength(1);
+  });
+
+  it("watches again when history answers 409, so the bridge sends a fresh reset batch", async () => {
+    const h = harness(async () => new Response(JSON.stringify({ ok: false, reason: "The session changed" }), { status: 409 }));
+    h.conn.start();
+    h.hello();
+    h.conn.watch("t1", 3);
+    h.last().sent.length = 0;
+    await expect(h.conn.history("t1", "cur")).rejects.toMatchObject({ status: 409 });
+    expect(h.last().sent).toEqual([{ type: "watch", terminal: "t1", turns: 3 }]);
   });
 
   it("stop closes the socket and no timer reopens it", () => {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { RequestError } from "@/client/connection";
 import type { Block, Op } from "@/client/protocol";
 import { applyOps, emptySession, prependPage, withInfo, withMeta } from "./session";
 import { getSession, loadEarlier, resetLiveData, sessionsStore, storeSink } from "./stores";
@@ -130,5 +131,13 @@ describe("sessions store + sink", () => {
     });
     expect(getSession("t1").history).toEqual({ loading: false, error: "offline" });
     expect(sessionsStore.getState().byTerminal.t1?.earlier).toBe("c");
+  });
+
+  it("loadEarlier shows no error when the session changed under the cursor (409)", async () => {
+    storeSink.ops("t1", { reset: true, ops: [], earlier: "c" });
+    await loadEarlier("t1", async () => {
+      throw new RequestError("The session changed", 409);
+    });
+    expect(getSession("t1").history).toEqual({ loading: false, error: null });
   });
 });

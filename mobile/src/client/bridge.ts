@@ -44,6 +44,8 @@ export interface BridgeOptions {
 }
 
 /** Give up on a try when `hello` hasn't come by then (the bridge wants `auth` within 5 s). */
+/** Close code the bridge uses after refusing the token. */
+export const DENIED_CLOSE_CODE = 4001;
 export const HELLO_TIMEOUT_MS = 8_000;
 /** While online, ping this often... */
 export const PING_INTERVAL_MS = 15_000;
@@ -167,6 +169,8 @@ export class BridgeConnection implements Connection {
     };
     socket.onclose = (ev) => {
       if (!current()) return;
+      // 4001: the bridge refused the token (normally after a `denied` frame). Retrying can't help.
+      if (ev.code === DENIED_CLOSE_CODE) return this.dispatch({ type: "denied", reason: ev.reason || "The pairing is no longer valid" });
       this.lost(generation, ev.reason ? `Connection closed: ${ev.reason}` : "Connection lost");
     };
     this.helloTimer = this.deps.setTimeout(() => {
@@ -294,9 +298,18 @@ export class BridgeConnection implements Connection {
     return this.request<Health>("GET", "/m/health");
   }
 
-  history(terminal: string, before: string, turns = DEFAULT_TURNS): Promise<OpsPage> {
+  async history(terminal: string, before: string, turns = DEFAULT_TURNS): Promise<OpsPage> {
     const q = `before=${encodeURIComponent(before)}&turns=${turns}`;
-    return this.request<OpsPage>("GET", `/m/t/${encodeURIComponent(terminal)}/history?${q}`);
+    try {
+      return await this.request<OpsPage>("GET", `/m/t/${encodeURIComponent(terminal)}/history?${q}`);
+    } catch (e) {
+      // 409 "The session changed": the cursor belongs to an old session generation. Watching
+      // again makes the bridge send a reset batch with a fresh cursor.
+      const w = this.watches.get(terminal);
+      if (e instanceof RequestError && e.status === 409 && w && this.link.phase === "online")
+        this.sendFrame({ type: "watch", terminal, turns: w.turns });
+      throw e;
+    }
   }
 
   screen(terminal: string): Promise<Screen> {
