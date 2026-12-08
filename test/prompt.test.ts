@@ -114,7 +114,7 @@ describe("parsePrompt", () => {
 
   test("ids change when the dialog does, so a stale answer can be refused", () => {
     const a = parsePrompt(bash, blocked("permission"))!;
-    const b = parsePrompt(bash.replace("npm test -- --watch=false", "npm test").replace("3. No", "3. No, stop"), blocked("permission"))!;
+    const b = parsePrompt(bash.replace("npm test -- --watch=false", "rm -rf dist"), blocked("permission"))!;
     const c = parsePrompt(bash.replace("Do you want to proceed?", "Do you want to proceed now?"), blocked("permission"))!;
     expect(a.options[0]!.id).not.toBe(b.options[0]!.id);
     expect(a.options[0]!.id).not.toBe(c.options[0]!.id);

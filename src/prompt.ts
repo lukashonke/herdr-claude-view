@@ -96,7 +96,8 @@ export function parsePrompt(screen: string, status?: Status | null): Prompt | nu
   } else return null;
   if (status?.kind && status.kind !== kind) return null;
 
-  const fp = fingerprint([kind, title, ...raws.map((r) => r.label)].join("\n"));
+  // The detail too: two Bash requests in a row ask the same question with the same options.
+  const fp = fingerprint([kind, title, detail, ...raws.map((r) => r.label)].join("\n"));
   const options: PromptOption[] = raws
     .filter((r) => !FREE_TEXT.test(r.label))
     .map((r) => {
