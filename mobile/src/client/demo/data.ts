@@ -77,6 +77,35 @@ export function demoAgents(now: number): AgentSummary[] {
       preview: "Two issues: the credit-note insert misses ON CONFLICT, and the batch size of 50k will hold locks too long.",
     }),
     a({
+      terminal: "t2c",
+      title: "Check migration lock timeouts",
+      state: "blocked",
+      kind: "permission",
+      msg: "Wants to run psql -f bench/locks.sql",
+      space: "billing",
+      tab: "main",
+      cwd: "/Users/demo/billing",
+      since: now - 1 * MIN,
+      parent: "t2",
+      unread: true,
+      preview: "I'd like to measure how long the batch holds row locks on a copy of the invoices table.",
+    }),
+    a({
+      terminal: "t12",
+      program: "codex",
+      chat: false,
+      title: "Find out why the nightly export writes duplicate rows into the analytics warehouse after a daylight saving change",
+      state: "blocked",
+      kind: "auth",
+      msg: "Sign in to continue",
+      space: "data-platform-warehouse",
+      tab: "nightly-export-investigation",
+      cwd: "/Users/demo/data/warehouse",
+      since: now - 12 * MIN,
+      unread: true,
+      preview: null,
+    }),
+    a({
       terminal: "t3",
       title: "Release notes for 4.2",
       state: "done",
@@ -181,6 +210,33 @@ export function demoAgents(now: number): AgentSummary[] {
       since: 0,
     }),
   ];
+}
+
+const CROWD_TITLES = ["Tidy the logging", "Bump dependencies", "Speed up CI", "Fix a typo in the docs", "Retry flaky upload", "Profile the startup", "Add an index", "Split the big module"];
+const CROWD_STATES = ["idle", "working", "done", "idle", "blocked", "idle", "working", "done"] as const;
+
+/** `n` extra invented agents, to check that a long inbox scrolls smoothly (demo controls). */
+export function crowdAgents(now: number, n: number): AgentSummary[] {
+  return Array.from({ length: n }, (_, i) => {
+    const state = CROWD_STATES[i % CROWD_STATES.length]!;
+    return {
+      terminal: `c${i}`,
+      program: i % 5 === 0 ? "codex" : "claude-code",
+      chat: i % 5 !== 0,
+      title: `${CROWD_TITLES[i % CROWD_TITLES.length]} #${i + 1}`,
+      space: `space-${i % 12}`,
+      tab: `tab-${i % 7}`,
+      cwd: `/Users/demo/crowd/${i}`,
+      state,
+      kind: state === "blocked" ? "permission" : null,
+      msg: state === "working" ? "Running the tests" : state === "blocked" ? "Wants to run make" : null,
+      since: now - (i + 1) * 3 * MIN,
+      parent: i % 9 === 4 ? `c${i - 1}` : null,
+      unread: state === "done" || state === "blocked",
+      pinned: false,
+      preview: state === "working" ? null : "Finished the change and checked it with the tests.",
+    };
+  });
 }
 
 // ------------------------------------------------------------------ prompts
@@ -429,11 +485,12 @@ export function demoSessions(now: number): Record<string, { turns: Turn[]; pendi
     ],
   };
 
-  // t7, t8, t9, t2a, t2b: short sessions.
+  // t7, t8, t9, t2a, t2b, t2c: short sessions.
   sessions.t7 = { turns: [turn(now - 3 * 60 * MIN, (t) => t.user("Make the docs search index code blocks too.").tool("Edit", { file_path: "/Users/demo/docs/search/index.ts", old_string: "skip: ['code']", new_string: "skip: []" }, "The file has been updated.").text("Search now indexes code blocks too. The index grew from 1.2 MB to 1.9 MB.").done(2 * MIN))] };
   sessions.t8 = { turns: [turn(now - 100 * MIN, (t) => t.user("Benchmark the streaming parser against the old one on the fixtures folder.").tool("Bash", { command: "npm run bench -- fixtures/", description: "Run the parser benchmark" }, "old  10 MB: 812 ms\nnew  10 MB: 238 ms\nold  10 kB: 1.9 ms\nnew  10 kB: 1.8 ms").text("The streaming parser is **3.4x faster** on files over 10 MB and the same on small ones.").done(4 * MIN))] };
   sessions.t9 = { turns: [turn(now - 1 * MIN, (t) => t.user("Check the prod workspace for drift.").tool("Bash", { command: "terraform plan -detailed-exitcode", description: "Plan the prod workspace" }))] };
   sessions.t2a = { turns: [turn(now - 3 * MIN, (t) => t.user("Map the ledger tables and their constraints", "t2").tool("Read", { file_path: "/Users/demo/billing/db/schema.sql" }))] };
+  sessions.t2c = { turns: [turn(now - 2 * MIN, (t) => t.user("Measure how long the migration batch holds row locks", "t2").text("I'd like to measure how long the batch holds row locks on a copy of the invoices table.").tool("Bash", { command: "psql -f bench/locks.sql", description: "Measure lock times on a copy" }))] };
   sessions.t2b = { turns: [turn(now - 7 * MIN, (t) => t.user("Review db/migrations/0042_ledger.sql for safety", "t2").tool("Read", { file_path: "/Users/demo/billing/db/migrations/0042_ledger.sql" }, "INSERT INTO ledger_entries …").text("Two issues: the credit-note insert misses `ON CONFLICT`, and the batch size of 50k will hold locks too long. Suggest 5k.").done(70_000))] };
 
   return sessions;

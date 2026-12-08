@@ -5,12 +5,15 @@
 import type { Connection, ConnectionSink } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
-import { DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, ledgerScript } from "./data";
+import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, ledgerScript } from "./data";
 
 /** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
 const PAGE_TURNS = 2;
 const LIVE_STEP_MS = 2600;
 const LATENCY_MS = 180;
+
+/** What the hidden demo controls can stage, for screenshots of the inbox's states. */
+export type DemoScenario = "offline" | "denied" | "empty" | "crowd" | "slow-start";
 
 interface DemoSession {
   turns: Turn[];
@@ -26,6 +29,8 @@ export class DemoConnection implements Connection {
   private live: ReturnType<typeof setInterval> | null = null;
   private liveStep = 0;
   private running = false;
+  private offline = false;
+  private startDelayMs = 350;
 
   constructor(
     private readonly sink: ConnectionSink,
@@ -39,7 +44,7 @@ export class DemoConnection implements Connection {
     this.agents = demoAgents(now);
     this.sessions = demoSessions(now);
     this.sink.status({ kind: "connecting", attempt: 0 });
-    this.later(350, () => {
+    this.later(this.startDelayMs, () => {
       this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
       this.emitAgents();
       for (const terminal of this.watched.keys()) this.sendSession(terminal);
@@ -56,7 +61,53 @@ export class DemoConnection implements Connection {
     this.sink.status({ kind: "idle" });
   }
 
-  reconnectNow() {}
+  reconnectNow() {
+    if (this.running && this.offline) this.comeBack(2);
+  }
+
+  /**
+   * Stage a state for screenshots (long-press the Demo badge in the inbox): lose the link (it
+   * comes back on its own after 12 s, or on reconnectNow), refuse the pairing, empty or crowd the
+   * list, or start over slowly (the caller clears the stores first, so skeleton rows show).
+   */
+  simulate(scenario: DemoScenario) {
+    const now = Date.now();
+    switch (scenario) {
+      case "offline": {
+        this.offline = true;
+        const retryAt = now + 12_000;
+        this.sink.status({ kind: "offline", reason: `Can't reach ${DEMO_MACHINE}`, attempt: 1, retryAt });
+        this.later(12_000, () => this.offline && this.comeBack(2));
+        return;
+      }
+      case "denied":
+        this.sink.status({ kind: "denied", reason: "The pairing token was replaced on the computer. Pair the app again." });
+        return;
+      case "empty":
+        this.agents = [];
+        this.emitAgents();
+        return;
+      case "crowd":
+        this.agents = [...demoAgents(now), ...crowdAgents(now, 200)];
+        this.emitAgents();
+        return;
+      case "slow-start":
+        this.stop();
+        this.startDelayMs = 6000;
+        this.start();
+        this.startDelayMs = 350;
+        return;
+    }
+  }
+
+  private comeBack(attempt: number) {
+    this.offline = false;
+    this.sink.status({ kind: "connecting", attempt });
+    this.later(700, () => {
+      this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
+      this.emitAgents();
+    });
+  }
 
   watch(terminal: string): () => void {
     this.watched.set(terminal, (this.watched.get(terminal) ?? 0) + 1);

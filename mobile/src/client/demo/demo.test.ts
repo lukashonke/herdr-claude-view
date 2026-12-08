@@ -120,4 +120,29 @@ describe("DemoConnection", () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(agentsStore.getState().byTerminal.t7?.state).toBe("done");
   });
+  it("stages offline, denied, empty and crowded inboxes for screenshots", async () => {
+    demo.start();
+    await vi.advanceTimersByTimeAsync(400);
+    demo.simulate("offline");
+    expect(connectionStore.getState().status.kind).toBe("offline");
+    demo.reconnectNow();
+    expect(connectionStore.getState().status.kind).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(connectionStore.getState().status.kind).toBe("online");
+    demo.simulate("crowd");
+    expect(agentsStore.getState().list.length).toBeGreaterThan(200);
+    demo.simulate("empty");
+    expect(agentsStore.getState().list).toEqual([]);
+    demo.simulate("denied");
+    expect(connectionStore.getState().status.kind).toBe("denied");
+  });
+
+  it("has a blocked helper, a sign-in wait and a screen-only agent", async () => {
+    demo.start();
+    await vi.advanceTimersByTimeAsync(400);
+    const list = agentsStore.getState().list;
+    expect(list.some((a) => a.parent && a.state === "blocked")).toBe(true);
+    expect(list.some((a) => a.kind === "auth")).toBe(true);
+    expect(list.filter((a) => a.parent === "t2").length).toBe(3);
+  });
 });
