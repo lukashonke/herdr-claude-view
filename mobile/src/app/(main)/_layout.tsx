@@ -25,8 +25,16 @@ export default function MainLayout() {
         </View>
       )}
       <View className="flex-1">
-        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.screen }, animation: wide ? "fade" : "default" }} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.screen }, animation: wide ? "fade" : "default" }}>
+          {/* One chat and one screen per terminal: opening one that is already in the stack (a
+              deep link, a notification) returns to it instead of pushing a copy. */}
+          <Stack.Screen name="t/[terminal]/index" getId={terminalId} />
+          <Stack.Screen name="t/[terminal]/screen" getId={terminalId} />
+        </Stack>
       </View>
     </View>
   );
 }
+
+const terminalId = ({ params }: { params?: Record<string, unknown> }) =>
+  typeof params?.terminal === "string" ? params.terminal : undefined;
