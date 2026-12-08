@@ -128,7 +128,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
 
   const showScreen = () => router.push(routes.screen(terminal));
   const kb = useReanimatedKeyboardAnimation();
-  const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }), [insets.bottom]);
+  const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }));
   const blocked = state === "blocked" && !!meta;
   const subtitle = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
 

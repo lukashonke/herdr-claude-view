@@ -113,7 +113,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   };
 
   const kb = useReanimatedKeyboardAnimation();
-  const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }), [insets.bottom]);
+  const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }));
   const state = meta?.state ?? agent?.state ?? "unknown";
   const where = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
 

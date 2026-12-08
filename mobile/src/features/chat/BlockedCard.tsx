@@ -12,13 +12,10 @@ import { cn } from "@/lib/cn";
 import { useConnection } from "@/state/connect";
 import { useColors } from "@/theme/appearance";
 import { Button, Icon, Icons, Text } from "@/ui";
+import { detailParts, PLAN_TITLE } from "./prompt";
 
 const LONG_DETAIL_LINES = 6;
-
-/** Commands and paths read best in monospace; plans and questions don't. */
-function monoDetail(p: Prompt): boolean {
-  return p.kind === "permission" && p.title !== "Would you like to proceed?";
-}
+const LONG_DETAIL_CHARS = 420;
 
 export function BlockedCard({ terminal, meta, onShowScreen, maxHeight }: { terminal: string; meta: SessionMeta; onShowScreen: () => void; maxHeight: number }) {
   const p = meta.prompt;
@@ -56,9 +53,11 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
   }, [p.title, p.detail]);
 
   const busy = !!answering && answering.meta === meta;
-  const detailLines = p.detail ? p.detail.split("\n") : [];
-  const long = detailLines.length > LONG_DETAIL_LINES || p.detail.length > 420;
-  const mono = monoDetail(p);
+  const { code, note } = detailParts(p);
+  // The longer part collapses; a short command above a long plan stays whole.
+  const isLong = (s: string | null) => !!s && (s.split("\n").length > LONG_DETAIL_LINES || s.length > LONG_DETAIL_CHARS);
+  const long = isLong(code) || isLong(note);
+  const clamp = (s: string | null) => (isLong(s) && !expanded ? LONG_DETAIL_LINES : undefined);
 
   const answer = async (option: string) => {
     if (!connection || busy) return;
@@ -85,18 +84,25 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
       <View className="flex-row items-center gap-2 bg-blocked-soft px-3.5 py-2">
         <Icon icon={Icons.AlertTriangle} size={14} tone="blocked-text" />
         <Text variant="caption" weight="semibold" tone="blocked">
-          {p.kind === "question" ? "Claude asks" : p.title === "Would you like to proceed?" ? "Plan ready" : "Needs your permission"}
+          {p.kind === "question" ? "Claude asks" : p.title === PLAN_TITLE ? "Plan ready" : "Needs your permission"}
         </Text>
       </View>
       <ScrollView nestedScrollEnabled bounces={false} contentContainerClassName="gap-2.5 px-3.5 pb-3.5 pt-3">
         <Text weight="semibold">{p.title}</Text>
-        {!!p.detail && (
-          <View className="gap-1">
-            <View className={cn("rounded-md", mono ? "bg-code-bg px-3 py-2" : undefined)}>
-              <Text selectable variant={mono ? "code" : "label"} tone="muted" numberOfLines={long && !expanded ? LONG_DETAIL_LINES : undefined}>
-                {p.detail}
+        {(!!code || !!note) && (
+          <View className="gap-1.5">
+            {!!code && (
+              <View className="rounded-md bg-code-bg px-3 py-2">
+                <Text selectable variant="code" tone="muted" numberOfLines={clamp(code)}>
+                  {code}
+                </Text>
+              </View>
+            )}
+            {!!note && (
+              <Text selectable variant="label" tone="muted" numberOfLines={clamp(note)}>
+                {note}
               </Text>
-            </View>
+            )}
             {long && (
               <Pressable accessibilityRole="button" hitSlop={6} onPress={() => setExpanded((x) => !x)} className="min-h-8 justify-center self-start">
                 <Text variant="label" weight="medium" tone="accent">
