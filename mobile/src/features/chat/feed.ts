@@ -37,8 +37,8 @@ export type FeedEntry =
   | {
       type: "fold";
       id: string;
-      /** "Worked for 5m 18s", from the turn's duration notice or its timestamps. */
-      label: string;
+      /** "Worked for 5m 18s", from the turn's duration notice or its timestamps; null when unknown. */
+      label: string | null;
       steps: number;
       failed: number;
       open: boolean;
@@ -224,13 +224,13 @@ function pushMember(out: FeedEntry[], m: ToolBlock | ThinkingBlock, input: FeedI
 }
 
 /** "Worked for 2m 4s" from the turn's first and last timestamps, when it has them. */
-function workedFor(turn: Turn): string {
+function workedFor(turn: Turn): string | null {
   const stamps = [turn.head, ...turn.body]
     .map((b) => (b && "ts" in b && b.ts ? Date.parse(b.ts) : NaN))
     .filter((t) => Number.isFinite(t));
-  if (stamps.length < 2) return "Worked";
+  if (stamps.length < 2) return null;
   const ms = Math.max(...stamps) - Math.min(...stamps);
-  return ms >= 1000 ? `Worked for ${formatDuration(ms)}` : "Worked";
+  return ms >= 1000 ? `Worked for ${formatDuration(ms)}` : null;
 }
 
 export function formatDuration(ms: number): string {

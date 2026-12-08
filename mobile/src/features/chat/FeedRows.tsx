@@ -2,11 +2,10 @@
 // are 44 dp tall while closed, so the list can size them without measuring and folding never
 // moves the rows above.
 import { memo, useContext, useEffect, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 
 import { cn } from "@/lib/cn";
-import { useColors } from "@/theme/appearance";
 import { Icon, Icons, Text } from "@/ui";
 import { KIND_ICON } from "./chatIcons";
 import type { FeedEntry } from "./feed";
@@ -182,9 +181,19 @@ export function Pulse({ on, children }: { on: boolean; children: ReactNode }) {
   return <Animated.View style={[{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }, style]}>{children}</Animated.View>;
 }
 
+/** A small turning ring for work in progress (the platform spinner is too faint at 14 dp). */
 export function Spinner({ size = 14 }: { size?: number }) {
-  const colors = useColors();
-  return <ActivityIndicator size={size} color={colors["fg-subtle"]} />;
+  const turn = useSharedValue(0);
+  useEffect(() => {
+    turn.value = withRepeat(withTiming(1, { duration: 900, easing: Easing.linear }), -1, false);
+    return () => cancelAnimation(turn);
+  }, [turn]);
+  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 360}deg` }] }));
+  return (
+    <Animated.View style={style}>
+      <Icon icon={Icons.Loader} size={size} tone="accent-text" strokeWidth={2.2} />
+    </Animated.View>
+  );
 }
 
 function Chevron({ open }: { open: boolean }) {
@@ -244,7 +253,8 @@ function WorkRow({
 }
 
 function FoldRow({ entry: e }: { entry: Of<"fold"> }) {
-  const label = `${e.label} · ${e.steps === 1 ? "1 step" : `${e.steps} steps`}`;
+  const steps = e.steps === 1 ? "1 step" : `${e.steps} steps`;
+  const label = e.label ? `${e.label} · ${steps}` : `Worked · ${steps}`;
   return (
     <WorkRow id={e.id} open={e.open} label={label}>
       <Icon icon={Icons.CheckCircle} size={16} tone="fg-subtle" />

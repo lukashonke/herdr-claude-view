@@ -3,12 +3,12 @@
 // and tables that keep their columns readable and scroll sideways when wider than the chat.
 // Parsing lives in src/lib/markdown.ts; this file only draws the tree.
 import * as Clipboard from "expo-clipboard";
-import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
 import { Linking, Pressable, ScrollView, Text as RNText, View } from "react-native";
 
 import { haptic } from "@/lib/haptics";
 import { highlight, type Hl } from "@/lib/highlight";
-import { inlineText, parseMarkdown, type Align, type Inline, type MdBlock } from "@/lib/markdown";
+import { parseMarkdown, type Align, type Inline, type MdBlock } from "@/lib/markdown";
 import { cn } from "@/lib/cn";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { Icon, Icons, Text } from "@/ui";
@@ -89,9 +89,10 @@ function List({ block: b, tone }: { block: Extract<MdBlock, { t: "list" }>; tone
 }
 
 /** Inline runs inside one <Text>: nested <Text> spans, so a paragraph stays one selectable unit. */
-function Spans({ c }: { c: readonly Inline[] }) {
+function Spans({ c, code }: { c: readonly Inline[]; code?: number }) {
   const colors = useColors();
   const scale = useTypeScale();
+  const codeSize = code ?? scale.body.size * 0.88;
   return (
     <>
       {c.map((x, i) => {
@@ -103,24 +104,24 @@ function Spans({ c }: { c: readonly Inline[] }) {
           case "strong":
             return (
               <RNText key={i} className="font-ui-semibold">
-                <Spans c={x.c} />
+                <Spans c={x.c} code={codeSize} />
               </RNText>
             );
           case "em":
             return (
               <RNText key={i} className="font-ui-italic">
-                <Spans c={x.c} />
+                <Spans c={x.c} code={codeSize} />
               </RNText>
             );
           case "del":
             return (
               <RNText key={i} style={{ textDecorationLine: "line-through" }}>
-                <Spans c={x.c} />
+                <Spans c={x.c} code={codeSize} />
               </RNText>
             );
           case "code":
             return (
-              <RNText key={i} className="font-code text-fg" style={{ fontSize: scale.body.size * 0.88, backgroundColor: colors["inline-code-bg"] }}>
+              <RNText key={i} className="font-code text-fg" style={{ fontSize: codeSize, backgroundColor: colors["inline-code-bg"] }}>
                 {` ${x.text} `}
               </RNText>
             );
@@ -133,7 +134,7 @@ function Spans({ c }: { c: readonly Inline[] }) {
                 onPress={href ? () => Linking.openURL(href).catch(() => haptic("error")) : undefined}
                 accessibilityRole={href ? "link" : undefined}
               >
-                <Spans c={x.c} />
+                <Spans c={x.c} code={codeSize} />
               </RNText>
             );
           }
@@ -238,34 +239,36 @@ export function CodeBlock({ code, lang, header = true }: { code: string; lang: s
 
 // ------------------------------------------------------------------ tables
 
-const MIN_COL = 72;
+const MIN_COL = 64;
 const MAX_COL = 260;
 
 function Table({ block: b }: { block: Extract<MdBlock, { t: "table" }> }) {
   const { width: avail, gutter } = useContext(ContentWidth);
   const scale = useTypeScale();
   const cols = b.header.length;
+  const codeSize = scale.label.size * 0.92;
   const widths = useMemo(() => {
-    // Size columns from their longest line, at an average glyph width of the cell font.
-    const glyph = scale.label.size * 0.56;
-    const pad = 24;
+    // Size columns from their widest cell: average glyph widths of the cell font and of the
+    // monospace inline code (with its padding spaces).
+    const pad = 24 + 2;
     const raw = Array.from({ length: cols }, (_, c) => {
       const cells = [b.header[c] ?? [], ...b.rows.map((r) => r[c] ?? [])];
-      const longest = Math.max(...cells.map((cell) => Math.max(...inlineText(cell).split("\n").map((l) => l.length))));
-      return Math.min(MAX_COL, Math.max(MIN_COL, Math.ceil(longest * glyph + pad)));
+      // Header cells are semibold, so a little wider per glyph.
+      const widest = Math.max(...cells.map((cell, i) => cellWidth(cell, scale.label.size * (i === 0 ? 0.62 : 0.56), codeSize * 0.62)));
+      return Math.min(MAX_COL, Math.max(MIN_COL, Math.ceil(widest + pad)));
     });
     const total = raw.reduce((s, w) => s + w, 0);
     // A table narrower than the chat stretches to fill it; a wider one scrolls.
     return total < avail ? raw.map((w) => (w * avail) / total) : raw;
-  }, [b, cols, avail, scale.label.size]);
+  }, [b, cols, avail, scale.label.size, codeSize]);
   const total = widths.reduce((s, w) => s + w, 0);
   const scrolls = total > avail + 0.5;
 
   const grid = (
     <View style={{ width: total }} className="overflow-hidden rounded-md border border-border">
-      <Row cells={b.header} widths={widths} align={b.align} header />
+      <Row cells={b.header} widths={widths} align={b.align} code={codeSize} header />
       {b.rows.map((r, i) => (
-        <Row key={i} cells={r} widths={widths} align={b.align} last={i === b.rows.length - 1} />
+        <Row key={i} cells={r} widths={widths} align={b.align} code={codeSize} last={i === b.rows.length - 1} />
       ))}
     </View>
   );
@@ -285,7 +288,7 @@ function Table({ block: b }: { block: Extract<MdBlock, { t: "table" }> }) {
   );
 }
 
-function Row({ cells, widths, align, header, last }: { cells: Inline[][]; widths: number[]; align: Align[]; header?: boolean; last?: boolean }) {
+function Row({ cells, widths, align, code, header, last }: { cells: Inline[][]; widths: number[]; align: Align[]; code: number; header?: boolean; last?: boolean }) {
   return (
     <View className={cn("flex-row", header ? "bg-surface-2" : "bg-surface", !last && "border-b border-border")}>
       {widths.map((w, c) => (
@@ -296,7 +299,7 @@ function Row({ cells, widths, align, header, last }: { cells: Inline[][]; widths
             weight={header ? "semibold" : "regular"}
             style={{ textAlign: align[c] === "right" ? "right" : align[c] === "center" ? "center" : "left" }}
           >
-            <Spans c={cells[c] ?? []} />
+            <Spans c={cells[c] ?? []} code={code} />
           </Text>
         </View>
       ))}
@@ -304,6 +307,13 @@ function Row({ cells, widths, align, header, last }: { cells: Inline[][]; widths
   );
 }
 
-export function Gap({ children }: { children: ReactNode }) {
-  return <View className="gap-3">{children}</View>;
+/** Estimated single-line width of a cell: prose glyphs plus monospace code runs. */
+function cellWidth(cell: readonly Inline[], glyph: number, mono: number): number {
+  let w = 0;
+  for (const x of cell) {
+    if (x.t === "code") w += (x.text.length + 2) * mono;
+    else if (x.t === "text") w += x.text.length * glyph;
+    else if (x.t !== "br") w += cellWidth(x.c, glyph, mono);
+  }
+  return w;
 }

@@ -68,7 +68,8 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   useScreenFeed(terminal, setScreen, setError);
 
   const fontSize = Math.round(type.code.size * zoom * 2) / 2;
-  const lineHeight = Math.round(fontSize * 1.42);
+  // Tight lines, so box-drawing characters join up the way they do in a terminal.
+  const lineHeight = Math.round(fontSize * 1.22);
   const zoomBy = (k: number) => setZoom((z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z * k)));
 
   const pinchStart = useRef(1);
@@ -141,7 +142,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
         }
       />
       <ConnectionBanner className="mx-4 mb-2" />
-      {!!note && <Banner tone="neutral" title="No chat for this agent" message={`${note}. This is its terminal screen.`} className="mx-4 mb-2" />}
+      {!!note && agent?.chat !== false && <Banner tone="neutral" title="No chat for this session" message={note} className="mx-4 mb-2" />}
       {error && <Banner tone="error" title="Could not read the screen" message={error} className="mx-4 mb-2" />}
       <GestureDetector gesture={pinch}>
         <View className="mx-3 mb-2 flex-1 overflow-hidden rounded-md border border-border bg-code-bg">
@@ -153,7 +154,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
             </View>
           ) : (
             <ScrollView className="flex-1" contentContainerClassName="py-3" nestedScrollEnabled>
-              <ScrollView horizontal nestedScrollEnabled contentContainerClassName="px-3" showsHorizontalScrollIndicator>
+              <ScrollView horizontal nestedScrollEnabled contentContainerClassName="px-3" showsHorizontalScrollIndicator={false}>
                 <Text
                   selectable
                   accessibilityLabel="Terminal screen"

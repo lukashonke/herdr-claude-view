@@ -105,13 +105,26 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   const content = useMemo(() => ({ width: Math.max(0, width - 2 * gutter), gutter }), [width, gutter]);
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
-    const top = contentOffset.y > 2;
+    const top = e.nativeEvent.contentOffset.y > 2;
     if (top !== elevated) setElevated(top);
-    const end = contentSize.height - contentOffset.y - layoutMeasurement.height < AT_END_SLOP;
-    if (end !== atEnd) setAtEnd(end);
-    if (end && fresh) setFresh(false);
+    syncEnd();
   };
+  // At the end, as the list sees it: scrolling, and content growing or shrinking under a still
+  // finger (a turn folding when the agent finishes) both change it.
+  const syncEnd = () => {
+    const st = listRef.current?.getState();
+    if (!st) return;
+    const end = st.isAtEnd || st.distanceFromEnd < AT_END_SLOP;
+    setAtEnd(end);
+    if (end) setFresh(false);
+  };
+  const ready = session.loaded && width > 0;
+  useEffect(() => {
+    if (!ready) return;
+    const st = listRef.current?.getState();
+    return st?.listen("totalSize", () => requestAnimationFrame(syncEnd));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
 
   const showScreen = () => router.push(routes.screen(terminal));
   const kb = useReanimatedKeyboardAnimation();
@@ -160,7 +173,6 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
                 estimatedItemSize={72}
                 drawDistance={800}
                 initialScrollAtEnd
-                alignItemsAtEnd
                 maintainScrollAtEnd={{ animated: false, on: { dataChange: true, itemLayout: true, layout: true } }}
                 maintainScrollAtEndThreshold={0.05}
                 maintainVisibleContentPosition
@@ -217,6 +229,7 @@ function EarlierControl({ terminal }: { terminal: string }) {
           loading={session.history.loading}
           icon={Icons.ArrowUp}
           size="sm"
+          className="self-center"
           onPress={() => connection && loadEarlier(terminal, (c) => connection.history(terminal, c))}
         />
       )}

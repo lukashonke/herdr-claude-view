@@ -95,7 +95,7 @@ describe("feed", () => {
     t.user("Go").tool("Bash", { command: "sleep 100" }).notice("Interrupted");
     const e = rows(t.ops, { active: false });
     expect(types(e)).toEqual(["user", "fold", "notice"]);
-    expect(e[1]).toMatchObject({ steps: 1, label: "Worked" });
+    expect(e[1]).toMatchObject({ steps: 1, label: null });
   });
 
   it("keeps a turn without tools unfolded", () => {
