@@ -62,6 +62,9 @@ describe("DemoConnection", () => {
     const res = demo.answer("t1", "yes");
     await vi.advanceTimersByTimeAsync(5);
     expect(await res).toEqual({ ok: true });
+    // Like the bridge, the dialog closes a moment after the answer was accepted.
+    expect(getSession("t1").meta?.prompt).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1600);
     expect(getSession("t1").meta?.prompt).toBeNull();
     await vi.advanceTimersByTimeAsync(4000);
     expect(agentsStore.getState().byTerminal.t1?.state).toBe("done");
@@ -79,7 +82,7 @@ describe("DemoConnection", () => {
     const res = demo.answer("t11", "redis");
     await vi.advanceTimersByTimeAsync(5);
     expect(await res).toEqual({ ok: true });
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(4500);
     expect(agentsStore.getState().byTerminal.t11?.state).toBe("done");
   });
 
@@ -144,5 +147,55 @@ describe("DemoConnection", () => {
     expect(list.some((a) => a.parent && a.state === "blocked")).toBe(true);
     expect(list.some((a) => a.kind === "auth")).toBe(true);
     expect(list.filter((a) => a.parent === "t2").length).toBe(3);
+  });
+
+  it("pages a long session back three times and holds 300+ blocks", async () => {
+    demo.start();
+    demo.watch("t22");
+    await vi.advanceTimersByTimeAsync(600);
+    let pages = 1;
+    while (getSession("t22").earlier && pages < 10) {
+      const p = loadEarlier("t22", (c) => demo.history("t22", c));
+      await vi.advanceTimersByTimeAsync(10);
+      await p;
+      pages++;
+    }
+    expect(pages).toBeGreaterThanOrEqual(3);
+    expect(getSession("t22").blocks.length).toBeGreaterThan(300);
+  });
+
+  it("a plan approval answers like the bridge and starts the work", async () => {
+    demo.start();
+    demo.watch("t20");
+    await vi.advanceTimersByTimeAsync(600);
+    const prompt = getSession("t20").meta!.prompt!;
+    expect(prompt.title).toBe("Would you like to proceed?");
+    const res = demo.answer("t20", prompt.options[0]!.id);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await res).toEqual({ ok: true });
+    const again = demo.answer("t20", prompt.options[0]!.id);
+    await vi.advanceTimersByTimeAsync(5);
+    expect((await again).ok).toBe(false);
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(getSession("t20").meta).toMatchObject({ state: "working", prompt: null });
+  });
+
+  it("an interrupt leaves a draft that closes the gate until Esc Esc clears it", async () => {
+    demo.start();
+    demo.watch("t21");
+    await vi.advanceTimersByTimeAsync(600);
+    const gate = getSession("t21").meta!.input;
+    expect(gate.ok === false && gate.reason).toMatch(/input box/);
+    const k = demo.keys("t21", ["esc", "esc"]);
+    await vi.advanceTimersByTimeAsync(5);
+    await k;
+    expect(getSession("t21").meta!.input).toEqual({ ok: true, working: false });
+
+    demo.watch("t9");
+    await vi.advanceTimersByTimeAsync(600);
+    const r = demo.interrupt("t9");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await r).toEqual({ ok: true });
+    expect(getSession("t9").meta!.input.ok).toBe(false);
   });
 });

@@ -5,12 +5,15 @@
 import type { Connection, ConnectionSink } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
+import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON } from "./chatDemo";
 import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, ledgerScript } from "./data";
 
 /** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
 const PAGE_TURNS = 2;
 const LIVE_STEP_MS = 2600;
 const LATENCY_MS = 180;
+/** The bridge presses an answer's key after herdr's quiet wait; the dialog closes this much later. */
+const ANSWER_SETTLE_MS = 1500;
 
 /** What the hidden demo controls can stage, for screenshots of the inbox's states. */
 export type DemoScenario = "offline" | "denied" | "empty" | "crowd" | "slow-start";
@@ -31,6 +34,10 @@ export class DemoConnection implements Connection {
   private running = false;
   private offline = false;
   private startDelayMs = 350;
+  /** Terminals whose Claude input box holds a draft (after an interrupt): their gate is closed. */
+  private drafts = new Set<string>();
+  /** Answers pressed but not yet taken by the dialog. */
+  private answering = new Set<string>();
 
   constructor(
     private readonly sink: ConnectionSink,
@@ -41,8 +48,9 @@ export class DemoConnection implements Connection {
     if (this.running) return;
     this.running = true;
     const now = Date.now();
-    this.agents = demoAgents(now);
-    this.sessions = demoSessions(now);
+    this.agents = [...demoAgents(now), ...chatDemoAgents(now)];
+    this.sessions = { ...demoSessions(now), ...chatDemoSessions(now) };
+    this.drafts = new Set(CHAT_DRAFTS);
     this.sink.status({ kind: "connecting", attempt: 0 });
     this.later(this.startDelayMs, () => {
       this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
@@ -127,7 +135,7 @@ export class DemoConnection implements Connection {
     const s = this.sessions[terminal];
     const end = Number(before.replace("turn:", ""));
     if (!s || !Number.isInteger(end)) throw new Error("Unknown history cursor");
-    const start = Math.max(0, end - PAGE_TURNS);
+    const start = Math.max(0, end - this.pageTurns(terminal));
     return { ops: s.turns.slice(start, end).flat(), earlier: start > 0 ? `turn:${start}` : null };
   }
 
@@ -157,6 +165,8 @@ export class DemoConnection implements Connection {
     const a = this.agent(terminal);
     if (!a || a.state !== "working") return { ok: false, reason: "The agent is not working" };
     this.append(terminal, new TurnBuilder(Date.now()).notice("Interrupted").ops);
+    // Claude Code puts the interrupted prompt back into its input box.
+    this.drafts.add(terminal);
     this.setState(terminal, "idle", { msg: null });
     return { ok: true };
   }
@@ -165,15 +175,34 @@ export class DemoConnection implements Connection {
     await this.delay();
     const meta = this.meta(terminal);
     const chosen = meta.prompt?.options.find((o) => o.id === option);
-    if (!meta.prompt || !chosen) return { ok: false, reason: "The dialog has changed. Look again." };
-    if (meta.prompt.kind === "question") {
-      this.append(terminal, new TurnBuilder(Date.now()).text(`Going with **${chosen.label}**.`).ops);
+    if (!meta.prompt || !chosen || this.answering.has(terminal)) return { ok: false, reason: "The dialog changed. Look at it again." };
+    const prompt = meta.prompt;
+    this.answering.add(terminal);
+    this.later(ANSWER_SETTLE_MS, () => {
+      this.answering.delete(terminal);
+      this.settleAnswer(terminal, prompt, chosen.id, chosen.label);
+    });
+    return { ok: true };
+  }
+
+  private settleAnswer(terminal: string, prompt: NonNullable<SessionMeta["prompt"]>, option: string, label: string) {
+    if (prompt === CHAT_PROMPTS[terminal]) {
+      if (option === "no") {
+        this.setState(terminal, "idle", { msg: null, kind: null });
+        return;
+      }
+      this.append(terminal, new TurnBuilder(Date.now()).text("Starting with the scorer.").tool("Read", { file_path: "/Users/demo/docs/search/rank.ts" }).ops);
+      this.setState(terminal, "working", { msg: "Reading search/rank.ts", kind: null });
+      return;
+    }
+    if (prompt.kind === "question") {
+      this.append(terminal, new TurnBuilder(Date.now()).text(`Going with **${label}**.`).ops);
       this.setState(terminal, "working", { msg: "Thinking", kind: null });
       this.later(2600, () => {
         this.append(terminal, new TurnBuilder(Date.now()).text("Done. Lookups now take 4 ms at p95.").notice("Worked for 1m 12s", "duration").ops);
         this.setState(terminal, "done", { msg: null, unread: true, preview: "Done. Lookups now take 4 ms at p95." });
       });
-      return { ok: true };
+      return;
     }
     const s = this.sessions[terminal];
     const tool = s?.pendingTool;
@@ -181,7 +210,7 @@ export class DemoConnection implements Connection {
     if (option === "no") {
       if (tool) this.append(terminal, [{ op: "result", id: tool, text: "The user doesn't want to proceed with this tool use.", isError: true }]);
       this.setState(terminal, "idle", { msg: null, kind: null });
-      return { ok: true };
+      return;
     }
     this.setState(terminal, "working", { msg: "Running npm test", kind: null });
     this.later(1800, () => {
@@ -191,11 +220,12 @@ export class DemoConnection implements Connection {
       this.append(terminal, new TurnBuilder(Date.now()).text("All three checkout tests pass. Coupons apply again, and free shipping now uses the discounted subtotal.").notice("Worked for 4m 2s", "duration").ops);
       this.setState(terminal, "done", { msg: null, unread: true, preview: "All three checkout tests pass." });
     });
-    return { ok: true };
   }
 
-  async keys(_terminal: string, _keys: KeyName[]): Promise<ActionResult> {
+  async keys(terminal: string, keys: KeyName[]): Promise<ActionResult> {
     await this.delay();
+    // Esc twice clears Claude's input box.
+    if (keys.join(",") === "esc,esc" && this.drafts.delete(terminal) && this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
     return { ok: true };
   }
 
@@ -207,6 +237,10 @@ export class DemoConnection implements Connection {
 
   // ---------------------------------------------------------------- internals
 
+  private pageTurns(terminal: string) {
+    return CHAT_PAGE_TURNS[terminal] ?? PAGE_TURNS;
+  }
+
   private agent(terminal: string) {
     return this.agents.find((a) => a.terminal === terminal);
   }
@@ -216,6 +250,7 @@ export class DemoConnection implements Connection {
     if (!a) return { ok: false, reason: "No such terminal" };
     if (a.state === "blocked") return { ok: false, reason: "Claude is waiting for an answer to its question" };
     if (a.state === "unknown") return { ok: false, reason: "Can't tell whether the terminal is ready for input" };
+    if (this.drafts.has(terminal)) return { ok: false, reason: DRAFT_REASON };
     return { ok: true, working: a.state === "working" };
   }
 
@@ -225,7 +260,7 @@ export class DemoConnection implements Connection {
       title: a?.title ?? terminal,
       state: a?.state ?? "unknown",
       input: this.gate(terminal),
-      prompt: a?.state === "blocked" ? (DEMO_PROMPTS[terminal] ?? null) : null,
+      prompt: a?.state === "blocked" ? (DEMO_PROMPTS[terminal] ?? CHAT_PROMPTS[terminal] ?? null) : null,
     };
   }
 
@@ -238,7 +273,7 @@ export class DemoConnection implements Connection {
       return;
     }
     this.sink.session(terminal, { sessionId: `demo-${terminal}`, cwd: a.cwd ?? "/", guess: false });
-    const start = Math.max(0, s.turns.length - PAGE_TURNS);
+    const start = Math.max(0, s.turns.length - this.pageTurns(terminal));
     this.sink.ops(terminal, { reset: true, ops: s.turns.slice(start).flat(), earlier: start > 0 ? `turn:${start}` : null });
     this.sink.meta(terminal, this.meta(terminal));
   }
