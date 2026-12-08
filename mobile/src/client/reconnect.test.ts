@@ -167,6 +167,10 @@ describe("BridgeConnection", () => {
     expect(socketUrl("http://100.1.2.3:7841/")).toBe("ws://100.1.2.3:7841/m/ws");
     expect(socketUrl("https://box.tail.ts.net")).toBe("wss://box.tail.ts.net/m/ws");
   });
+  it("keeps a bracketed IPv6 host as it is", () => {
+    expect(socketUrl("http://[::1]:7842/")).toBe("ws://[::1]:7842/m/ws");
+  });
+
 
   it("authenticates with the first frame and goes online on hello", () => {
     const h = harness();

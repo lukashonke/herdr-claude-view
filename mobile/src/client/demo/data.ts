@@ -113,6 +113,19 @@ export function demoAgents(now: number): AgentSummary[] {
       preview: "Before I touch the replica, which maintenance window should I plan for?",
     }),
     a({
+      terminal: "t11",
+      title: "Cache session lookups",
+      state: "blocked",
+      kind: "question",
+      msg: "Asking which cache to use",
+      space: "api",
+      tab: "perf",
+      cwd: "/Users/demo/api",
+      since: now - 6 * MIN,
+      unread: true,
+      preview: "Session lookups take 38 ms at p95. Which cache should I add?",
+    }),
+    a({
       terminal: "t6",
       program: "codex",
       chat: false,
@@ -182,6 +195,21 @@ export const CHECKOUT_PROMPT: Prompt = {
     { id: "no", label: "No, and tell Claude what to do differently", selected: false },
   ],
 };
+
+/** A single-choice question whose options carry a description line (t11). */
+export const CACHE_PROMPT: Prompt = {
+  kind: "question",
+  title: "Which cache should I add for session lookups?",
+  detail: "",
+  options: [
+    { id: "memory", label: "In-process LRU", description: "Fastest, but each of the 6 pods keeps its own copy, so a logout takes up to 60 s to reach all of them.", selected: true },
+    { id: "redis", label: "Redis", description: "One shared cache. Adds about 1 ms per lookup and a dependency we already run.", selected: false },
+    { id: "none", label: "No cache, add an index", description: "An index on sessions(token_hash) alone brings p95 to about 6 ms.", selected: false },
+  ],
+};
+
+/** The dialog each blocked demo agent shows. A blocked agent missing here has an unreadable one. */
+export const DEMO_PROMPTS: Readonly<Record<string, Prompt>> = { t1: CHECKOUT_PROMPT, t11: CACHE_PROMPT };
 
 // ------------------------------------------------------------------ sessions
 
@@ -384,6 +412,19 @@ export function demoSessions(now: number): Record<string, { turns: Turn[]; pendi
           .user("Plan the Postgres 17 upgrade for the primary and the replica.")
           .tool("Bash", { command: "psql $PRIMARY -c 'select version()'", description: "Current version" }, "PostgreSQL 15.8 on aarch64-unknown-linux-gnu")
           .text("Before I touch the replica, which maintenance window should I plan for?"),
+      ),
+    ],
+  };
+
+  // t11: blocked on a question with described options.
+  sessions.t11 = {
+    turns: [
+      turn(now - 9 * MIN, (t) =>
+        t
+          .user("Session lookups show up in every slow trace. Can you speed them up?")
+          .tool("Grep", { pattern: "findSession", path: "/Users/demo/api/src", output_mode: "files_with_matches" }, "src/auth/session.ts\nsrc/middleware/auth.ts")
+          .tool("Bash", { command: "npm run trace:sessions", description: "Measure session lookups" }, "p50  21 ms\np95  38 ms\np99  71 ms\ncalls/min  18,400")
+          .text("Session lookups take **38 ms at p95** and run on every request. There are three reasonable fixes."),
       ),
     ],
   };

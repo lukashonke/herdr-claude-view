@@ -69,6 +69,20 @@ describe("DemoConnection", () => {
     expect(getSession("t1").results[tool.id]?.isError).toBe(false);
   });
 
+  it("the question prompt carries option descriptions; answering it finishes the agent", async () => {
+    demo.start();
+    demo.watch("t11");
+    await vi.advanceTimersByTimeAsync(600);
+    const prompt = getSession("t11").meta!.prompt!;
+    expect(prompt.kind).toBe("question");
+    expect(prompt.options.every((o) => (o.description ?? "").length > 0)).toBe(true);
+    const res = demo.answer("t11", "redis");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await res).toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(agentsStore.getState().byTerminal.t11?.state).toBe("done");
+  });
+
   it("the other blocked agent has no readable prompt", async () => {
     demo.start();
     demo.watch("t5");

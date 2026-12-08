@@ -5,7 +5,7 @@
 import type { Connection, ConnectionSink } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
-import { CHECKOUT_PROMPT, DEMO_MACHINE, demoAgents, demoScreen, demoSessions, ledgerScript } from "./data";
+import { DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, ledgerScript } from "./data";
 
 /** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
 const PAGE_TURNS = 2;
@@ -115,6 +115,15 @@ export class DemoConnection implements Connection {
     const meta = this.meta(terminal);
     const chosen = meta.prompt?.options.find((o) => o.id === option);
     if (!meta.prompt || !chosen) return { ok: false, reason: "The dialog has changed. Look again." };
+    if (meta.prompt.kind === "question") {
+      this.append(terminal, new TurnBuilder(Date.now()).text(`Going with **${chosen.label}**.`).ops);
+      this.setState(terminal, "working", { msg: "Thinking", kind: null });
+      this.later(2600, () => {
+        this.append(terminal, new TurnBuilder(Date.now()).text("Done. Lookups now take 4 ms at p95.").notice("Worked for 1m 12s", "duration").ops);
+        this.setState(terminal, "done", { msg: null, unread: true, preview: "Done. Lookups now take 4 ms at p95." });
+      });
+      return { ok: true };
+    }
     const s = this.sessions[terminal];
     const tool = s?.pendingTool;
     if (s) s.pendingTool = undefined;
@@ -165,7 +174,7 @@ export class DemoConnection implements Connection {
       title: a?.title ?? terminal,
       state: a?.state ?? "unknown",
       input: this.gate(terminal),
-      prompt: a?.state === "blocked" && terminal === "t1" ? CHECKOUT_PROMPT : null,
+      prompt: a?.state === "blocked" ? (DEMO_PROMPTS[terminal] ?? null) : null,
     };
   }
 
