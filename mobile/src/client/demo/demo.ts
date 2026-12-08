@@ -70,7 +70,7 @@ export class DemoConnection implements Connection {
   }
 
   reconnectNow() {
-    if (this.running && this.offline) this.comeBack(2);
+    if (this.running && this.offline) this.comeBack(1);
   }
 
   /**
@@ -85,7 +85,7 @@ export class DemoConnection implements Connection {
         this.offline = true;
         const retryAt = now + 12_000;
         this.sink.status({ kind: "offline", reason: `Can't reach ${DEMO_MACHINE}`, attempt: 1, retryAt });
-        this.later(12_000, () => this.offline && this.comeBack(2));
+        this.later(12_000, () => this.offline && this.comeBack(1));
         return;
       }
       case "denied":
