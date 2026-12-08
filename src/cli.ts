@@ -92,7 +92,8 @@ function pair(args: string[]) {
   const token = ensureToken(STATE_DIR, rotate);
   const { addresses, problems } = listenAddresses();
   for (const p of problems) console.error(`warning: ${p}`);
-  const base = (i >= 0 ? args[i + 1] : undefined) ?? `http://${addresses[1] ?? addresses[0]}:${PORT}`;
+  const address = addresses[1] ?? addresses[0]!;
+  const base = (i >= 0 ? args[i + 1] : undefined) ?? `http://${address.includes(":") ? `[${address}]` : address}:${PORT}`;
   if (!/^https?:\/\/[^/]+$/.test(base)) {
     console.error(`--url needs a base URL such as http://100.64.0.1:${PORT}`);
     process.exit(2);

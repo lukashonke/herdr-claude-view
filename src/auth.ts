@@ -2,8 +2,10 @@
 //
 // /m/ can type into terminals whose agents may run in auto mode, so it is closed to everything
 // but the paired app: every request carries the token (32 random bytes, kept 0600 in the state
-// folder), and any request with an Origin header is refused, because browsers send one and the
-// app doesn't. That keeps web pages out even when they can reach the address.
+// folder), its Host must be an address the server listens on (a DNS-rebinding page's Host is its
+// own domain name), and web pages are kept out by Origin: HTTP requests may carry none (browsers
+// send one, the app's fetch doesn't), the WebSocket upgrade none or exactly http://<Host>
+// (React Native's WebSocket always sends that one, on Android and iOS).
 
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
@@ -53,9 +55,25 @@ export function sameToken(given: string, token: string): boolean {
 
 const fail = (status: number, reason: string) => Response.json({ ok: false, reason }, { status });
 
+/** The Host header values the server answers /m/ on: each address it listens on with the port
+ *  (IPv6 in brackets), and localhost. */
+export function hostsFor(addresses: string[], port: number): Set<string> {
+  return new Set([...addresses.map((a) => `${a.includes(":") ? `[${a}]` : a}:${port}`), `localhost:${port}`]);
+}
+
+/** Null when a /m/ request's Host and Origin are acceptable. `socket`: the WebSocket upgrade. */
+export function refuseOrigin(req: Request, hosts: Set<string>, socket = false): Response | null {
+  const host = req.headers.get("host") ?? "";
+  if (!hosts.has(host)) return fail(421, "wrong host");
+  const origin = req.headers.get("origin");
+  if (origin !== null && !(socket && origin === `http://${host}`)) return fail(403, "requests from web pages are not accepted");
+  return null;
+}
+
 /** Null when a /m/ HTTP request may go on, else the response that refuses it. */
-export function refuseMobile(req: Request, token: string | null): Response | null {
-  if (req.headers.has("origin")) return fail(403, "requests from web pages are not accepted");
+export function refuseMobile(req: Request, token: string | null, hosts: Set<string>): Response | null {
+  const bad = refuseOrigin(req, hosts);
+  if (bad) return bad;
   if (!token) return fail(503, "not paired yet: run `herdr-claude-view pair` on the computer");
   const given = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!given || !sameToken(given, token)) return fail(401, "wrong or missing token");

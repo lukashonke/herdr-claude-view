@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, statSync, utimesSync, writeFile
 import { tmpdir } from "os";
 import { join } from "path";
 import { Inbox, isUnread, peek, plain, summarize, whereOf, type HerdrTerminal } from "../src/agents.ts";
-import { ensureToken, listenAddresses, readToken, refuseMobile, sameToken } from "../src/auth.ts";
+import { ensureToken, hostsFor, listenAddresses, readToken, refuseMobile, refuseOrigin, sameToken } from "../src/auth.ts";
 import { Mobile, parseAllow, type MobileSocketData } from "../src/mobile.ts";
 import type { Op } from "../src/parse.ts";
 import type { AgentSummary, ServerFrame } from "../src/protocol.ts";
@@ -28,16 +28,42 @@ describe("auth", () => {
     expect(readToken(dir)).toBe(b);
   });
 
-  test("/m/ needs the token and no Origin", () => {
+  const hosts = hostsFor(["127.0.0.1", "100.64.0.7", "::1"], PORT);
+  const m = (h: Record<string, string>) => req("/m/health", { host: `127.0.0.1:${PORT}`, ...h });
+
+  test("the hosts /m/ answers to: every listen address with the port, and localhost", () => {
+    expect([...hosts]).toEqual([`127.0.0.1:${PORT}`, `100.64.0.7:${PORT}`, `[::1]:${PORT}`, `localhost:${PORT}`]);
+  });
+
+  test("/m/ HTTP needs the token, one of our Hosts, and no Origin at all", () => {
     const token = "secret-token";
-    expect(refuseMobile(req("/m/health"), token)?.status).toBe(401);
-    expect(refuseMobile(req("/m/health", { authorization: "Bearer wrong" }), token)?.status).toBe(401);
-    expect(refuseMobile(req("/m/health", { authorization: `Bearer ${token}x` }), token)?.status).toBe(401);
-    expect(refuseMobile(req("/m/health", { authorization: `Bearer ${token}`, origin: "http://127.0.0.1:7841" }), token)?.status).toBe(403);
-    expect(refuseMobile(req("/m/health", { authorization: `Bearer ${token}` }), null)?.status).toBe(503);
-    expect(refuseMobile(req("/m/health", { authorization: `Bearer ${token}` }), token)).toBeNull();
+    const ok = { authorization: `Bearer ${token}` };
+    expect(refuseMobile(m({}), token, hosts)?.status).toBe(401);
+    expect(refuseMobile(m({ authorization: "Bearer wrong" }), token, hosts)?.status).toBe(401);
+    expect(refuseMobile(m({ authorization: `Bearer ${token}x` }), token, hosts)?.status).toBe(401);
+    expect(refuseMobile(m({ ...ok, origin: "http://evil.example" }), token, hosts)?.status).toBe(403);
+    // Even the app's own WebSocket Origin is refused on HTTP: its fetch never sends one.
+    expect(refuseMobile(m({ ...ok, origin: `http://127.0.0.1:${PORT}` }), token, hosts)?.status).toBe(403);
+    expect(refuseMobile(m(ok), null, hosts)?.status).toBe(503);
+    expect(refuseMobile(m(ok), token, hosts)).toBeNull();
+    expect(refuseMobile(m({ ...ok, host: `100.64.0.7:${PORT}` }), token, hosts)).toBeNull();
+    // DNS rebinding: a page on evil.example resolved to our address still sends its own Host.
+    expect(refuseMobile(m({ ...ok, host: `evil.example:${PORT}` }), token, hosts)?.status).toBe(421);
+    expect(refuseMobile(m({ ...ok, host: `10.0.2.2:${PORT}` }), token, hosts)?.status).toBe(421);
+    expect(refuseMobile(m({ ...ok, host: "127.0.0.1:9999" }), token, hosts)?.status).toBe(421);
     expect(sameToken("a", "a")).toBe(true);
     expect(sameToken("a", "ab")).toBe(false);
+  });
+
+  test("the WebSocket upgrade also accepts the Origin React Native sends: http://<Host>", () => {
+    const ws = (h: Record<string, string>) => refuseOrigin(m(h), hosts, true)?.status ?? 200;
+    expect(ws({})).toBe(200);
+    expect(ws({ origin: `http://127.0.0.1:${PORT}` })).toBe(200);
+    expect(ws({ host: `100.64.0.7:${PORT}`, origin: `http://100.64.0.7:${PORT}` })).toBe(200);
+    expect(ws({ host: `100.64.0.7:${PORT}`, origin: `http://127.0.0.1:${PORT}` })).toBe(403); // not its own Host
+    expect(ws({ origin: `https://127.0.0.1:${PORT}` })).toBe(403);
+    expect(ws({ origin: "null" })).toBe(403);
+    expect(ws({ host: `evil.example:${PORT}`, origin: `http://evil.example:${PORT}` })).toBe(421);
   });
 
   test("/api/ keeps its Host and Origin checks", () => {
@@ -91,6 +117,7 @@ describe("the /m/ server", () => {
       },
     } as Bun.ServeOptions & { routes: object; websocket: Bun.WebSocketHandler<MobileSocketData> });
     base = `127.0.0.1:${server.port}`;
+    mobile.listenOn(["127.0.0.1"], server.port!);
   });
   afterAll(() => {
     server.stop(true);
@@ -100,14 +127,15 @@ describe("the /m/ server", () => {
 
   test("health needs the token", async () => {
     expect((await fetch(`http://${base}/m/health`)).status).toBe(401);
+    expect((await fetch(`http://${base}/m/health`, { headers: { ...auth, host: "evil.example" } })).status).toBe(421);
     expect((await fetch(`http://${base}/m/health`, { headers: { ...auth, origin: "https://evil.example" } })).status).toBe(403);
     const r = await fetch(`http://${base}/m/health`, { headers: auth });
     expect(await r.json()).toMatchObject({ ok: true, protocol: 1 });
   });
 
-  const socket = (first: unknown) =>
+  const socket = (first: unknown, headers?: Record<string, string>) =>
     new Promise<{ frames: ServerFrame[]; code: number }>((resolve) => {
-      const ws = new WebSocket(`ws://${base}/m/ws`);
+      const ws = new WebSocket(`ws://${base}/m/ws`, { headers } as any);
       const frames: ServerFrame[] = [];
       ws.onopen = () => ws.send(JSON.stringify(first));
       ws.onmessage = (e) => {
@@ -124,6 +152,13 @@ describe("the /m/ server", () => {
     expect((await socket({ type: "watch", terminal: "t1" })).frames[0]?.type).toBe("denied");
     const ok = await socket({ type: "auth", token, client: { name: "t", version: "0" } });
     expect(ok.frames.map((f) => f.type)).toEqual(["hello", "agents"]);
+    const rn = await socket({ type: "auth", token, client: { name: "t", version: "0" } }, { origin: `http://${base}` });
+    expect(rn.frames.map((f) => f.type)).toEqual(["hello", "agents"]);
+    const upgrade = (origin: string) =>
+      fetch(`http://${base}/m/ws`, {
+        headers: { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", origin },
+      }).then((r) => r.status);
+    expect(await upgrade("http://evil.example")).toBe(403);
   });
 
   test("writes outside the allowlist are refused before anything runs, and logged", async () => {

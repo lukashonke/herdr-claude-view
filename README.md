@@ -115,8 +115,13 @@ address, or `--url http://host:port`), the token, and the machine's name.
   `/m/` request carries it as `Authorization: Bearer <token>`; the WebSocket sends it in its first
   frame and is closed if that doesn't arrive within 5 s. It is compared in constant time. A running
   server sees a rotated token within 5 s and closes the sockets opened with the old one.
-- **No browsers.** Any `/m/` request with an `Origin` header is refused (browsers send one, the app
-  doesn't), so a web page can't use the API even when it can reach the address.
+- **Only our own addresses.** Every `/m/` request's `Host` must be an address the server listens
+  on, with its port, or `localhost:<port>`. A page that rebinds its domain name to this machine
+  still sends its own name, so it gets 421. The Android emulator reaches a development bridge
+  through `adb reverse tcp:<port> tcp:<port>` at 127.0.0.1, not through 10.0.2.2.
+- **No browsers.** `/m/` HTTP requests with any `Origin` header are refused (browsers send one, the
+  app's fetch doesn't). The WebSocket upgrade accepts no `Origin` or exactly `http://<Host>`,
+  which React Native's WebSocket always sends; any other is refused.
 - **Writes stay narrow.** Writes only go to live terminals that run a coding agent. Sending uses
   the same gate as the desktop view. Keys are limited to a fixed list (`KeyName`). An answer is
   pressed only if the same dialog, with the same command and options, is still on the screen.

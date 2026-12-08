@@ -1,11 +1,11 @@
 // The phone app's API under /m/: HTTP for reads and writes, one WebSocket for the inbox and the
-// watched sessions. The contract is src/protocol.ts. Every request needs the pairing token and
-// no Origin header (src/auth.ts); every write is limited to $HERDR_CLAUDE_VIEW_WRITE_ALLOW when
-// that is set, and logged.
+// watched sessions. The contract is src/protocol.ts. Every request needs the pairing token, one of
+// the server's own addresses as Host, and no foreign Origin (src/auth.ts); every write is limited
+// to $HERDR_CLAUDE_VIEW_WRITE_ALLOW when that is set, and logged.
 
 import type { ServerWebSocket } from "bun";
 import { hostname } from "os";
-import { readToken, refuseMobile, sameToken } from "./auth.ts";
+import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hc, hcError, json } from "./hc.ts";
 import { MAX_MESSAGE, sendMessage } from "./input.ts";
@@ -33,6 +33,8 @@ type Socket = ServerWebSocket<MobileSocketData>;
 
 export interface MobileOptions {
   stateDir?: string;
+  /** Accepted Host header values (see hostsFor). Set later with listenOn() when not known yet. */
+  hosts?: Set<string>;
   /** Terminal addresses or names that may be written to; empty: any agent terminal. */
   writeAllow?: string[];
   inbox?: Inbox;
@@ -51,10 +53,12 @@ export class Mobile {
   private allow: string[];
   private log: (line: string) => void;
   private sockets = new Set<Socket>();
+  private hosts: Set<string>;
   private rotationTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(o: MobileOptions = {}) {
     this.stateDir = o.stateDir ?? STATE_DIR;
+    this.hosts = o.hosts ?? new Set();
     this.allow = o.writeAllow ?? parseAllow();
     this.inbox = o.inbox ?? new Inbox();
     this.sessions = new Sessions(this.inbox);
@@ -63,6 +67,11 @@ export class Mobile {
 
   private token = () => readToken(this.stateDir);
 
+  /** The addresses (and port) the server listens on: the only Host values /m/ answers. */
+  listenOn(addresses: string[], port: number) {
+    this.hosts = hostsFor(addresses, port);
+  }
+
   // ---------------------------------------------------------------- HTTP
 
   /** Bun.serve routes. Every handler checks the token first. */
@@ -70,7 +79,7 @@ export class Mobile {
     const guard =
       (h: (req: Bun.BunRequest<any>) => Promise<Response> | Response) =>
       async (req: Bun.BunRequest<any>): Promise<Response> => {
-        const bad = refuseMobile(req, this.token());
+        const bad = refuseMobile(req, this.token(), this.hosts);
         if (bad) return bad;
         const id = (req.params as { id?: string }).id;
         if (id !== undefined && !validTerminal(id)) return fail(400, "bad terminal id");
@@ -98,8 +107,9 @@ export class Mobile {
     return {
       "/m/health": guard(() => Response.json({ ok: true, protocol: PROTOCOL, machine: MACHINE, server: SERVER } satisfies Health)),
       "/m/ws": (req: Request, server: { upgrade(req: Request, o: { data: MobileSocketData }): boolean }) => {
-        // The token comes in the first frame; refuse browsers before upgrading.
-        if (req.headers.has("origin")) return fail(403, "requests from web pages are not accepted");
+        // The token comes in the first frame; refuse foreign hosts and web pages before upgrading.
+        const bad = refuseOrigin(req, this.hosts, true);
+        if (bad) return bad;
         if (server.upgrade(req, { data: { kind: "mobile", token: null, stops: new Map() } })) return undefined;
         return fail(426, "expected a WebSocket");
       },

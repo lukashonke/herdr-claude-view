@@ -45,6 +45,7 @@ export function serve(): string[] {
   const mobile = new Mobile();
   const { addresses, problems } = listenAddresses();
   for (const p of problems) console.error(`not listening: ${p}`);
+  mobile.listenOn(addresses, PORT);
   const websocket = {
     maxPayloadLength: 64 * 1024 * 1024,
     open(ws: Socket) {
@@ -114,6 +115,7 @@ export function serve(): string[] {
       console.error(`not listening on ${hostname}:`, err instanceof Error ? err.message : err);
     }
   }
+  mobile.listenOn(listening, PORT);
   return listening;
 }
 
