@@ -77,6 +77,9 @@
       --color-diff-add-fg: #1F6B33;
       --color-diff-del-bg: #FBEAEA;
       --color-diff-del-fg: #9B2C2C;
+      --color-git-ahead: #15803D;
+      --color-git-behind: #BE185D;
+      --color-avatar-fg: #FFFFFF;
       --color-backdrop: rgba(10, 10, 14, 0.32);
     }
     @variant dark {
@@ -128,6 +131,9 @@
       --color-diff-add-fg: #A8DCB6;
       --color-diff-del-bg: #2C1517;
       --color-diff-del-fg: #EEB0B0;
+      --color-git-ahead: #4ADE80;
+      --color-git-behind: #F28FB5;
+      --color-avatar-fg: #FFFFFF;
       --color-backdrop: rgba(0, 0, 0, 0.56);
     }
   }

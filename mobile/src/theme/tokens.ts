@@ -79,6 +79,12 @@ export interface Palette {
   "diff-del-bg": string;
   "diff-del-fg": string;
 
+  /** A space's git state in the agent list: commits ahead of and behind its upstream. */
+  "git-ahead": string;
+  "git-behind": string;
+  /** The letter on a space's colored avatar (spaceColors). */
+  "avatar-fg": string;
+
   /** Dimmed backdrop behind sheets and dialogs. */
   backdrop: string;
 }
@@ -138,6 +144,10 @@ const light: Palette = {
   "diff-del-bg": "#FBEAEA",
   "diff-del-fg": "#9B2C2C",
 
+  "git-ahead": "#15803D",
+  "git-behind": "#BE185D",
+  "avatar-fg": "#FFFFFF",
+
   backdrop: "rgba(10, 10, 14, 0.32)",
 };
 
@@ -196,10 +206,21 @@ const dark: Palette = {
   "diff-del-bg": "#2C1517",
   "diff-del-fg": "#EEB0B0",
 
+  "git-ahead": "#4ADE80",
+  "git-behind": "#F28FB5",
+  "avatar-fg": "#FFFFFF",
+
   backdrop: "rgba(0, 0, 0, 0.56)",
 };
 
 export const palettes: Readonly<Record<Appearance, Palette>> = { light, dark };
+
+/**
+ * The six space avatar colors, the same in both themes (a space keeps its color everywhere, like
+ * on the desktop). The bridge sends each space's color; the app picks from these only for a space
+ * it knows by name alone. The avatar's letter is white on all six.
+ */
+export const spaceColors: readonly string[] = ["#22A99A", "#E3814F", "#5B8DEF", "#8B7CF6", "#3FAE6A", "#D9649A"];
 
 // ------------------------------------------------------------------ type
 

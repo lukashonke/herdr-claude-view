@@ -52,6 +52,8 @@ describe("contrast", () => {
     ["idle-text", "idle-soft", 4.5],
     ["bubble-fg", "bubble", 7],
     ["code-fg", "code-bg", 7],
+    ["git-ahead", "screen", 4.5],
+    ["git-behind", "screen", 4.5],
   ];
   for (const appearance of ["light", "dark"] as Appearance[]) {
     for (const [fg, bg, min] of pairs) {
