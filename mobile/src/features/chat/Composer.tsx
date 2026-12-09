@@ -133,7 +133,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   return (
     <View className="border-t border-border bg-screen px-3 pb-2 pt-2">
       <View className="w-full gap-2 self-center" style={{ maxWidth: BOTTOM_WIDTH }}>
-        {!!draft && !closed && <DraftNotice terminal={terminal} draft={draft} gate={gate} />}
+        {!!draft && !closed && <DraftNotice terminal={terminal} draft={draft} />}
         {!!note && (
           <View className="min-h-8 flex-row items-center gap-2 px-1">
             <Icon icon={error ? Icons.AlertCircle : Icons.Info} size={14} tone={error ? "error-text" : "fg-muted"} />
@@ -225,18 +225,25 @@ function SendButton({ working, sending, enabled, onPress }: { working: boolean; 
   );
 }
 
+const SUGGESTION_MS = 3500;
+
 /** Quotes the text in Claude's input box, says a send clears it first, and offers to clear it now. */
-function DraftNotice({ terminal, draft, gate }: { terminal: string; draft: string; gate: Gate | null }) {
+function DraftNotice({ terminal, draft }: { terminal: string; draft: string }) {
   const connection = useConnection();
   const [clearing, setClearing] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   // A clear that succeeded but left the text: it is Claude's grey suggestion, which an empty box
-  // shows. Known once a gate newer than the clear still has it.
-  const [cleared, setCleared] = useState<{ text: string; gate: Gate | null } | null>(null);
-  const latestGate = useRef(gate);
-  latestGate.current = gate;
+  // shows. The bridge reports a changed box within a meta tick (2 s) or so; text still there
+  // after SUGGESTION_MS is taken for the suggestion.
+  const [cleared, setCleared] = useState<string | null>(null);
+  const [stayed, setStayed] = useState<string | null>(null);
+  useEffect(() => {
+    if (cleared === null) return;
+    const t = setTimeout(() => setStayed(cleared), SUGGESTION_MS);
+    return () => clearTimeout(t);
+  }, [cleared]);
   const inflight = useRef(false);
-  const suggestion = !!cleared && cleared.text === draft && cleared.gate !== gate;
+  const suggestion = stayed === draft;
 
   const clear = async () => {
     if (!connection || inflight.current) return;
@@ -247,7 +254,8 @@ function DraftNotice({ terminal, draft, gate }: { terminal: string; draft: strin
       const r = await connection.clearDraft(terminal);
       if (r.ok) {
         haptic("success");
-        setCleared({ text: draft, gate: latestGate.current });
+        setStayed(null);
+        setCleared(draft);
       } else {
         setFailed(r.reason);
         haptic("warning");
