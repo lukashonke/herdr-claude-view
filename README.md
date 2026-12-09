@@ -99,22 +99,31 @@ The server listens on `127.0.0.1` only. To reach it from the phone over Tailscal
 extra addresses:
 
 ```sh
-HERDR_CLAUDE_VIEW_LISTEN=tailscale herdr-claude-view serve   # or: 100.64.0.7,::1
+HERDR_CLAUDE_VIEW_LISTEN=tailscale herdr-claude-view serve   # or: 100.101.102.103,::1
 herdr-claude-view pair            # QR code and herdrchat://pair link for the app
 herdr-claude-view pair --rotate   # a new token: every paired phone must pair again
 ```
 
 `tailscale` stands for this machine's Tailscale IPv4. Only `/m/` is served on the extra addresses;
-the page and `/api/` stay on `127.0.0.1`. The server never listens on `0.0.0.0` unless you name it.
-`pair` makes the token on first use. Its link carries the server's address (the first extra
-address, or `--url http://host:port`), the token, and the machine's name.
+any other path there is 404, and the page and `/api/` stay on `127.0.0.1`. Extra addresses must be
+IP addresses on loopback or in Tailscale's ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`). Any
+other address (a LAN) needs `HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1`, since everyone on that network
+could then reach the port. `0.0.0.0` and `::` are always refused, and a wrong setting stops the
+server with a message rather than being skipped.
+`pair` makes the token on first use (two runs at once agree on it). Its link carries the server's
+address (the Tailscale one first, never a wildcard; or `--url http://host:port`), the token, and
+the machine's name.
 
 ### Security model
 
 - **One token.** 32 random bytes in `$HERDR_CLAUDE_VIEW_STATE/mobile-token` (mode 0600). Every
   `/m/` request carries it as `Authorization: Bearer <token>`; the WebSocket sends it in its first
-  frame and is closed if that doesn't arrive within 5 s. It is compared in constant time. A running
-  server sees a rotated token within 5 s and closes the sockets opened with the old one.
+  frame. It is compared in constant time. A running server sees a rotated token within 5 s and
+  closes the sockets opened with the old one (code 4001).
+- **Little to hold before auth.** A socket that sends no auth frame within 5 s is closed (code
+  4002). Frames are at most 64 KiB, cut off by Bun before they are buffered. At most 16 sockets
+  wait for auth (a new one closes the oldest) and 16 are authenticated (code 4003). A phone
+  watches at most 8 sessions, and the bridge follows at most 32 at once.
 - **Only our own addresses.** Every `/m/` request's `Host` must be an address the server listens
   on, with its port, or `localhost:<port>`. A page that rebinds its domain name to this machine
   still sends its own name, so it gets 421. The Android emulator reaches a development bridge
@@ -122,14 +131,29 @@ address, or `--url http://host:port`), the token, and the machine's name.
 - **No browsers.** `/m/` HTTP requests with any `Origin` header are refused (browsers send one, the
   app's fetch doesn't). The WebSocket upgrade accepts no `Origin` or exactly `http://<Host>`,
   which React Native's WebSocket always sends; any other is refused.
-- **Writes stay narrow.** Interrupt, answer and seen only go to live terminals that run a coding
-  agent; send, keys and the screen work for any live terminal, for the app's Screen view. Sending
+- **Writes stay narrow.** Everything goes to live terminals on this machine only: a name that
+  herdr resolves to another machine's terminal is refused, and those never show in the inbox.
+  Every `hc` call puts `--` before the terminal and the text, and a terminal id can't start with
+  `-`, so a text such as `-h` is typed, never read as an option. Interrupt, answer and seen only
+  go to terminals that run a coding agent; send, keys and the screen work for any live terminal,
+  for the app's Screen view. Sending
   to Claude Code uses the same gate as the desktop view. Sending to anything else (codex, other
   agents, a shell) relies on herdr's own guards: `hc send` waits for the person's unsent draft
   there (up to 60 s) and refuses a program that reports itself blocked. Keys are limited to a
-  fixed list (`KeyName`). An answer is
-  pressed only if the same dialog, with the same command and options, is still on the screen.
-  Interrupt works only while the agent is working. Every write is logged to the server log with
+  fixed list (`KeyName`). Interrupt works only while the agent is working.
+- **One answer per dialog.** An option id is the option's number and 64 bits of SHA-256 over the
+  dialog (its kind, question, the command or plan, every option) and the blocked state it was
+  read in (herdr's `status_ms` and `turn`). An answer re-reads the screen and presses the digit
+  only if Claude is still blocked, the dialog parses to the same id, and nothing was answered in
+  that blocked state yet. A double tap or a retry gets 409, also when the next dialog looks the
+  same. A dialog whose top (or the plan's frame) scrolled off the screen isn't read at all: what
+  would be approved can't be shown, and the app shows the screen instead. **One race remains:**
+  the person can answer on the computer between the bridge's read and herdr's key press (`hc keys`
+  waits for about 3 s of quiet first). The digit then lands in whatever is on the screen: as a
+  stray character in Claude's input box, or as a choice in a dialog that opened meanwhile.
+- **Errors don't stop the server.** A transcript that vanishes or can't be read mid-read gives
+  nothing rather than an exception; timer and promise callbacks log their errors, and the process
+  logs any uncaught error and keeps serving the page and the phone. Every write is logged to the server log with
   time, terminal, action and outcome, but never the text.
 - **Write allowlist for development.** With `HERDR_CLAUDE_VIEW_WRITE_ALLOW=t7,my-test` (addresses
   or names), every write to any other terminal is refused.
@@ -140,10 +164,14 @@ address, or `--url http://host:port`), the token, and the machine's name.
   stopped a minute after the last phone leaves). Bursts are sent at most every 250 ms. `unread`
   is Herdr's own rule: the terminal's `turn` is above its `herdr.seen` label, and it isn't
   working. `pinned` is the `herdr.pinned` label. Titles and previews come from the end of the
-  transcript (the last 1 MB at first, then only what was appended).
+  transcript (the last 1 MB at first, then only what was appended; never more than 1 MB at once).
 - **Sessions.** The same resolution as the desktop view, in every Claude config folder (`~/.claude`,
   each `~/.claude-*`, and the process's own `$CLAUDE_CONFIG_DIR`). A watched session is kept in
   memory, once for all phones, and paged backwards by turns. A turn starts at a prompt or a command.
+  A long transcript is read in 4 MB slices, at most 40 ms per 400 ms tick, so the server keeps
+  answering while it loads; watchers get the session once it has been read to its end. The config
+  folder of a running Claude comes from its environment (`ps eww`, after the command line), cached
+  per pid and process start time.
 - **Dialogs.** When the agent is blocked, the screen is read and turned into a `Prompt` only for
   dialogs known for sure: a permission request ("Do you want to …?"), one single-choice question
   from AskUserQuestion, and plan approval. Options that open a text field ("Type something else",
@@ -155,7 +183,8 @@ address, or `--url http://host:port`), the token, and the machine's name.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HERDR_CLAUDE_VIEW_PORT` | `7841` | Port on every address. |
-| `HERDR_CLAUDE_VIEW_LISTEN` | (none) | Extra addresses for `/m/`, comma-separated; `tailscale` for the Tailscale IPv4. |
+| `HERDR_CLAUDE_VIEW_LISTEN` | (none) | Extra addresses for `/m/`, comma-separated IPs on loopback or Tailscale; `tailscale` for the Tailscale IPv4. |
+| `HERDR_CLAUDE_VIEW_LISTEN_INSECURE` | (none) | `1` also allows other IP addresses (a LAN). Never `0.0.0.0` or `::`. |
 | `HERDR_CLAUDE_VIEW_STATE` | `~/.local/state/herdr-claude-view` | Hook mappings, the token, the server log. |
 | `HERDR_CLAUDE_VIEW_WRITE_ALLOW` | (none) | Only these terminals (addresses or names) accept writes. |
 
@@ -169,7 +198,8 @@ HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun scripts/mobile-smoke.ts --url http://12
 ```
 
 `scripts/mobile-smoke.ts` is a scripted phone: it prints the inbox, watches a session and pages
-its history back to the start. It only reads. `--origin` makes its WebSocket send the Origin that
+its history back to the start. It only reads. It takes the token from `$HERDR_CLAUDE_VIEW_TOKEN`
+or the state folder, never from the command line. `--origin` makes its WebSocket send the Origin that
 React Native's does (`--origin <value>` sends any other, to see it refused). To resolve sessions started before the hook wrote
 into the development state folder, link its `terminals` folder to the real one.
 
