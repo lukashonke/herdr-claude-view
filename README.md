@@ -95,7 +95,7 @@ session as display blocks with history paging, the agent's blocked dialog as but
 send a message, interrupt, press keys, answer the dialog, mark seen.
 
 <p>
-  <img src="docs/screenshots/mobile/light-inbox.png" width="200" alt="The inbox: agents that need you first, with their helpers nested">
+  <img src="docs/screenshots/mobile/light-inbox.png" width="200" alt="The agent list grouped by space like the desktop sidebar, with a Default / Personal switch">
   <img src="docs/screenshots/mobile/light-blocked-card.png" width="200" alt="A chat with a permission dialog answered from the phone">
   <img src="docs/screenshots/mobile/dark-tool-diff.png" width="200" alt="An opened edit showing its diff, in dark mode">
   <img src="docs/screenshots/mobile/light-screen.png" width="200" alt="The Screen view: the terminal's own screen with keys">

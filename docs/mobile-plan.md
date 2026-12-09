@@ -111,10 +111,19 @@ Stack (confirm current versions with Context7; these follow what T3 ships)
 Screens
 1. **Pair** (first run, and Settings → Machines): scan the QR, or paste the link. Stores URL +
    token per machine in secure storage. Shows connection state and errors plainly.
-2. **Inbox**: agents grouped *Needs you* (blocked, error) / *Done* (unread done) / *Working* /
-   *Idle*, like the official app. Row: program icon, title, space · tab, status line or preview,
-   relative time, unread dot. Helper agents nest under their parent. Swipe to mark read; pull to
-   refresh; search. A connection banner when offline, with automatic reconnect (backoff, and at
+2. **Inbox**: by default grouped by space, like the desktop sidebar (`sidebar` frame): a header
+   per space with its colored letter avatar, name, `repo · branch` and ahead/behind, and a count
+   or "high/low priority"; two-line agent rows under it (state dot, title, status or preview,
+   time, unread dot). Worktree spaces sit under their checkout. A Default / Personal switch under
+   the header follows the desktop's workspace; an amber dot marks the other one when an agent
+   there needs you. **List options** (sliders button): match the Mac's sidebar (its order and
+   priority styling, and its workspace) or not; workspace Default / Personal / Both; group by
+   Space / *State* (*Needs you* / *Done* / *Working* / *Idle*, the space avatar in place of the
+   program icon) / None; sort by Priority or Recent; density; and toggles for avatars, git,
+   previews, nested helpers, idle agents, low-priority spaces and a read-only Hibernated row.
+   Without a sidebar (an older bridge) the list groups by space name with a color from the name.
+   Helper agents nest under their parent. Swipe to mark read; pull to refresh; search (across
+   both workspaces). A connection banner when offline, with automatic reconnect (backoff, and at
    once when the app comes to the foreground).
 3. **Chat**: the session as turns.
    - User prompt: bubble. Assistant text: full-width markdown.

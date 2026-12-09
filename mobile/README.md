@@ -134,7 +134,7 @@ src/app/                  routes (expo-router), thin: each file renders a featur
   (main)/_layout.tsx      redirects to /pair when nothing is paired; wide list + detail layout
   (main)/index.tsx        Inbox          (main)/t/[terminal]/index.tsx   Chat
   (main)/t/[terminal]/screen.tsx Screen  pair.tsx, settings.tsx
-src/features/             screens: pair, settings (done); inbox, chat, screen (placeholders)
+src/features/             screens: pair, settings, inbox, chat, screen
 src/ui/                   design system primitives, see DESIGN.md
 src/theme/                tokens.ts (source of truth), generated CSS, appearance hooks
 src/client/               Connection interface, BridgeConnection, reconnect state machine,
@@ -159,6 +159,28 @@ bridge refuses the token (a `denied` frame or close code 4001), it stops and off
 
 Paired machines live in expo-secure-store. Each token is stored under its own key. Appearance
 settings are kept in AsyncStorage.
+
+## The agent list
+
+The inbox mirrors the desktop sidebar. The bridge sends it as a `sidebar` frame (spaces in the
+desktop's order with color, workspace, priority and git; hibernated spaces; the current
+workspace), which lands in `sidebarStore`. All list logic is pure and tested in
+`src/features/inbox/`: `spaces.ts` resolves agents to spaces and decides the shown workspace,
+`model.ts` builds the rows (`buildInbox`), and `options.ts` holds the List options and reads
+saved ones of any older shape. `prefs.ts` persists them.
+
+- **Group by space** (default): the desktop's order with Match on, lowered spaces dimmed in
+  place and high ones tinted; with Match off, the space with the most urgent agent first. Spaces
+  the sidebar doesn't know follow, then agents in no space.
+- **Group by state**: *Needs you*, *Done*, *Working*, *Idle*. **None**: one list.
+- **Sort Priority**: pinned, then urgency, then (Match on) the space's priority, then newest.
+  **Recent**: pinned, then newest.
+- **Workspace**: with Match on the list follows the Mac's workspace; a pick on the phone holds
+  until the Mac switches. Search always looks at both.
+- **No sidebar** (older bridge, or Herdr's state unreadable): spaces by name, a color from the
+  name, no workspaces.
+
+Screenshots: `docs/screenshots/mobile/{light,dark}-inbox.png` and `{light,dark}-list-options.png`.
 
 ## Where the next work goes
 
