@@ -194,6 +194,25 @@ the machine's name.
   is Herdr's own rule: the terminal's `turn` is above its `herdr.seen` label, and it isn't
   working. `pinned` is the `herdr.pinned` label. Titles and previews come from the end of the
   transcript (the last 1 MB at first, then only what was appended; never more than 1 MB at once).
+- **The desktop sidebar.** The phone groups its agents the way the Herdr app's sidebar does, and
+  the bridge only reads; it never writes the app's files.
+  - **Data.** The app's spaces, in the sidebar's order, come from `herdr-app ls` (this machine's
+    only). Workspaces (Default and Personal), colors, priorities and hibernated spaces come from
+    `$HERDR_APP_HOME/shared.json` (default `~/.config/herdr-app`), read by the same rules as the
+    sidebar mod `honke-spaces`:
+    - A color name becomes the hex color the mod draws.
+    - A priority for today is 0 after its `until`.
+    - The Personal switch shows only when a space really is in it.
+  - **Space of each agent.** Taken from `herdr-app ls`, else the terminal's `herdr.space` label.
+  - **Git.** Read from where a space's first terminal is. It runs
+    `git --no-optional-locks status --porcelain=v2 --branch`, with a 3 s timeout and at most two at
+    once. It runs again only when its answer could have changed: a new place, a space that moved,
+    an agent in it that stopped working, or once a minute.
+  - **Updates.** The rest is read every 3 s and on herdr events, only while a phone is connected.
+    A `sidebar` frame goes out after the first `agents` frame and again only when something
+    changed.
+  - **Failures.** A Herdr app that isn't running or hangs, or a shared.json that is missing,
+    broken or over 8 MB, gives `sidebar: null`; the frame comes back once the state can be read.
 - **Sessions.** The same resolution as the desktop view, in every Claude config folder (`~/.claude`,
   each `~/.claude-*`, and the process's own `$CLAUDE_CONFIG_DIR`). A watched session is kept in
   memory, once for all phones, and paged backwards by turns. A turn starts at a prompt or a command.
@@ -215,6 +234,7 @@ the machine's name.
 | `HERDR_CLAUDE_VIEW_LISTEN` | the saved `listen` setting | Extra addresses for `/m/`, comma-separated IPs on loopback or Tailscale; `tailscale` for the Tailscale IPv4. |
 | `HERDR_CLAUDE_VIEW_LISTEN_INSECURE` | (none) | `1` also allows other IP addresses (a LAN). Never `0.0.0.0` or `::`. |
 | `HERDR_CLAUDE_VIEW_STATE` | `~/.local/state/herdr-claude-view` | Hook mappings, the token, the server log. |
+| `HERDR_APP_HOME` | `~/.config/herdr-app` | Where the Herdr app keeps shared.json (read for the phone's sidebar). |
 | `HERDR_CLAUDE_VIEW_WRITE_ALLOW` | (none) | Only these terminals (addresses or names) accept writes. |
 
 A development bridge, beside the real server, that can only write to one throwaway terminal:
@@ -226,8 +246,8 @@ HERDR_CLAUDE_VIEW_PORT=7842 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts 
 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun scripts/mobile-smoke.ts --url http://127.0.0.1:7842
 ```
 
-`scripts/mobile-smoke.ts` is a scripted phone: it prints the inbox, watches a session and pages
-its history back to the start. It only reads. It takes the token from `$HERDR_CLAUDE_VIEW_TOKEN`
+`scripts/mobile-smoke.ts` is a scripted phone: it prints the inbox and the desktop sidebar,
+watches a session and pages its history back to the start. It only reads. It takes the token from `$HERDR_CLAUDE_VIEW_TOKEN`
 or the state folder, never from the command line. `--origin` makes its WebSocket send the Origin that
 React Native's does (`--origin <value>` sends any other, to see it refused). To resolve sessions started before the hook wrote
 into the development state folder, link its `terminals` folder to the real one.

@@ -1,5 +1,5 @@
 // A scripted phone: connects to a bridge's /m/ws, authenticates, prints the inbox, watches one
-// terminal and pages its history back to the start. Read-only.
+// terminal and pages its history back to the start, and prints the desktop sidebar. Read-only.
 //
 //   bun scripts/mobile-smoke.ts [--url http://127.0.0.1:7842] [--watch <terminal>] [--turns 3] [--origin [<origin>]]
 //
@@ -12,7 +12,7 @@
 import { readFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
-import type { AgentSummary, Op, OpsPage, ServerFrame } from "../src/protocol.ts";
+import type { AgentSummary, Op, OpsPage, ServerFrame, Sidebar } from "../src/protocol.ts";
 
 const arg = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -44,12 +44,28 @@ function printAgents(agents: AgentSummary[]) {
     );
 }
 
+function printSidebar(s: Sidebar | null) {
+  if (!s) return console.log("\n== sidebar: null (the Herdr app's state can't be read)");
+  console.log(`\n== sidebar: ${s.spaces.length} spaces, ${s.hibernated.length} hibernated, showing ${s.current}${s.workspaces ? "" : " (no Personal workspace)"}`);
+  for (const w of s.spaces) {
+    const n = agents.filter((a) => a.spaceId === w.id).length;
+    const git = w.git ? `${w.git.branch}${w.git.ahead ? ` ↑${w.git.ahead}` : ""}${w.git.behind ? ` ↓${w.git.behind}` : ""}` : "";
+    console.log(`  ${w.workspace === "personal" ? "P" : "D"} ${w.color} ${String(w.priority).padStart(2)} ${short(w.name, 24).padEnd(24)} ${String(n).padStart(2)} agents  ${short(git, 40)}`);
+  }
+  for (const h of s.hibernated.slice(0, 5)) console.log(`  ${h.workspace === "personal" ? "P" : "D"} ${h.color}  z ${short(h.name, 24).padEnd(24)} ${age(h.at).padStart(5)}  ${short(h.reason, 40)}`);
+  if (s.hibernated.length > 5) console.log(`  … ${s.hibernated.length - 5} more hibernated`);
+  const lost = agents.filter((a) => !a.spaceId || !s.spaces.some((w) => w.id === a.spaceId));
+  if (lost.length) console.log(`  ${lost.length} agents in no open space: ${lost.map((a) => a.terminal).join(" ")}`);
+}
+
 // Bun's WebSocket takes headers as an extension; React Native's sets Origin on its own.
 const ws = new WebSocket(`${url.replace(/^http/, "ws")}/m/ws`, (origin ? { headers: { origin } } : undefined) as any);
 if (origin) console.log(`Origin: ${origin}`);
 let watched: string | undefined = arg("watch");
 let gotAgents = false;
 let done = false;
+let agents: AgentSummary[] = [];
+let gotSidebar = false;
 
 ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token, client: { name: "mobile-smoke", version: "0" } }));
 ws.onclose = (e) => {
@@ -66,12 +82,16 @@ ws.onmessage = async (e) => {
     case "agents": {
       if (gotAgents) return console.log(`(agents update: ${f.agents.length})`);
       gotAgents = true;
+      agents = f.agents;
       printAgents(f.agents);
       watched ??= f.agents.find((a) => a.chat)?.terminal;
       if (!watched) return finish("no chat-capable agent to watch");
       console.log(`\n== watching ${watched} (last ${turns} turns)`);
       return ws.send(JSON.stringify({ type: "watch", terminal: watched, turns }));
     }
+    case "sidebar":
+      gotSidebar = true;
+      return printSidebar(f.sidebar);
     case "session":
       return console.log(`session ${f.sessionId} cwd=${f.cwd}${f.guess ? " (guessed)" : ""}`);
     case "meta":
@@ -111,7 +131,10 @@ async function pageBack(cursor: string | null) {
   setTimeout(() => finish("ok"), 1500); // let a meta frame or two arrive
 }
 
-function finish(why: string) {
+async function finish(why: string) {
+  // The sidebar frame follows the first agents frame once the Herdr app has been read.
+  for (let i = 0; i < 50 && !gotSidebar; i++) await Bun.sleep(100);
+  if (!gotSidebar) console.log("\nno sidebar frame within 5 s");
   console.log(`\n${why}`);
   done = true;
   ws.close();
