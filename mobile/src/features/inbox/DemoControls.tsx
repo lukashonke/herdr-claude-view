@@ -13,6 +13,8 @@ const ITEMS: { scenario: DemoScenario | "restore"; title: string; subtitle: stri
   { scenario: "slow-start", title: "Slow start", subtitle: "Skeleton rows for 6 s", icon: Icons.Loader },
   { scenario: "empty", title: "No agents", subtitle: "The empty inbox", icon: Icons.Inbox },
   { scenario: "crowd", title: "200 more agents", subtitle: "Check that scrolling stays smooth", icon: Icons.Plus },
+  { scenario: "switch-workspace", title: "Switch the Mac's workspace", subtitle: "Default ↔ Personal, as on the desktop", icon: Icons.ArrowLeftRight },
+  { scenario: "no-sidebar", title: "No sidebar from the Mac", subtitle: "As from an older bridge: spaces by name", icon: Icons.EyeOff },
   { scenario: "restore", title: "Start over", subtitle: "The demo as it was", icon: Icons.RefreshCw },
 ];
 

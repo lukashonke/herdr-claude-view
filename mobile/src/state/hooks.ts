@@ -3,11 +3,11 @@ import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 
 import type { ConnectionStatus } from "@/client/connection";
-import type { AgentSummary } from "@/client/protocol";
+import type { AgentSummary, Sidebar } from "@/client/protocol";
 import { useConnection } from "./connect";
 import { GraceWatch } from "./graceWatch";
 import { emptySession, type SessionState } from "./session";
-import { agentsStore, connectionStore, holdSession, markMetaStale, sessionsStore, type AgentsStore } from "./stores";
+import { agentsStore, connectionStore, holdSession, markMetaStale, sessionsStore, sidebarStore, type AgentsStore } from "./stores";
 
 export function useConnectionStatus(): ConnectionStatus {
   return useStore(connectionStore, (s) => s.status);
@@ -15,6 +15,10 @@ export function useConnectionStatus(): ConnectionStatus {
 
 export function useAgents(): AgentsStore {
   return useStore(agentsStore);
+}
+
+export function useSidebar(): Sidebar | null {
+  return useStore(sidebarStore, (s) => s.sidebar);
 }
 
 export function useAgent(terminal: string): AgentSummary | undefined {

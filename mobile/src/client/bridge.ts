@@ -265,6 +265,8 @@ export class BridgeConnection implements Connection {
         return;
       case "agents":
         return sink.agents(frame.agents);
+      case "sidebar":
+        return sink.sidebar(frame.sidebar);
       case "session":
         return sink.session(frame.terminal, { sessionId: frame.sessionId, cwd: frame.cwd, guess: frame.guess });
       case "ops":

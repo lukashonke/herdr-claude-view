@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { agentsStore, connectionStore, getSession, loadEarlier, resetLiveData, storeSink } from "@/state/stores";
+import { agentsStore, connectionStore, getSession, loadEarlier, resetLiveData, sidebarStore, storeSink } from "@/state/stores";
 import { DemoConnection } from "./demo";
 
 describe("DemoConnection", () => {
@@ -26,6 +26,26 @@ describe("DemoConnection", () => {
     expect(list.some((a) => a.unread)).toBe(true);
     expect(list.some((a) => a.pinned)).toBe(true);
     expect(list.some((a) => !a.chat)).toBe(true);
+  });
+
+  it("sends a desktop sidebar with both workspaces, every color and priority, and hibernated spaces", async () => {
+    demo.start();
+    await vi.advanceTimersByTimeAsync(400);
+    const sidebar = sidebarStore.getState().sidebar!;
+    expect(sidebar.workspaces).toBe(true);
+    expect(new Set(sidebar.spaces.map((s) => s.workspace))).toEqual(new Set(["default", "personal"]));
+    expect(new Set(sidebar.spaces.map((s) => s.priority))).toEqual(new Set([-2, -1, 0, 1]));
+    expect(new Set(sidebar.spaces.map((s) => s.color)).size).toBe(6);
+    expect(sidebar.spaces.some((s) => s.git && s.git.ahead > 0 && s.git.behind > 0)).toBe(true);
+    expect(sidebar.hibernated.length).toBeGreaterThanOrEqual(3);
+    // Every demo agent in a space points at a space the sidebar has.
+    const ids = new Set(sidebar.spaces.map((s) => s.id));
+    for (const a of agentsStore.getState().list) if (a.space) expect(ids.has(a.spaceId ?? "")).toBe(true);
+
+    demo.simulate("switch-workspace");
+    expect(sidebarStore.getState().sidebar?.current).toBe("personal");
+    demo.simulate("no-sidebar");
+    expect(sidebarStore.getState().sidebar).toBeNull();
   });
 
   it("sends the latest turns with a cursor, and pages back to the start", async () => {

@@ -115,6 +115,7 @@ function harness(fetchImpl: typeof fetch = () => Promise.reject(new Error("no ht
   const sink: ConnectionSink = {
     status: (s) => statuses.push(s),
     agents: (a) => agents.push(a),
+    sidebar: () => {},
     session: () => {},
     ops: () => {},
     meta: () => {},

@@ -10,6 +10,7 @@ import type {
   OpsPage,
   Screen,
   SessionMeta,
+  Sidebar,
 } from "./protocol";
 
 export type ConnectionStatus =
@@ -27,6 +28,8 @@ export type ConnectionStatus =
 export interface ConnectionSink {
   status(status: ConnectionStatus): void;
   agents(agents: AgentSummary[]): void;
+  /** The desktop sidebar's spaces and workspaces; null when the bridge can't read them. */
+  sidebar(sidebar: Sidebar | null): void;
   /** A watched terminal's session was found or replaced: drop what is held for it. */
   session(terminal: string, info: { sessionId: string; cwd: string; guess: boolean }): void;
   ops(terminal: string, frame: { reset: boolean; ops: Op[]; earlier?: string | null }): void;

@@ -2,7 +2,7 @@
 // Covers every agent state, helper nesting, unread and pinned rows, and sessions with long
 // markdown (tables, code), many tool calls (one failed), thinking, compaction, a slash command,
 // a blocked agent with a readable prompt and one without, and a live session (see liveLedger.ts).
-import type { AgentSummary, Prompt, Screen } from "../protocol";
+import type { AgentSummary, Prompt, Screen, Sidebar } from "../protocol";
 import { turn, type Turn } from "./build";
 
 export const DEMO_MACHINE = "demo-mac";
@@ -15,6 +15,7 @@ export function demoAgents(now: number): AgentSummary[] {
     program: "claude-code",
     chat: true,
     space: null,
+    spaceId: demoSpaceId(p.space),
     tab: null,
     cwd: null,
     kind: null,
@@ -160,9 +161,9 @@ export function demoAgents(now: number): AgentSummary[] {
       chat: false,
       title: "Refactor auth middleware",
       state: "idle",
-      space: "web",
+      space: "auth-refactor",
       tab: "auth",
-      cwd: "/Users/demo/web",
+      cwd: "/Users/demo/web-auth-refactor",
       since: now - 47 * MIN,
       preview: null,
     }),
@@ -225,6 +226,8 @@ export function crowdAgents(now: number, n: number): AgentSummary[] {
       chat: i % 5 !== 0,
       title: `${CROWD_TITLES[i % CROWD_TITLES.length]} #${i + 1}`,
       space: `space-${i % 12}`,
+      // Unknown to the sidebar: the list falls back to the space's name and a color from it.
+      spaceId: null,
       tab: `tab-${i % 7}`,
       cwd: `/Users/demo/crowd/${i}`,
       state,
@@ -237,6 +240,51 @@ export function crowdAgents(now: number, n: number): AgentSummary[] {
       preview: state === "working" ? null : "Finished the change and checked it with the tests.",
     };
   });
+}
+
+// ------------------------------------------------------------------ sidebar
+
+/** The demo sidebar's id for a space name. */
+export function demoSpaceId(space: string | null | undefined): string | null {
+  return space ? `sp-${space}` : null;
+}
+
+/**
+ * An invented desktop sidebar: two workspaces, all six avatar colors, every priority, git ahead
+ * and behind, a space without agents, a long space name and branch, and hibernated spaces.
+ */
+export function demoSidebar(now: number): Sidebar {
+  const space = (name: string, workspace: "default" | "personal", color: string, priority: -2 | -1 | 0 | 1, git: [string, number, number, string?] | null, worktreeOf: string | null = null) => ({
+    id: demoSpaceId(name)!,
+    name,
+    workspace,
+    color,
+    priority,
+    git: git && { branch: git[0], ahead: git[1], behind: git[2], repo: git[3] ?? null },
+    worktreeOf: worktreeOf && demoSpaceId(worktreeOf),
+  });
+  return {
+    spaces: [
+      space("docs", "default", "#8B7CF6", 1, ["ranking", 0, 0]),
+      space("shop", "default", "#E3814F", 0, ["main", 2, 0]),
+      space("billing", "default", "#22A99A", 0, ["ledger-v2", 2, 1]),
+      space("web", "default", "#3FAE6A", 0, ["fix/safari-e2e", 0, 3]),
+      space("auth-refactor", "default", "#3FAE6A", 0, ["auth-refactor", 1, 0], "web"),
+      space("release-train", "default", "#5B8DEF", 0, ["main", 0, 0]),
+      space("infra", "default", "#5B8DEF", -1, ["pg17", 0, 0]),
+      space("api", "default", "#D9649A", -2, null),
+      space("core", "personal", "#5B8DEF", 0, ["parser-bench", 1, 0, "parsekit"]),
+      space("data-platform-warehouse", "personal", "#D9649A", 0, ["investigate/nightly-export-duplicate-rows-after-dst", 12, 4]),
+    ],
+    hibernated: [
+      { id: "sp-onboarding", name: "onboarding", workspace: "default", color: "#E3814F", reason: "Waiting for the design review", at: now - 3 * 60 * MIN },
+      { id: "sp-mobile-push", name: "mobile-push", workspace: "default", color: "#22A99A", reason: "", at: now - 2 * 24 * 60 * MIN },
+      { id: "sp-garden", name: "garden-planner", workspace: "personal", color: "#3FAE6A", reason: "Back to it in spring", at: now - 9 * 24 * 60 * MIN },
+      { id: "sp-legacy-export", name: "legacy-export", workspace: "default", color: "#8B7CF6", reason: "Blocked on the vendor's new API keys", at: now - 30 * 24 * 60 * MIN },
+    ],
+    current: "default",
+    workspaces: true,
+  };
 }
 
 // ------------------------------------------------------------------ prompts

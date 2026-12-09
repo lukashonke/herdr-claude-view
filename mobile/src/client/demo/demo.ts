@@ -3,10 +3,10 @@
 // bridge: watch sends the latest turns with a history cursor, writes change agent state, and one
 // agent (t2) keeps working on a timer so live updates can be seen.
 import type { Connection, ConnectionSink } from "../connection";
-import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta } from "../protocol";
+import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta, Sidebar } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
 import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON, type DemoDraft } from "./chatDemo";
-import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions } from "./data";
+import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, demoSidebar } from "./data";
 import { ledgerTurn } from "./liveLedger";
 
 /** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
@@ -17,7 +17,7 @@ const LATENCY_MS = 180;
 const ANSWER_SETTLE_MS = 1500;
 
 /** What the hidden demo controls can stage, for screenshots of the inbox's states. */
-export type DemoScenario = "offline" | "denied" | "empty" | "crowd" | "slow-start";
+export type DemoScenario = "offline" | "denied" | "empty" | "crowd" | "slow-start" | "switch-workspace" | "no-sidebar";
 
 interface DemoSession {
   turns: Turn[];
@@ -27,6 +27,8 @@ interface DemoSession {
 export class DemoConnection implements Connection {
   readonly kind = "demo" as const;
   private agents: AgentSummary[] = [];
+  /** The invented desktop sidebar; null as from a bridge that can't read the Herdr app's state. */
+  private sidebar: Sidebar | null = null;
   private sessions: Record<string, DemoSession> = {};
   private readonly watched = new Map<string, number>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
@@ -54,12 +56,14 @@ export class DemoConnection implements Connection {
     this.running = true;
     const now = Date.now();
     this.agents = [...demoAgents(now), ...chatDemoAgents(now)];
+    this.sidebar = demoSidebar(now);
     this.sessions = { ...demoSessions(now), ...chatDemoSessions(now) };
     this.drafts = new Map(Object.entries(CHAT_DRAFTS));
     this.sink.status({ kind: "connecting", attempt: 0 });
     this.later(this.startDelayMs, () => {
       this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
       this.emitAgents();
+      this.sink.sidebar(this.sidebar);
       for (const terminal of this.watched.keys()) this.sendSession(terminal);
       if (this.opts.liveUpdates !== false) this.live = setInterval(() => this.tick(), LIVE_STEP_MS);
     });
@@ -104,6 +108,15 @@ export class DemoConnection implements Connection {
         this.agents = [...demoAgents(now), ...crowdAgents(now, 200)];
         this.emitAgents();
         return;
+      case "switch-workspace":
+        // As when the owner switches workspaces on the Mac.
+        if (this.sidebar) this.sidebar = { ...this.sidebar, current: this.sidebar.current === "default" ? "personal" : "default" };
+        this.sink.sidebar(this.sidebar);
+        return;
+      case "no-sidebar":
+        this.sidebar = null;
+        this.sink.sidebar(null);
+        return;
       case "slow-start":
         this.stop();
         this.startDelayMs = 6000;
@@ -119,6 +132,7 @@ export class DemoConnection implements Connection {
     this.later(700, () => {
       this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
       this.emitAgents();
+      this.sink.sidebar(this.sidebar);
     });
   }
 

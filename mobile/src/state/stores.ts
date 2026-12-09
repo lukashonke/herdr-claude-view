@@ -4,7 +4,7 @@
 import { createStore } from "zustand/vanilla";
 
 import { RequestError, type ConnectionSink, type ConnectionStatus } from "@/client/connection";
-import type { AgentSummary } from "@/client/protocol";
+import type { AgentSummary, Sidebar } from "@/client/protocol";
 import {
   applyOps,
   emptySession,
@@ -58,6 +58,10 @@ function sameAgent(a: AgentSummary, b: AgentSummary): boolean {
   const ka = Object.keys(a) as (keyof AgentSummary)[];
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
 }
+
+/** The desktop sidebar. Null until the bridge sends one, and when it can't read it (the list then
+ *  groups agents by space name alone). */
+export const sidebarStore = createStore<{ sidebar: Sidebar | null }>(() => ({ sidebar: null }));
 
 /** Optimistic local change, e.g. unread -> false right after `seen`. The next frame overrides it. */
 export function patchAgent(terminal: string, patch: Partial<AgentSummary>) {
@@ -152,6 +156,7 @@ export async function loadEarlier(terminal: string, fetchPage: (before: string) 
 export function resetLiveData() {
   connectionStore.setState({ status: { kind: "idle" } });
   agentsStore.setState({ list: [], byTerminal: {}, received: false });
+  sidebarStore.setState({ sidebar: null });
   sessionsStore.setState({ byTerminal: {} });
   unheld = [];
 }
@@ -159,6 +164,7 @@ export function resetLiveData() {
 export const storeSink: ConnectionSink = {
   status: (status) => connectionStore.setState({ status }),
   agents: (list) => setAgents(list),
+  sidebar: (sidebar) => sidebarStore.setState({ sidebar }),
   session: (terminal, info) => updateSession(terminal, (s) => withInfo(s, info)),
   ops: (terminal, frame) => updateSession(terminal, (s) => applyOps(s, frame)),
   meta: (terminal, meta) => updateSession(terminal, (s) => withMeta(s, meta)),

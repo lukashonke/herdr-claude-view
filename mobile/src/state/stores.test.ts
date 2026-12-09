@@ -9,6 +9,7 @@ const agent = (terminal: string, patch: Partial<AgentSummary> = {}): AgentSummar
   chat: true,
   title: `Agent ${terminal}`,
   space: "demo",
+  spaceId: null,
   tab: "main",
   cwd: "/tmp/demo",
   state: "idle",

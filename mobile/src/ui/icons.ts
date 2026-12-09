@@ -2,6 +2,8 @@
 // icon into the bundle). Add icons here and use them through <Icon icon={Icons.X} />.
 import AlertCircle from "lucide-react-native/icons/circle-alert";
 import AlertTriangle from "lucide-react-native/icons/triangle-alert";
+import Archive from "lucide-react-native/icons/archive";
+import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
 import Check from "lucide-react-native/icons/check";
@@ -16,7 +18,9 @@ import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import CodeXml from "lucide-react-native/icons/code-xml";
 import Copy from "lucide-react-native/icons/copy";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
+import EyeOff from "lucide-react-native/icons/eye-off";
 import FlaskConical from "lucide-react-native/icons/flask-conical";
+import GitBranch from "lucide-react-native/icons/git-branch";
 import Folder from "lucide-react-native/icons/folder";
 import Inbox from "lucide-react-native/icons/inbox";
 import Info from "lucide-react-native/icons/info";
@@ -36,6 +40,7 @@ import Send from "lucide-react-native/icons/send";
 import Settings from "lucide-react-native/icons/settings";
 import Sparkle from "lucide-react-native/icons/sparkle";
 import Sparkles from "lucide-react-native/icons/sparkles";
+import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
 import Square from "lucide-react-native/icons/square";
 import Terminal from "lucide-react-native/icons/square-terminal";
 import Trash from "lucide-react-native/icons/trash-2";
@@ -46,7 +51,9 @@ import X from "lucide-react-native/icons/x";
 export const Icons = {
   AlertCircle,
   AlertTriangle,
+  Archive,
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   Check,
   CheckCheck,
@@ -60,8 +67,10 @@ export const Icons = {
   CodeXml,
   Copy,
   Ellipsis,
+  EyeOff,
   FlaskConical,
   Folder,
+  GitBranch,
   Inbox,
   Info,
   Laptop,
@@ -80,6 +89,7 @@ export const Icons = {
   Settings,
   Sparkle,
   Sparkles,
+  SlidersHorizontal,
   Square,
   Terminal,
   Trash,
