@@ -9,6 +9,9 @@ export interface Machine {
   /** Bridge base URL, e.g. http://100.76.1.2:7841 */
   url: string;
   addedAt: number;
+  /** When its current token was stored. Pairing again (after `pair --rotate`) moves it, which
+   *  rebuilds the connection. Absent on machines stored before it existed. */
+  pairedAt?: number;
 }
 
 export type Active = { kind: "demo" } | { kind: "machine"; id: string } | null;
@@ -51,9 +54,10 @@ export function getToken(id: string): Promise<string | null> {
 export async function saveMachine(input: { name: string; url: string; token: string }): Promise<Machine> {
   const { machines } = useMachines.getState();
   const existing = machines.find((m) => m.url === input.url);
+  const now = Date.now();
   const machine: Machine = existing
-    ? { ...existing, name: input.name }
-    : { id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: input.name, url: input.url, addedAt: Date.now() };
+    ? { ...existing, name: input.name, pairedAt: now }
+    : { id: `m${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: input.name, url: input.url, addedAt: now, pairedAt: now };
   const next = existing ? machines.map((m) => (m.id === machine.id ? machine : m)) : [...machines, machine];
   await SecureStore.setItemAsync(tokenKey(machine.id), input.token);
   await SecureStore.setItemAsync(LIST_KEY, JSON.stringify(next));

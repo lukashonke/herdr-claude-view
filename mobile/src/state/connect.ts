@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { BridgeConnection } from "@/client/bridge";
 import type { Connection } from "@/client/connection";
 import { DemoConnection } from "@/client/demo/demo";
+import { connectionKey } from "./connectionKey";
 import { getToken, useMachines, type Active } from "./machines";
 import { resetLiveData, storeSink } from "./stores";
 
@@ -59,8 +60,7 @@ export function getConnection(): Connection | null {
 /** Mount once at the root: follows the active machine and wakes the link on foreground/network. */
 export function useConnectionLifecycle() {
   const loaded = useMachines((s) => s.loaded);
-  const active = useMachines((s) => s.active);
-  const key = active === null ? "" : active.kind === "demo" ? "demo" : active.id;
+  const key = useMachines((s) => connectionKey(s.active, s.machines));
 
   useEffect(() => {
     if (!loaded) return;
