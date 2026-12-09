@@ -47,6 +47,9 @@ const KEYS: Key[] = [
   { label: "n", keys: ["n"], a11y: "n" },
   { label: "^C", keys: ["ctrl+c"], a11y: "Control C", danger: true },
 ];
+/** While a dialog waits, the option numbers come right after esc and enter, so a phone shows
+ *  them without scrolling the bar (the chat sends people here for dialogs it can't read). */
+const DIALOG_KEYS: Key[] = [...KEYS.slice(0, 2), ...KEYS.filter((k) => /^[123yn]$/.test(k.label)), ...KEYS.slice(2).filter((k) => !/^[123yn]$/.test(k.label))];
 
 /**
  * `primary`: this is the agent's main view (no chat), so on a phone it has the back button to the
@@ -217,7 +220,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
             className="grow-0"
             accessibilityLabel="Keys"
           >
-            {KEYS.map((k) => (
+            {(state === "blocked" ? DIALOG_KEYS : KEYS).map((k) => (
               <KeyCap key={k.label} k={k} onPress={() => press(k)} />
             ))}
           </ScrollView>
