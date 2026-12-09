@@ -4,6 +4,7 @@ import index from "../web/index.html";
 import { listenAddresses } from "./auth.ts";
 import { gate, MAX_MESSAGE, sendMessage } from "./input.ts";
 import { Mobile, type MobileSocketData } from "./mobile.ts";
+import { keepServing } from "./safe.ts";
 import { Transcript } from "./parse.ts";
 import { listTerminals, pickSession, terminalInfo, validTerminal, type Session, type TerminalInfo } from "./resolve.ts";
 import { Tail } from "./tail.ts";
@@ -42,6 +43,7 @@ function unauthorized(req: Request): Response | null {
 /** The desktop page and its API on 127.0.0.1; the phone's /m/ API there and on every extra address
  *  in $HERDR_CLAUDE_VIEW_LISTEN (src/auth.ts). Returns the addresses it listens on. */
 export function serve(): string[] {
+  keepServing();
   const mobile = new Mobile();
   const { addresses, problems } = listenAddresses();
   for (const p of problems) console.error(`not listening: ${p}`);

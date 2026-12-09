@@ -8,6 +8,7 @@ import { basename } from "path";
 import { hcEnv, hcOn, isLocal, json } from "./hc.ts";
 import type { AgentState, AgentSummary, BlockKind } from "./protocol.ts";
 import { pickSession, type Session, type TerminalInfo } from "./resolve.ts";
+import { safely } from "./safe.ts";
 
 const COALESCE = 250; // at most one inbox frame per this many ms
 const IDLE_STOP = 60_000; // stop following events this long after the last subscriber leaves
@@ -103,8 +104,18 @@ const WINDOW = 1024 * 1024; // first look: only the end of the file. Claude Code
 const peeks = new Map<string, PeekState>();
 
 /** The title and the start of the last reply of a transcript, cached by path, size and mtime; a
- *  grown file is read only from where the last read stopped. Null when the file isn't there. */
+ *  grown file is read only from where the last read stopped, and never more than WINDOW bytes at
+ *  once. Null when the file isn't there or can't be read. */
 export function peek(path: string): Peek | null {
+  try {
+    return readPeek(path);
+  } catch {
+    peeks.delete(path);
+    return null; // gone between the stat and the open, or unreadable
+  }
+}
+
+function readPeek(path: string): Peek | null {
   let st;
   try {
     st = statSync(path);
@@ -114,7 +125,9 @@ export function peek(path: string): Peek | null {
   }
   let p = peeks.get(path);
   if (p && p.size === st.size && p.mtime === st.mtimeMs) return p;
-  if (!p || st.size < p.offset) p = { title: "", preview: null, offset: Math.max(0, st.size - WINDOW), mtime: 0, size: 0, custom: "", ai: "" };
+  // New, rewritten, or far behind: look at the end only. Titles found before are kept.
+  if (!p || st.size < p.offset || st.size - p.offset > WINDOW)
+    p = { title: "", preview: null, offset: Math.max(0, st.size - WINDOW), mtime: 0, size: 0, custom: p?.custom ?? "", ai: p?.ai ?? "" };
   const fresh = p.offset > 0 && p.size === 0; // started mid-file: the first line is cut
   const buf = Buffer.alloc(st.size - p.offset);
   const fd = openSync(path, "r");
@@ -194,7 +207,7 @@ export class Inbox {
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
     this.start();
-    this.ready().then(() => this.listeners.has(fn) && fn(this.agents()));
+    this.ready().then(safely("inbox", () => this.listeners.has(fn) && fn(this.agents())));
     return () => {
       this.listeners.delete(fn);
       this.idle();
@@ -275,7 +288,7 @@ export class Inbox {
       again("ended");
     });
     // Titles and previews change without a herdr event (the transcript grows while working).
-    this.refreshTimer ??= setInterval(() => this.emit(), 5000);
+    this.refreshTimer ??= setInterval(safely("inbox", () => this.emit()), 5000);
   }
 
   private idle() {
@@ -325,8 +338,8 @@ export class Inbox {
     const t = this.terminals.get(address);
     switch (type) {
       case "status":
-        if (!t) return this.refetch(address);
-        if ((t.status?.app ?? null) !== (data.status?.app ?? null)) this.refetch(address); // a program started or ended: new foreground
+        if (!t) return void this.refetch(address);
+        if ((t.status?.app ?? null) !== (data.status?.app ?? null)) void this.refetch(address); // a program started or ended: new foreground
         t.status = data.status ?? null;
         t.status_ms = data.status_ms ?? t.status_ms;
         break;
@@ -352,7 +365,7 @@ export class Inbox {
       case "doc":
         return;
       default: // created, restarted and anything new: ask for the whole terminal
-        return this.refetch(address);
+        return void this.refetch(address);
     }
     this.changed(address);
   }
@@ -364,7 +377,16 @@ export class Inbox {
     for (const a of this.terminals.keys()) this.changed(a);
   }
 
+  /** Never rejects: it is started without waiting for it. */
   private async refetch(address: string) {
+    try {
+      await this.fetchOne(address);
+    } catch (err) {
+      console.error(`inbox ${address}:`, err);
+    }
+  }
+
+  private async fetchOne(address: string) {
     const t = json((await hcOn("get", address)).out) as HerdrTerminal | null;
     if (t?.address && t.state === "live") this.terminals.set(address, t);
     else this.terminals.delete(address);
@@ -372,7 +394,7 @@ export class Inbox {
   }
 
   private changed(address: string) {
-    for (const fn of this.changes) fn(address);
+    for (const fn of this.changes) safely("inbox", fn)(address);
     this.emit();
   }
 
@@ -380,7 +402,7 @@ export class Inbox {
   private emit() {
     if (this.emitTimer || !this.loaded) return;
     const wait = Math.max(0, this.lastEmit + COALESCE - Date.now());
-    this.emitTimer = setTimeout(() => {
+    this.emitTimer = setTimeout(safely("inbox", () => {
       this.emitTimer = null;
       this.lastEmit = Date.now();
       if (!this.listeners.size) return;
@@ -389,6 +411,6 @@ export class Inbox {
       if (s === this.lastJson) return;
       this.lastJson = s;
       for (const fn of this.listeners) fn(agents);
-    }, wait);
+    }), wait);
   }
 }

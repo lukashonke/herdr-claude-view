@@ -9,6 +9,7 @@ import { Transcript, type Op } from "./parse.ts";
 import { parsePrompt } from "./prompt.ts";
 import type { AgentState, Gate, OpsPage, ServerFrame, SessionMeta } from "./protocol.ts";
 import { pickSession, type Session } from "./resolve.ts";
+import { safely } from "./safe.ts";
 import { Tail } from "./tail.ts";
 
 const TICK = 400; // how often the transcript is checked for new lines
@@ -106,20 +107,16 @@ export class SessionFeed {
   private wake() {
     if (this.lingerTimer) clearTimeout(this.lingerTimer), (this.lingerTimer = null);
     if (this.timers.length) return;
-    const safe = (f: () => unknown) => () => {
-      try {
-        f();
-      } catch (err) {
-        console.error(`session ${this.terminal}:`, err);
-      }
-    };
-    this.timers = [setInterval(safe(() => this.tick()), TICK), setInterval(safe(() => this.refreshMeta()), META_TICK)];
+    const what = `session ${this.terminal}`;
+    this.timers = [setInterval(safely(what, () => this.tick()), TICK), setInterval(safely(what, () => this.refreshMeta()), META_TICK)];
     // A herdr event for this terminal (it got blocked, finished…) updates the meta at once.
-    this.offChange = this.inbox.onChange((a) => a === this.terminal && this.refreshMeta());
-    this.inbox.ready().then(() => {
-      this.tick();
-      this.refreshMeta();
-    });
+    this.offChange = this.inbox.onChange(safely(what, (a: string) => a === this.terminal && this.refreshMeta()));
+    this.inbox.ready().then(
+      safely(what, () => {
+        this.tick();
+        return this.refreshMeta();
+      }),
+    );
   }
 
   private sleep() {
