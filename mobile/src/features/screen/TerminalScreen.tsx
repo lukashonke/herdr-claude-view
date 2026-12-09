@@ -225,6 +225,13 @@ function MessageField({ terminal }: { terminal: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The bridge holds a send while the person has an unsent draft in that terminal (up to a minute).
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return setSlow(false);
+    const t = setTimeout(() => setSlow(true), 3000);
+    return () => clearTimeout(t);
+  }, [busy]);
   const send = async () => {
     if (!connection || !text.trim() || busy) return;
     setBusy(true);
@@ -248,10 +255,13 @@ function MessageField({ terminal }: { terminal: string }) {
   const can = !!text.trim() && !busy && !!connection;
   return (
     <View className="gap-1 px-3 pb-2 pt-1.5">
-      {!!error && (
-        <Text variant="label" tone="error" numberOfLines={2} className="px-1">
-          {error}
-        </Text>
+      {(!!error || slow) && (
+        <View className="min-h-7 flex-row items-center gap-2 px-1" accessibilityLiveRegion="polite">
+          <Icon icon={error ? Icons.AlertCircle : Icons.Info} size={14} tone={error ? "error-text" : "fg-muted"} />
+          <Text variant="label" tone={error ? "error" : "muted"} numberOfLines={3} className="flex-1">
+            {error ?? "Waiting until the terminal is free to type into…"}
+          </Text>
+        </View>
       )}
       <View className="min-h-11 flex-row items-center rounded-[22px] border border-border bg-surface-2 pl-4 pr-1">
         <TextInput
