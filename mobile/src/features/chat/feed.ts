@@ -66,6 +66,8 @@ export type FeedEntry =
       nested: boolean;
       last: boolean;
       live: boolean;
+      /** No result yet in a live turn: it reads in the progressive ("Writing totals.ts…"). */
+      running: boolean;
     }
   | { type: "thought"; id: string; block: ThinkingBlock; open: boolean; nested: boolean; last: boolean; live: boolean }
   | { type: "agent"; id: string; block: ToolBlock; result: ToolResult | undefined; open: boolean; live: boolean }
@@ -186,7 +188,7 @@ function pushWork(out: FeedEntry[], blocks: readonly Block[], input: FeedInput, 
     while (e < blocks.length && isWork(blocks[e]!)) e++;
     const run = blocks.slice(k, e) as (ToolBlock | ThinkingBlock)[];
     const runLive = liveAt(e - 1);
-    if (run.length === 1) pushMember(out, run[0]!, input, false, false, runLive);
+    if (run.length === 1) pushMember(out, run[0]!, input, false, false, runLive, live);
     else {
       const tools = run.filter((m): m is ToolBlock => m.kind === "tool");
       const thoughts = run.filter((m): m is ThinkingBlock => m.kind === "thinking");
@@ -195,7 +197,7 @@ function pushWork(out: FeedEntry[], blocks: readonly Block[], input: FeedInput, 
       out.push({
         type: "group",
         id,
-        summary: groupSummary(tools, thoughts, input.cwd),
+        summary: groupSummary(tools, thoughts, input.cwd, (t) => live && !results[t.id]),
         kind: dominantKind(tools),
         count: tools.length,
         failed: tools.filter((t) => results[t.id]?.isError).length,
@@ -206,17 +208,19 @@ function pushWork(out: FeedEntry[], blocks: readonly Block[], input: FeedInput, 
       if (isOpen) {
         // Thoughts without text have nothing to open; the summary already counts them.
         const shown = run.filter((m) => m.kind === "tool" || m.text);
-        shown.forEach((m, i) => pushMember(out, m, input, true, i === shown.length - 1, runLive && i === shown.length - 1));
+        shown.forEach((m, i) => pushMember(out, m, input, true, i === shown.length - 1, runLive && i === shown.length - 1, live));
       }
     }
     k = e;
   }
 }
 
-function pushMember(out: FeedEntry[], m: ToolBlock | ThinkingBlock, input: FeedInput, nested: boolean, last: boolean, live: boolean) {
+/** `live`: the newest work of a live turn (it shimmers); `turnLive`: the turn is still going. */
+function pushMember(out: FeedEntry[], m: ToolBlock | ThinkingBlock, input: FeedInput, nested: boolean, last: boolean, live: boolean, turnLive: boolean) {
   if (m.kind === "tool") {
     const id = `tool:${m.id}`;
-    out.push({ type: "tool", id, block: m, result: input.results[m.id], open: input.open.has(id), nested, last, live });
+    const result = input.results[m.id];
+    out.push({ type: "tool", id, block: m, result, open: input.open.has(id), nested, last, live, running: turnLive && !result });
   } else {
     const id = `thought:${m.id}`;
     out.push({ type: "thought", id, block: m, open: input.open.has(id), nested, last, live });

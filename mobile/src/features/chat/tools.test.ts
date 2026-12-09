@@ -21,6 +21,27 @@ describe("tool titles", () => {
   });
 });
 
+describe("calls still running", () => {
+  it("read in the progressive and end in an ellipsis", () => {
+    expect(toolTitle(tool("Write", { file_path: `${CWD}/src/totals.ts` }), CWD, true)).toBe("Writing totals.ts…");
+    expect(toolTitle(tool("Bash", { command: "npm test" }), CWD, true)).toBe("Running npm test…");
+    expect(toolTitle(tool("Read", { file_path: `${CWD}/a.ts` }), CWD, true)).toBe("Reading a.ts…");
+    expect(toolTitle(tool("Edit", { file_path: `${CWD}/a.ts` }), CWD, true)).toBe("Editing a.ts…");
+    expect(toolTitle(tool("Grep", { pattern: "x" }), CWD, true)).toBe("Searching for x…");
+    expect(toolTitle(tool("TodoWrite", {}), CWD, true)).toBe("Updating the task list…");
+    expect(describeTool(tool("Write", { file_path: "a" }), CWD, true)).toMatchObject({ verb: "Writing", running: true });
+  });
+
+  it("make the group summary progressive for what still runs", () => {
+    const run = [tool("Read", { file_path: "a" }), { ...tool("Bash", { command: "ls" }), id: "b1" }, { ...tool("Bash", { command: "pwd" }), id: "b2" }];
+    expect(groupSummary(run, [], CWD, (t) => t.name === "Bash")).toBe("Read a file, running 2 commands…");
+    expect(groupSummary([tool("Write", { file_path: "/x/totals.ts" })], [{ kind: "thinking", id: "k", text: "", ms: 2000 }], CWD, () => true)).toBe(
+      "Thought for 2s, writing totals.ts…",
+    );
+    expect(groupSummary(run, [], CWD)).toBe("Read a file, ran 2 commands");
+  });
+});
+
 describe("group summaries", () => {
   it("counts calls by kind and reads a single call as its title", () => {
     const reads = [tool("Read", { file_path: "a" }), tool("Read", { file_path: "b" }), tool("Bash", { command: "ls" })];

@@ -331,22 +331,24 @@ function GroupRow({ entry: e }: { entry: Of<"group"> }) {
 
 function ToolRow({ entry: e }: { entry: Of<"tool"> }) {
   const { cwd } = useContext(FeedContext);
-  const d = describeTool(e.block, cwd);
+  const d = describeTool(e.block, cwd, e.running);
   const stats = editStats(e.block);
   const failed = !!e.result?.isError;
   const waiting = !e.result && e.live;
   const row = (
-    <WorkRow id={e.id} open={e.open} nested={e.nested} last={e.last} label={`${d.verb} ${d.target}`}>
+    <WorkRow id={e.id} open={e.open} nested={e.nested} last={e.last} label={`${d.verb} ${d.target}`.trim() + (d.running ? "…" : "")}>
       <View className="size-4 items-center justify-center">
         {waiting ? <Spinner size={14} /> : <Icon icon={failed ? Icons.AlertCircle : KIND_ICON[kindOf(e.block.name)]} size={16} tone={failed ? "error-text" : "fg-subtle"} />}
       </View>
       <Shimmer on={waiting}>
         <Text variant="label" weight="medium" tone={failed ? "error" : "default"} numberOfLines={1} className="shrink-0">
           {d.verb}
+          {d.running && !d.target ? "…" : ""}
         </Text>
         {!!d.target && (
           <Text variant="label" mono={d.mono} tone="muted" numberOfLines={1} className="shrink">
             {d.target}
+            {d.running ? "…" : ""}
           </Text>
         )}
         {!!d.detail && (

@@ -90,6 +90,21 @@ describe("feed", () => {
     expect(after[1]).toMatchObject({ live: false });
   });
 
+  it("reads calls without a result in the live turn in the progressive, in rows and summaries", () => {
+    const t = new TurnBuilder(T0);
+    t.user("Migrate").tool("Read", { file_path: "a" }, "x").tool("Write", { file_path: "/x/totals.ts", content: "" });
+    const e = rows(t.ops, { active: true });
+    expect(e[1]).toMatchObject({ type: "group", summary: "Read a file, editing a file…" });
+    const single = new TurnBuilder(T0);
+    single.user("Go").tool("Write", { file_path: "/x/totals.ts", content: "" });
+    const s = rows(single.ops, { active: true });
+    expect(s[1]).toMatchObject({ type: "tool", running: true });
+    // Once the agent stops, a call without a result is no longer running.
+    const fold = rows(single.ops, { active: false }).find((x) => x.type === "fold")!;
+    const stopped = rows(single.ops, { active: false, open: new Set([fold.id]) });
+    expect(stopped.find((x) => x.type === "tool")).toMatchObject({ running: false });
+  });
+
   it("folds the last turn once the agent stops, even without a duration notice", () => {
     const t = new TurnBuilder(T0);
     t.user("Go").tool("Bash", { command: "sleep 100" }).notice("Interrupted");

@@ -25,17 +25,23 @@ export function kindOf(name: string): ToolKind {
 
 export const isAgent = (name: string) => name === "Agent" || name === "Task";
 
-const KINDS: Record<ToolKind, { one: string; many: (n: number) => string }> = {
-  command: { one: "ran a command", many: (n) => `ran ${n} commands` },
-  read: { one: "read a file", many: (n) => `read ${n} files` },
-  edit: { one: "edited a file", many: (n) => `edited ${n} files` },
-  search: { one: "searched the code", many: (n) => `searched ${n} times` },
-  web: { one: "looked something up online", many: (n) => `made ${n} web lookups` },
-  skill: { one: "loaded a skill", many: (n) => `loaded ${n} skills` },
-  todo: { one: "updated the task list", many: () => "updated the task list" },
-  message: { one: "sent a message", many: (n) => `sent ${n} messages` },
-  agent: { one: "ran a subagent", many: (n) => `ran ${n} subagents` },
-  tool: { one: "used a tool", many: (n) => `used ${n} tools` },
+type Phrase = { one: string; many: (n: number) => string };
+
+/** Group summary phrases per kind: done, and still running (no result yet in a live turn). */
+const KINDS: Record<ToolKind, { done: Phrase; running: Phrase }> = {
+  command: { done: { one: "ran a command", many: (n) => `ran ${n} commands` }, running: { one: "running a command", many: (n) => `running ${n} commands` } },
+  read: { done: { one: "read a file", many: (n) => `read ${n} files` }, running: { one: "reading a file", many: (n) => `reading ${n} files` } },
+  edit: { done: { one: "edited a file", many: (n) => `edited ${n} files` }, running: { one: "editing a file", many: (n) => `editing ${n} files` } },
+  search: { done: { one: "searched the code", many: (n) => `searched ${n} times` }, running: { one: "searching the code", many: (n) => `running ${n} searches` } },
+  web: {
+    done: { one: "looked something up online", many: (n) => `made ${n} web lookups` },
+    running: { one: "looking something up online", many: (n) => `making ${n} web lookups` },
+  },
+  skill: { done: { one: "loaded a skill", many: (n) => `loaded ${n} skills` }, running: { one: "loading a skill", many: (n) => `loading ${n} skills` } },
+  todo: { done: { one: "updated the task list", many: () => "updated the task list" }, running: { one: "updating the task list", many: () => "updating the task list" } },
+  message: { done: { one: "sent a message", many: (n) => `sent ${n} messages` }, running: { one: "sending a message", many: (n) => `sending ${n} messages` } },
+  agent: { done: { one: "ran a subagent", many: (n) => `ran ${n} subagents` }, running: { one: "running a subagent", many: (n) => `running ${n} subagents` } },
+  tool: { done: { one: "used a tool", many: (n) => `used ${n} tools` }, running: { one: "using a tool", many: (n) => `using ${n} tools` } },
 };
 
 /** First line of a value, cut to `n` characters. */
@@ -58,7 +64,7 @@ export function splitPath(p: unknown, cwd: string | null | undefined): [string, 
 }
 
 export interface ToolLine {
-  /** The verb: "Ran", "Read", "Edited". */
+  /** The verb: "Ran", "Read", "Edited"; "Running", "Reading", "Editing" while it runs. */
   verb: string;
   /** What it acted on: a command, a file name, a pattern. */
   target: string;
@@ -66,7 +72,30 @@ export interface ToolLine {
   mono: boolean;
   /** A faint extra: the file's folder. */
   detail?: string;
+  /** Still running (no result yet in a live turn): the verb is progressive and the line ends in "…". */
+  running?: boolean;
 }
+
+const RUNNING: Record<string, string> = {
+  Bash: "Running",
+  BashOutput: "Reading output of",
+  KillShell: "Stopping",
+  Read: "Reading",
+  Edit: "Editing",
+  MultiEdit: "Editing",
+  Write: "Writing",
+  NotebookEdit: "Editing",
+  Grep: "Searching for",
+  Glob: "Listing",
+  LS: "Listing",
+  WebFetch: "Fetching",
+  WebSearch: "Searching the web for",
+  Skill: "Loading skill",
+  TodoWrite: "Updating the task list",
+  SendMessage: "Sending a message to",
+  Agent: "Running subagent",
+  Task: "Running subagent",
+};
 
 const VERBS: Record<string, string> = {
   Bash: "Ran",
@@ -89,8 +118,13 @@ const VERBS: Record<string, string> = {
   Task: "Ran subagent",
 };
 
-/** The one-line description of a call. */
-export function describeTool(b: ToolBlock, cwd?: string | null): ToolLine {
+/** The one-line description of a call. `running`: it has no result yet in a live turn. */
+export function describeTool(b: ToolBlock, cwd?: string | null, running = false): ToolLine {
+  const d = describeDone(b, cwd);
+  return running ? { ...d, verb: RUNNING[b.name] ?? d.verb, running: true } : d;
+}
+
+function describeDone(b: ToolBlock, cwd?: string | null): ToolLine {
   const i = b.input as Record<string, unknown>;
   const verb = VERBS[b.name];
   switch (b.name) {
@@ -133,32 +167,46 @@ export function describeTool(b: ToolBlock, cwd?: string | null): ToolLine {
   return { verb: label, target: short(first, 120), mono: false };
 }
 
-/** "Read cart.ts", "Ran npm test": the call as one phrase. */
-export function toolTitle(b: ToolBlock, cwd?: string | null): string {
-  const d = describeTool(b, cwd);
-  return d.target ? `${d.verb} ${d.target}` : d.verb;
+/** "Read cart.ts", "Ran npm test", "Writing totals.ts…": the call as one phrase. */
+export function toolTitle(b: ToolBlock, cwd?: string | null, running = false): string {
+  const d = describeTool(b, cwd, running);
+  return (d.target ? `${d.verb} ${d.target}` : d.verb) + (running ? "…" : "");
 }
 
 /**
  * One line for a run of calls and thoughts: "Thought for 4s, read 3 files, ran 2 commands".
- * A single call reads as its title ("Edited totals.ts").
+ * A single call reads as its title ("Edited totals.ts"). Calls still running read in the
+ * progressive and the line ends in "…": "Read 2 files, running a command…".
  */
-export function groupSummary(tools: readonly ToolBlock[], thoughts: readonly ThinkingBlock[], cwd?: string | null): string {
+export function groupSummary(
+  tools: readonly ToolBlock[],
+  thoughts: readonly ThinkingBlock[],
+  cwd?: string | null,
+  running: (t: ToolBlock) => boolean = () => false,
+): string {
   const parts: string[] = [];
   if (thoughts.length) {
     const ms = thoughts.reduce((s, t) => s + (t.ms ?? 0), 0);
     parts.push(ms >= 1000 ? `thought for ${Math.round(ms / 1000)}s` : "thought");
   }
+  let busy = false;
   if (tools.length === 1) {
-    const title = toolTitle(tools[0]!, cwd);
+    busy = running(tools[0]!);
+    const title = toolTitle(tools[0]!, cwd, busy).replace(/…$/, "");
     parts.push(parts.length ? title.charAt(0).toLowerCase() + title.slice(1) : title);
+  } else {
+    // Finished kinds first, in order of first appearance, then the ones still running.
+    const done = new Map<ToolKind, number>();
+    const live = new Map<ToolKind, number>();
+    for (const t of tools) {
+      const m = running(t) ? live : done;
+      m.set(kindOf(t.name), (m.get(kindOf(t.name)) ?? 0) + 1);
+    }
+    for (const [k, n] of done) parts.push(n === 1 ? KINDS[k].done.one : KINDS[k].done.many(n));
+    for (const [k, n] of live) parts.push(n === 1 ? KINDS[k].running.one : KINDS[k].running.many(n));
+    busy = live.size > 0;
   }
-  else {
-    const counts = new Map<ToolKind, number>();
-    for (const t of tools) counts.set(kindOf(t.name), (counts.get(kindOf(t.name)) ?? 0) + 1);
-    for (const [k, n] of counts) parts.push(n === 1 ? KINDS[k].one : KINDS[k].many(n));
-  }
-  const text = parts.join(", ");
+  const text = parts.join(", ") + (busy ? "…" : "");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
