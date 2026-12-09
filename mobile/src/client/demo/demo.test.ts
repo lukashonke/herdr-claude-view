@@ -185,7 +185,7 @@ describe("DemoConnection", () => {
     demo.watch("t21");
     await vi.advanceTimersByTimeAsync(600);
     const gate = getSession("t21").meta!.input;
-    expect(gate).toMatchObject({ ok: false, draft: "also check the refund path" });
+    expect(gate).toMatchObject({ ok: false, draft: "Also make it accept semicolons as the separator, and add tests for both." });
     expect(gate.ok === false && gate.reason).toMatch(/input box/);
     const k = demo.clearDraft("t21");
     await vi.advanceTimersByTimeAsync(5);
@@ -204,14 +204,14 @@ describe("DemoConnection", () => {
     demo.start();
     demo.watch("t21");
     await vi.advanceTimersByTimeAsync(600);
-    const refused = demo.send("t21", " now");
+    const refused = demo.send("t21", " Thanks.");
     await vi.advanceTimersByTimeAsync(5);
-    expect(await refused).toMatchObject({ ok: false, draft: "also check the refund path" });
-    const sent = demo.send("t21", " now", { overDraft: true });
+    expect(await refused).toMatchObject({ ok: false, draft: "Also make it accept semicolons as the separator, and add tests for both." });
+    const sent = demo.send("t21", " Thanks.", { overDraft: true });
     await vi.advanceTimersByTimeAsync(5);
     expect(await sent).toEqual({ ok: true, working: false });
     const users = getSession("t21").blocks.filter((b) => b.kind === "user");
-    expect(users.at(-1)).toMatchObject({ text: "also check the refund path now" });
+    expect(users.at(-1)).toMatchObject({ text: "Also make it accept semicolons as the separator, and add tests for both. Thanks." });
   });
 
   it("sends to programs other than Claude Code by herdr's rules: typed onto the screen, refused while blocked", async () => {
