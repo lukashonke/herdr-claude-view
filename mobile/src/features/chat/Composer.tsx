@@ -22,6 +22,7 @@ import { fonts } from "@/theme/tokens";
 import { Icon, Icons, Text } from "@/ui";
 import { BOTTOM_WIDTH } from "./layout";
 import { addPending, setDraft, updatePending, useDraft } from "./chatStore";
+import { useChatKey } from "./useChatKey";
 import { countUserText } from "./feed";
 
 const MAX_LINES = 6;
@@ -32,7 +33,8 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const connection = useConnection();
   const colors = useColors();
   const type = useTypeScale();
-  const text = useDraft(terminal);
+  const key = useChatKey(terminal);
+  const text = useDraft(key);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,8 +50,8 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     if (!connection || !canSend) return;
     const body = text.trim();
     const id = `s${++sendSeq}`;
-    addPending(terminal, { id, text: body, state: "sending", baseline: countUserText(getSession(terminal).blocks, body) });
-    setDraft(terminal, "");
+    addPending(key, { id, text: body, state: "sending", baseline: countUserText(getSession(terminal).blocks, body) });
+    setDraft(key, "");
     setSending(true);
     setError(null);
     try {
@@ -61,17 +63,17 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
       }
       const g = await connection.send(terminal, body, draft ? { overDraft: true } : undefined);
       if (g.ok) {
-        updatePending(terminal, id, { state: g.working ? "queued" : "sent" });
+        updatePending(key, id, { state: g.working ? "queued" : "sent" });
         haptic("success");
       } else {
-        updatePending(terminal, id, null);
-        setDraft(terminal, body);
+        updatePending(key, id, null);
+        setDraft(key, body);
         setError(g.reason);
         haptic("warning");
       }
     } catch (e) {
-      updatePending(terminal, id, null);
-      setDraft(terminal, body);
+      updatePending(key, id, null);
+      setDraft(key, body);
       setError(e instanceof Error ? e.message : String(e));
       haptic("error");
     } finally {
@@ -132,7 +134,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
             <TextInput
               value={text}
               onChangeText={(t) => {
-                setDraft(terminal, t);
+                setDraft(key, t);
                 if (error) setError(null);
               }}
               editable={!closed && !offline}

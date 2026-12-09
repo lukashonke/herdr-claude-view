@@ -20,7 +20,8 @@ import { AppBar, Banner, Button, Icon, IconButton, Icons, Skeleton, StatusChip, 
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { BlockedCard } from "./BlockedCard";
-import { prunePending, toggleRow, useOpenRows, usePending } from "./chatStore";
+import { clearPending, prunePending, toggleRow, useOpenRows, usePending } from "./chatStore";
+import { useChatKey } from "./useChatKey";
 import { Composer } from "./Composer";
 import { feed, unmatchedSends, type FeedEntry } from "./feed";
 import { FeedContext, type FeedActions } from "./feedContext";
@@ -61,8 +62,9 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   const wide = useIsWide();
   const insets = useSafeAreaInsets();
   const meta = session.meta;
-  const open = useOpenRows(terminal);
-  const pending = usePending(terminal);
+  const key = useChatKey(terminal);
+  const open = useOpenRows(key);
+  const pending = usePending(key);
   const listRef = useRef<LegendListRef>(null);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(0);
@@ -79,8 +81,17 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
 
   // Forget sends the transcript now shows.
   useEffect(() => {
-    prunePending(terminal, unmatchedSends(pending, session.blocks));
-  }, [terminal, pending, session.blocks]);
+    prunePending(key, unmatchedSends(pending, session.blocks));
+  }, [key, pending, session.blocks]);
+
+  // A new session in the terminal (/clear, a resumed or new conversation): sends shown as
+  // pending belonged to the old one, or went into it, and the new transcript won't show them.
+  const sessionId = session.info?.sessionId;
+  const lastSession = useRef(sessionId);
+  useEffect(() => {
+    if (lastSession.current && sessionId && sessionId !== lastSession.current) clearPending(key);
+    lastSession.current = sessionId;
+  }, [key, sessionId]);
 
   // New rows while scrolled up: the jump button says so.
   const lastId = entries.at(-1)?.id;
@@ -99,16 +110,16 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
       isOpen: (id) => open.has(id),
       toggle: (id) => {
         // Keep the toggled row where it is on screen while the rows below it grow or shrink.
-        const key = anchorFor(id, index);
+        const anchor = anchorFor(id, index);
         const list = listRef.current;
-        if (list && key) {
+        if (list && anchor) {
           list.cancelScroll();
-          list.anchorVisibleContent({ key });
+          list.anchorVisibleContent({ key: anchor });
         }
-        toggleRow(terminal, id);
+        toggleRow(key, id);
       },
     }),
-    [cwd, open, index, terminal, animate],
+    [cwd, open, index, key, animate],
   );
 
   // The reader's place: the row at the top of the screen, and how far into it, when they last

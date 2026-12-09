@@ -3,6 +3,7 @@ import * as Application from "expo-application";
 import { router } from "expo-router";
 import { Alert, View } from "react-native";
 
+import { forgetComputer } from "@/features/chat/chatStore";
 import { haptic } from "@/lib/haptics";
 import { untilText } from "@/lib/time";
 import { goHome, routes } from "@/navigation";
@@ -89,7 +90,7 @@ function MachineRow({ machine, active }: { machine: Machine; active: boolean }) 
     haptic("warning");
     Alert.alert(`Remove ${machine.name}?`, "The app forgets its address and token. Pair it again to come back.", [
       { text: "Cancel", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => removeMachine(machine.id) },
+      { text: "Remove", style: "destructive", onPress: () => removeMachine(machine.id).then(() => forgetComputer(machine.id)) },
     ]);
   };
   return (
