@@ -6,6 +6,8 @@ export interface FeedActions {
   toggle(id: string): void;
   isOpen(id: string): boolean;
   cwd: string | null;
+  /** False while the chat is covered or the app is in the background: animations pause. */
+  animate: boolean;
 }
 
-export const FeedContext = createContext<FeedActions>({ toggle: () => {}, isOpen: () => false, cwd: null });
+export const FeedContext = createContext<FeedActions>({ toggle: () => {}, isOpen: () => false, cwd: null, animate: true });

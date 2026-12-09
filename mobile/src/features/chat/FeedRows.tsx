@@ -1,11 +1,14 @@
 // One component per feed row type (see feed.ts). Work rows (fold, group, call, thought, subagent)
 // are 44 dp tall while closed, so the list can size them without measuring and folding never
 // moves the rows above.
-import { memo, useContext, useEffect, type ReactNode } from "react";
+import { useViewability } from "@legendapp/list/react-native";
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 
 import { cn } from "@/lib/cn";
+import { withAlpha } from "@/lib/color";
+import { useColors } from "@/theme/appearance";
 import { Icon, Icons, Text } from "@/ui";
 import { KIND_ICON } from "./chatIcons";
 import type { FeedEntry } from "./feed";
@@ -166,28 +169,72 @@ function NoticeRow({ entry }: { entry: Of<"notice"> }) {
 
 // ------------------------------------------------------------------ work rows
 
-/** Breathing opacity for the live row: transform/opacity only, so nothing moves around it. */
-export function Pulse({ on, children }: { on: boolean; children: ReactNode }) {
-  const o = useSharedValue(1);
+/** Width of the bright band that sweeps across a live row. */
+const SHIMMER_BAND = 96;
+
+/**
+ * The live row's shimmer: the row's text sits under a veil of the screen color with a clear,
+ * soft-edged band in it, and the veil slides across so the band sweeps the text left to right.
+ * The slide is a UI-thread transform. It runs only while the row is on screen, the chat is the
+ * focused screen and the app is in the foreground.
+ */
+export function Shimmer({ on, children }: { on: boolean; children: ReactNode }) {
+  const colors = useColors();
+  const { animate } = useContext(FeedContext);
+  const [visible, setVisible] = useState(true);
+  useViewability((t) => setVisible(t.isViewable));
+  const [width, setWidth] = useState(0);
+  const run = on && animate && visible && width > 0;
+
+  const x = useSharedValue(0);
   useEffect(() => {
-    if (on) o.value = withRepeat(withTiming(0.4, { duration: 850, easing: Easing.inOut(Easing.quad) }), -1, true);
-    else {
-      cancelAnimation(o);
-      o.value = withTiming(1, { duration: 120 });
+    if (!run) {
+      cancelAnimation(x);
+      x.value = 0;
+      return;
     }
-    return () => cancelAnimation(o);
-  }, [on, o]);
-  const style = useAnimatedStyle(() => ({ opacity: o.value }));
-  return <Animated.View style={[{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }, style]}>{children}</Animated.View>;
+    // 0 → 1 sweeps; 1 → 1.35 holds the band past the end: a short rest between sweeps.
+    x.value = withRepeat(withTiming(1.35, { duration: 1900, easing: Easing.linear }), -1, false);
+    return () => cancelAnimation(x);
+  }, [run, x]);
+  const travel = width + SHIMMER_BAND;
+  const veilStyle = useAnimatedStyle(() => ({ transform: [{ translateX: -travel + Math.min(x.value, 1) * travel }] }));
+
+  const veil = useMemo(() => {
+    const total = 2 * width + SHIMMER_BAND;
+    if (total <= 0) return undefined;
+    const dim = withAlpha(colors.screen, 0.62);
+    const clear = withAlpha(colors.screen, 0);
+    const pct = (v: number) => `${((v / total) * 100).toFixed(2)}%`;
+    return `linear-gradient(90deg, ${dim} 0%, ${dim} ${pct(width)}, ${clear} ${pct(width + SHIMMER_BAND / 2)}, ${dim} ${pct(width + SHIMMER_BAND)}, ${dim} 100%)`;
+  }, [colors.screen, width]);
+
+  return (
+    <View
+      onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}
+      style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, overflow: "hidden" }}
+    >
+      {children}
+      {run && (
+        <Animated.View
+          pointerEvents="none"
+          style={[{ position: "absolute", top: 0, bottom: 0, left: 0, width: 2 * width + SHIMMER_BAND, backgroundImage: veil }, veilStyle]}
+        />
+      )}
+    </View>
+  );
 }
 
 /** A small turning ring for work in progress (the platform spinner is too faint at 14 dp). */
 export function Spinner({ size = 14 }: { size?: number }) {
+  const { animate } = useContext(FeedContext);
   const turn = useSharedValue(0);
   useEffect(() => {
+    if (!animate) return;
+    turn.value = 0;
     turn.value = withRepeat(withTiming(1, { duration: 900, easing: Easing.linear }), -1, false);
     return () => cancelAnimation(turn);
-  }, [turn]);
+  }, [turn, animate]);
   const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 360}deg` }] }));
   return (
     <Animated.View style={style}>
@@ -271,11 +318,11 @@ function GroupRow({ entry: e }: { entry: Of<"group"> }) {
   return (
     <WorkRow id={e.id} open={e.open} label={e.summary}>
       <View className="size-4 items-center justify-center">{e.live ? <Spinner size={14} /> : <Icon icon={KIND_ICON[e.kind]} size={16} tone="fg-subtle" />}</View>
-      <Pulse on={e.live}>
+      <Shimmer on={e.live}>
         <Text variant="label" tone="muted" numberOfLines={1} className="shrink">
           {e.summary}
         </Text>
-      </Pulse>
+      </Shimmer>
       <Failed n={e.failed} />
       <Chevron open={e.open} />
     </WorkRow>
@@ -293,7 +340,7 @@ function ToolRow({ entry: e }: { entry: Of<"tool"> }) {
       <View className="size-4 items-center justify-center">
         {waiting ? <Spinner size={14} /> : <Icon icon={failed ? Icons.AlertCircle : KIND_ICON[kindOf(e.block.name)]} size={16} tone={failed ? "error-text" : "fg-subtle"} />}
       </View>
-      <Pulse on={waiting}>
+      <Shimmer on={waiting}>
         <Text variant="label" weight="medium" tone={failed ? "error" : "default"} numberOfLines={1} className="shrink-0">
           {d.verb}
         </Text>
@@ -307,7 +354,7 @@ function ToolRow({ entry: e }: { entry: Of<"tool"> }) {
             {d.detail}
           </Text>
         )}
-      </Pulse>
+      </Shimmer>
       <View className="flex-1" />
       {stats && (
         <View className="flex-row gap-1">
@@ -353,7 +400,7 @@ function ThoughtRow({ entry: e }: { entry: Of<"thought"> }) {
       <View className="size-4 items-center justify-center">
         <Icon icon={KIND_ICON.thinking} size={16} tone="fg-subtle" />
       </View>
-      <Pulse on={e.live}>
+      <Shimmer on={e.live}>
         <Text variant="label" tone="muted" numberOfLines={1} className="shrink">
           {label}
         </Text>
@@ -362,7 +409,7 @@ function ThoughtRow({ entry: e }: { entry: Of<"thought"> }) {
             {e.block.text.split("\n")[0]}
           </Text>
         )}
-      </Pulse>
+      </Shimmer>
       <View className="flex-1" />
       {hasText && <Chevron open={e.open} />}
     </WorkRow>
@@ -390,11 +437,11 @@ function AgentRow({ entry: e }: { entry: Of<"agent"> }) {
         <View className="size-4 items-center justify-center">
           {waiting ? <Spinner size={14} /> : <Icon icon={failed ? Icons.AlertCircle : KIND_ICON.agent} size={16} tone={failed ? "error-text" : "fg-subtle"} />}
         </View>
-        <Pulse on={waiting}>
+        <Shimmer on={waiting}>
           <Text variant="label" weight="medium" tone={failed ? "error" : "default"} numberOfLines={1} className="shrink">
             {title}
           </Text>
-        </Pulse>
+        </Shimmer>
         <View className="flex-1" />
         {type && (
           <View className="h-5 justify-center rounded-full bg-surface-2 px-2">

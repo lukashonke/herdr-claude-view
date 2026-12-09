@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { AgentState } from "@/client/protocol";
 import { routes } from "@/navigation";
+import { useActive } from "@/lib/useActive";
 import { useConnection } from "@/state/connect";
 import { useAgent, useSession, useWatch } from "@/state/hooks";
 import { loadEarlier, patchAgent } from "@/state/stores";
@@ -82,9 +83,11 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   }, [lastId, atEnd]);
 
   const index = useMemo(() => new Set(entries.map((e) => e.id)), [entries]);
+  const animate = useActive();
   const actions = useMemo<FeedActions>(
     () => ({
       cwd,
+      animate,
       isOpen: (id) => open.has(id),
       toggle: (id) => {
         // Keep the toggled row where it is on screen while the rows below it grow or shrink.
@@ -97,7 +100,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
         toggleRow(terminal, id);
       },
     }),
-    [cwd, open, index, terminal],
+    [cwd, open, index, terminal, animate],
   );
 
   const onLayout = (e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width));
@@ -179,6 +182,8 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
                 maintainScrollAtEnd={{ animated: false, on: { dataChange: true, itemLayout: true, layout: true } }}
                 maintainScrollAtEndThreshold={0.05}
                 maintainVisibleContentPosition
+                // Rows ask whether they are on screen (the live row's shimmer pauses when not).
+                viewabilityConfig={{ itemVisiblePercentThreshold: 1 }}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 onScroll={onScroll}
