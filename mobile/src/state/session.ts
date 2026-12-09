@@ -27,6 +27,9 @@ export interface SessionState {
    *  later works, so the UI says so quietly instead of showing an error. */
   history: { loading: boolean; error: string | null; busy: boolean };
   meta: SessionMeta | null;
+  /** A `meta` arrived since the current watch began. Until then `meta` is from an earlier watch
+   *  and may show a dialog that was answered meanwhile: its prompt must not be offered. */
+  metaFresh: boolean;
   info: SessionInfo | null;
   /** Why this terminal has no chat to show (from an `unavailable` frame), else null. */
   unavailable: string | null;
@@ -43,15 +46,21 @@ export const emptySession: SessionState = {
   earlier: null,
   history: { loading: false, error: null, busy: false },
   meta: null,
+  metaFresh: false,
   info: null,
   unavailable: null,
   loaded: false,
   version: 0,
 };
 
-/** Apply an `ops` frame. `reset` drops the blocks first, and then `earlier` is the new cursor. */
+/**
+ * Apply an `ops` frame. `reset` replaces the blocks, and then `earlier` is the new cursor.
+ * Watching again (a chat shown after its watch was let go, a reconnect) sends a reset with the
+ * latest turns. When those overlap what the chat holds, the older blocks it already loaded stay
+ * and only the overlap onwards is replaced, so the feed neither flashes nor loses its place.
+ */
 export function applyOps(s: SessionState, frame: { reset: boolean; ops: readonly Op[]; earlier?: string | null }): SessionState {
-  const base = frame.reset ? { ...s, blocks: [], pos: new Map<string, number>(), results: {}, earlier: frame.earlier ?? null } : s;
+  const base = frame.reset ? resetBase(s, frame.ops, frame.earlier ?? null) : s;
   const blocks = [...base.blocks];
   const pos = new Map(base.pos);
   let results: Record<string, ToolResult> | null = null;
@@ -73,11 +82,24 @@ export function applyOps(s: SessionState, frame: { reset: boolean; ops: readonly
     pos,
     results: results ?? base.results,
     // A frame without `earlier` keeps the cursor; only a reset (or paging) moves it.
-    earlier: frame.reset ? (frame.earlier ?? null) : base.earlier,
+    earlier: base.earlier,
     unavailable: null,
     loaded: true,
     version: s.version + 1,
   };
+}
+
+function resetBase(s: SessionState, ops: readonly Op[], earlier: string | null): SessionState {
+  const first = ops.find((op) => op.op === "block");
+  const at = first?.op === "block" ? s.pos.get(first.block.id) : undefined;
+  if (at === undefined) return { ...s, blocks: [], pos: new Map(), results: {}, earlier };
+  const blocks = s.blocks.slice(0, at);
+  const pos = new Map<string, number>();
+  blocks.forEach((b, i) => pos.set(b.id, i));
+  // The held cursor reaches further back. It stays valid while the bridge's session generation
+  // (the part before the dot) is the same; the session's start (null) is its start either way.
+  const keep = s.earlier === null || (earlier !== null && s.earlier.split(".")[0] === earlier.split(".")[0]);
+  return { ...s, blocks, pos, earlier: keep ? s.earlier : earlier };
 }
 
 /** Put an older page of history in front. Blocks already held win over the page's copies. */
@@ -107,12 +129,19 @@ export function prependPage(s: SessionState, page: OpsPage): SessionState {
 }
 
 export function withMeta(s: SessionState, meta: SessionMeta): SessionState {
-  return { ...s, meta, version: s.version + 1 };
+  return { ...s, meta, metaFresh: true, version: s.version + 1 };
 }
 
-/** A new or replaced session (/clear, resume): start over, keep the meta until the next one. */
+/** A watch (re)starts: the meta held so far is from before it. */
+export function withWatchStart(s: SessionState): SessionState {
+  return s.metaFresh ? { ...s, metaFresh: false, version: s.version + 1 } : s;
+}
+
+/** The `session` frame. The same session again (watching again) keeps what the chat holds; a
+ *  new or replaced one (/clear, resume) starts over, keeping the meta until the next one. */
 export function withInfo(s: SessionState, info: SessionInfo): SessionState {
-  return { ...emptySession, meta: s.meta, info, version: s.version + 1 };
+  if (s.loaded && s.info?.sessionId === info.sessionId) return { ...s, info, version: s.version + 1 };
+  return { ...emptySession, meta: s.meta, metaFresh: s.metaFresh, info, version: s.version + 1 };
 }
 
 export function withUnavailable(s: SessionState, reason: string): SessionState {

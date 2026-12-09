@@ -13,6 +13,7 @@ import {
   withInfo,
   withMeta,
   withUnavailable,
+  withWatchStart,
   type SessionState,
 } from "./session";
 import type { OpsPage } from "@/client/protocol";
@@ -81,6 +82,36 @@ export function updateSession(terminal: string, fn: (s: SessionState) => Session
   sessionsStore.setState((st) => ({ byTerminal: { ...st.byTerminal, [terminal]: fn(st.byTerminal[terminal] ?? emptySession) } }));
 }
 
+/** Sessions no open screen holds, kept for a quick reopen (least recently let go first). */
+export const KEEP_UNHELD_SESSIONS = 4;
+const holders = new Map<string, number>();
+let unheld: string[] = [];
+
+/**
+ * A chat screen holds its terminal's session while it is mounted, watched or not. Once no screen
+ * holds it, it is kept among the last few let go and then dropped, so memory doesn't grow with
+ * every chat opened. Returns the release.
+ */
+export function holdSession(terminal: string): () => void {
+  holders.set(terminal, (holders.get(terminal) ?? 0) + 1);
+  unheld = unheld.filter((t) => t !== terminal);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const n = (holders.get(terminal) ?? 1) - 1;
+    if (n > 0) return void holders.set(terminal, n);
+    holders.delete(terminal);
+    unheld.push(terminal);
+    while (unheld.length > KEEP_UNHELD_SESSIONS) dropSession(unheld.shift()!);
+  };
+}
+
+/** A watch starts or ends: the meta held from before can't be trusted (see metaFresh). */
+export function markMetaStale(terminal: string) {
+  if (sessionsStore.getState().byTerminal[terminal]) updateSession(terminal, withWatchStart);
+}
+
 /** Forget a terminal's session (its chat closed and nothing watches it). */
 export function dropSession(terminal: string) {
   sessionsStore.setState((st) => {
@@ -122,6 +153,7 @@ export function resetLiveData() {
   connectionStore.setState({ status: { kind: "idle" } });
   agentsStore.setState({ list: [], byTerminal: {}, received: false });
   sessionsStore.setState({ byTerminal: {} });
+  unheld = [];
 }
 
 export const storeSink: ConnectionSink = {

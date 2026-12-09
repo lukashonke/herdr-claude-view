@@ -59,7 +59,10 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   const connection = useConnection();
   const agent = useAgent(terminal);
   const gone = useAgentGone(terminal);
-  const meta = useSession(terminal).meta;
+  const session = useSession(terminal);
+  // The chat under this view lets its watch go after a while, and its meta then ages: the
+  // inbox's state is live.
+  const meta = session.metaFresh ? session.meta : null;
   const wide = useIsWide();
   const insets = useSafeAreaInsets();
   const colors = useColors();
@@ -126,7 +129,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
 
   const kb = useReanimatedKeyboardAnimation();
   const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }));
-  const state = meta?.state ?? agent?.state ?? "unknown";
+  const state = meta?.state ?? agent?.state ?? session.meta?.state ?? "unknown";
   const where = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
 
   return (

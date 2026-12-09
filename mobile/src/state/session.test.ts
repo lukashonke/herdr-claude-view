@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { RequestError } from "@/client/connection";
 import type { Block, Op } from "@/client/protocol";
-import { applyOps, emptySession, prependPage, withInfo, withMeta } from "./session";
-import { getSession, loadEarlier, resetLiveData, sessionsStore, storeSink } from "./stores";
+import { applyOps, emptySession, prependPage, withInfo, withMeta, withWatchStart } from "./session";
+import { getSession, holdSession, KEEP_UNHELD_SESSIONS, loadEarlier, resetLiveData, sessionsStore, storeSink } from "./stores";
 
 const user = (id: string, text = id): Block => ({ kind: "user", id, text, images: 0 });
 const text = (id: string, t = id): Block => ({ kind: "text", id, text: t });
@@ -78,6 +78,68 @@ describe("withInfo / withMeta", () => {
     expect(s.loaded).toBe(false);
     expect(s.meta).toBe(meta);
     expect(s.info?.sessionId).toBe("s2");
+  });
+});
+
+describe("watching again", () => {
+  const info = { sessionId: "s1", cwd: "/x", guess: false };
+  // The chat holds u1..u4 (u1, u2 paged in earlier; the cursor reaches before u1).
+  const held = () => {
+    let s = withInfo(emptySession, info);
+    s = applyOps(s, { reset: true, ops: [b(user("u3")), b(user("u4"))], earlier: "7.20" });
+    return prependPage(s, { ops: [b(user("u1")), b(user("u2"))], earlier: "7.10" });
+  };
+
+  it("the same session's info keeps what the chat holds", () => {
+    const s = withInfo(held(), info);
+    expect(ids(s)).toEqual(["u1", "u2", "u3", "u4"]);
+    expect(s.loaded).toBe(true);
+  });
+
+  it("a reset batch that overlaps keeps the older blocks and the further cursor", () => {
+    const s = applyOps(withInfo(held(), info), { reset: true, ops: [b(user("u3")), b(user("u4")), b(text("a5"))], earlier: "7.20" });
+    expect(ids(s)).toEqual(["u1", "u2", "u3", "u4", "a5"]);
+    expect(s.earlier).toBe("7.10");
+  });
+
+  it("takes the batch's cursor when the bridge's session generation changed", () => {
+    const s = applyOps(held(), { reset: true, ops: [b(user("u4")), b(text("a5"))], earlier: "9.30" });
+    expect(ids(s)).toEqual(["u1", "u2", "u3", "u4", "a5"]);
+    expect(s.earlier).toBe("9.30");
+  });
+
+  it("replaces everything when the batch doesn't overlap (a gap, or another session)", () => {
+    const s = applyOps(held(), { reset: true, ops: [b(user("u9"))], earlier: "7.40" });
+    expect(ids(s)).toEqual(["u9"]);
+    expect(s.earlier).toBe("7.40");
+  });
+
+  it("a meta from before the watch is not fresh until the next one arrives", () => {
+    const meta = { title: "T", state: "blocked" as const, input: { ok: false as const, reason: "dialog" }, prompt: null };
+    let s = withMeta(held(), meta);
+    expect(s.metaFresh).toBe(true);
+    s = withWatchStart(s);
+    expect(s.metaFresh).toBe(false);
+    expect(s.meta).toBe(meta);
+    expect(withMeta(s, { ...meta, state: "done" }).metaFresh).toBe(true);
+  });
+});
+
+describe("session memory", () => {
+  beforeEach(() => resetLiveData());
+
+  it("keeps a held session, and only the last few that no screen holds", () => {
+    const terms = Array.from({ length: KEEP_UNHELD_SESSIONS + 2 }, (_, i) => `t${i}`);
+    const releases = terms.map((t) => {
+      storeSink.ops(t, { reset: true, ops: [b(user(`${t}u`))], earlier: null });
+      return holdSession(t);
+    });
+    const keepHeld = holdSession("t0"); // a second screen holds t0
+    releases.forEach((r) => r());
+    const left = Object.keys(sessionsStore.getState().byTerminal).sort();
+    // t0 is still held; of the rest, the last KEEP_UNHELD_SESSIONS let go stay.
+    expect(left).toEqual(["t0", ...terms.slice(-KEEP_UNHELD_SESSIONS)].sort());
+    keepHeld();
   });
 });
 
