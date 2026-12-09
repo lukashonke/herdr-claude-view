@@ -60,7 +60,8 @@ export function whereOf(t: HerdrTerminal): { space: string | null; tab: string |
   return i < 0 ? { space: w, tab: null } : { space: w.slice(0, i), tab: w.slice(i + 3) };
 }
 
-export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek | null): AgentSummary {
+/** `spaceId`: the app's own answer (`herdr-app ls`) when known, else Herdr's `herdr.space` label. */
+export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek | null, spaceId?: string): AgentSummary {
   const program = t.status?.app ?? "";
   const { space, tab } = whereOf(t);
   const cwd = t.foreground?.cwd ?? t.cwd ?? null;
@@ -72,6 +73,7 @@ export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek 
     chat: program === "claude-code" && !!session && !!peek,
     title: peek?.title || t.labels?.["session.name"] || tab || (cwd ? basename(cwd) : "") || t.name || t.address,
     space,
+    spaceId: spaceId ?? t.labels?.["herdr.space"] ?? null,
     tab,
     cwd,
     state: (STATES.has(st) ? st : "unknown") as AgentState,
@@ -190,6 +192,7 @@ type Change = (address: string) => void;
 export class Inbox {
   private terminals = new Map<string, HerdrTerminal>();
   private sessions = new Map<string, Session | null>();
+  private spaceIds = new Map<string, string>();
   private listeners = new Set<Listener>();
   private changes = new Set<Change>();
   private proc: Subprocess<"ignore", "pipe", "ignore"> | null = null;
@@ -248,6 +251,15 @@ export class Inbox {
     return t?.address ? t : null; // callers check that it's live and on this machine
   }
 
+  /** Terminal -> space, from the Herdr app (src/sidebar.ts): a terminal started outside the app has
+   *  no `herdr.space` label. A change is sent to phones like any other. */
+  setSpaces(map: Map<string, string>) {
+    const same = map.size === this.spaceIds.size && [...map].every(([k, v]) => this.spaceIds.get(k) === v);
+    if (same) return;
+    this.spaceIds = map;
+    this.emit();
+  }
+
   agents(): AgentSummary[] {
     const out: AgentSummary[] = [];
     for (const t of this.terminals.values()) {
@@ -257,7 +269,7 @@ export class Inbox {
         session = pickSession(t.address, infoOf(t), this.sessions.get(t.address) ?? null);
         this.sessions.set(t.address, session);
       }
-      out.push(summarize(t, session, session ? peek(session.path) : null));
+      out.push(summarize(t, session, session ? peek(session.path) : null, this.spaceIds.get(t.address)));
     }
     return out;
   }

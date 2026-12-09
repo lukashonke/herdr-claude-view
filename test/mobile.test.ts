@@ -170,7 +170,7 @@ describe("the /m/ server", () => {
     isLoaded: true,
   } as unknown as Inbox;
   const log: string[] = [];
-  const mobile = new Mobile({ stateDir: dir, inbox, writeAllow: ["hcv-test-nowhere-named", "hcv-test-nowhere-shell-ok", "hcv-test-nowhere-codex"], log: (l) => log.push(l) });
+  const mobile = new Mobile({ stateDir: dir, inbox, sidebar: { subscribe: () => () => {} }, writeAllow: ["hcv-test-nowhere-named", "hcv-test-nowhere-shell-ok", "hcv-test-nowhere-codex"], log: (l) => log.push(l) });
   let server: ReturnType<typeof Bun.serve>;
   let base = "";
   beforeAll(() => {
@@ -377,7 +377,7 @@ describe("inbox", () => {
 
   test("a summary from herdr's facts and the transcript", () => {
     const s = summarize(
-      t({ labels: { where: "shop / checkout fix", "herdr.pinned": "1", "herdr.seen": "4" }, parent: "t2", status_ms: 99, status: { app: "claude-code", state: "blocked", kind: "permission", msg: "approve Bash" } }),
+      t({ labels: { where: "shop / checkout fix", "herdr.pinned": "1", "herdr.seen": "4", "herdr.space": "s-shop" }, parent: "t2", status_ms: 99, status: { app: "claude-code", state: "blocked", kind: "permission", msg: "approve Bash" } }),
       { path: "/x.jsonl", sessionId: "s", cwd: "/Users/demo/shop", guess: false },
       { title: "Checkout discount", preview: "Done." },
     );
@@ -387,6 +387,7 @@ describe("inbox", () => {
       chat: true,
       title: "Checkout discount",
       space: "shop",
+      spaceId: "s-shop",
       tab: "checkout fix",
       cwd: "/Users/demo/shop",
       state: "blocked",
