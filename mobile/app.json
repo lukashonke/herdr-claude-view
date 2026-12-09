@@ -77,7 +77,8 @@
       "./plugins/withAndroidGradleHeap.cjs",
       "./plugins/withAndroidNdkVersion.cjs",
       "./plugins/withAndroidWindowDisplayMetrics.cjs",
-      "./plugins/withAndroidTabletOrientation.cjs"
+      "./plugins/withAndroidTabletOrientation.cjs",
+      "./plugins/withAndroidFoldConfigChanges.cjs"
     ]
   }
 }
