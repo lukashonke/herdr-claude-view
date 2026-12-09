@@ -138,15 +138,36 @@ export function addressKind(ip: string): AddressKind {
   return "other";
 }
 
+export const listenFile = (stateDir: string) => join(stateDir, "listen");
+
+/** The setting `herdr-claude-view listen` saved, "" when there is none. */
+export function savedListen(stateDir: string): string {
+  try {
+    return readFileSync(listenFile(stateDir), "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** Saves the listen setting (empty: 127.0.0.1 only) for every later `serve` and `pair`. */
+export function saveListen(stateDir: string, spec: string) {
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(listenFile(stateDir), spec ? `${spec}\n` : "");
+}
+
+/** The listen setting in force: $HERDR_CLAUDE_VIEW_LISTEN when set (even empty), else the saved
+ *  one. `serve` and `pair` both read it here, so the link always names an address the server has. */
+export const listenSpec = (stateDir: string) => process.env.HERDR_CLAUDE_VIEW_LISTEN ?? savedListen(stateDir);
+
 /**
- * Where to listen: always 127.0.0.1, plus $HERDR_CLAUDE_VIEW_LISTEN (comma-separated IP addresses;
+ * Where to listen: always 127.0.0.1, plus the listen setting (comma-separated IP addresses;
  * `tailscale` is this machine's Tailscale IPv4). Only loopback and Tailscale addresses, unless
  * $HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1 also allows others (a LAN: anyone on it can reach the port).
  * `errors`: settings that are wrong, and the server must not start with. `problems`: an address
  * that can't be found now (Tailscale not running), left out.
  */
 export function listenAddresses(
-  spec = process.env.HERDR_CLAUDE_VIEW_LISTEN ?? "",
+  spec: string,
   insecure = process.env.HERDR_CLAUDE_VIEW_LISTEN_INSECURE === "1",
 ): { addresses: string[]; problems: string[]; errors: string[] } {
   const addresses = ["127.0.0.1"];
@@ -161,11 +182,11 @@ export function listenAddresses(
     }
     const ip = canonicalIp(raw.replace(/^\[(.*)\]$/, "$1"));
     const kind = ip && addressKind(ip);
-    if (!ip) errors.push(`HERDR_CLAUDE_VIEW_LISTEN: "${raw}" is not an IP address (use an address such as 100.101.102.103, or "tailscale")`);
+    if (!ip) errors.push(`listen address "${raw}" is not an IP address (use an address such as 100.101.102.103, or "tailscale")`);
     else if (kind === "wildcard")
-      errors.push(`HERDR_CLAUDE_VIEW_LISTEN: "${raw}" listens on every network the machine is on; name the address to listen on (for Tailscale: "tailscale")`);
+      errors.push(`listen address "${raw}" listens on every network the machine is on; name the address to listen on (for Tailscale: "tailscale")`);
     else if (kind === "other" && !insecure)
-      errors.push(`HERDR_CLAUDE_VIEW_LISTEN: ${raw} is neither loopback nor Tailscale; anyone on its network could reach the bridge. Set HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1 to allow it anyway`);
+      errors.push(`listen address ${raw} is neither loopback nor Tailscale; anyone on its network could reach the bridge. Set HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1 to allow it anyway`);
     else if (!addresses.includes(ip)) addresses.push(ip);
   }
   return { addresses, problems, errors };

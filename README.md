@@ -55,6 +55,7 @@ installed.
 herdr-claude-view open [terminal-id]   # this terminal by default ($HC_TERMINAL_ID)
 herdr-claude-view status               # is the server up, which terminals are mapped
 herdr-claude-view serve                # run the server in the foreground
+herdr-claude-view restart              # stop it and start it again in the background
 ```
 
 `open` starts the server in the background if it isn't running, then calls
@@ -106,14 +107,20 @@ on an unfolded phone. The app itself is described in [`mobile/README.md`](mobile
 
 ### Listening and pairing
 
-The server listens on `127.0.0.1` only. To reach it from the phone over Tailscale, start it with
-extra addresses:
+The server listens on `127.0.0.1` only. To reach it from the phone over Tailscale, save extra
+addresses and restart it:
 
 ```sh
-HERDR_CLAUDE_VIEW_LISTEN=tailscale herdr-claude-view serve   # or: 100.101.102.103,::1
+herdr-claude-view listen tailscale   # or: 100.101.102.103,::1   (off: 127.0.0.1 only again)
+herdr-claude-view restart
 herdr-claude-view pair            # QR code and herdrchat://pair link for the app
 herdr-claude-view pair --rotate   # a new token: every paired phone must pair again
 ```
+
+The setting is kept in the state folder, so every later start uses it, also the one `open` does.
+`$HERDR_CLAUDE_VIEW_LISTEN`, when set (even to nothing), wins over it. `pair` reads the same
+setting, refuses to print a code that carries `127.0.0.1` (a phone can't reach it), and warns when
+nothing answers on the address it prints.
 
 `tailscale` stands for this machine's Tailscale IPv4. Only `/m/` is served on the extra addresses;
 any other path there is 404, and the page and `/api/` stay on `127.0.0.1`. Extra addresses must be
@@ -205,7 +212,7 @@ the machine's name.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HERDR_CLAUDE_VIEW_PORT` | `7841` | Port on every address. |
-| `HERDR_CLAUDE_VIEW_LISTEN` | (none) | Extra addresses for `/m/`, comma-separated IPs on loopback or Tailscale; `tailscale` for the Tailscale IPv4. |
+| `HERDR_CLAUDE_VIEW_LISTEN` | the saved `listen` setting | Extra addresses for `/m/`, comma-separated IPs on loopback or Tailscale; `tailscale` for the Tailscale IPv4. |
 | `HERDR_CLAUDE_VIEW_LISTEN_INSECURE` | (none) | `1` also allows other IP addresses (a LAN). Never `0.0.0.0` or `::`. |
 | `HERDR_CLAUDE_VIEW_STATE` | `~/.local/state/herdr-claude-view` | Hook mappings, the token, the server log. |
 | `HERDR_CLAUDE_VIEW_WRITE_ALLOW` | (none) | Only these terminals (addresses or names) accept writes. |
@@ -215,7 +222,7 @@ A development bridge, beside the real server, that can only write to one throwaw
 ```sh
 HERDR_CLAUDE_VIEW_PORT=7842 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev HERDR_CLAUDE_VIEW_WRITE_ALLOW=hcv-test \
   bun src/cli.ts serve
-HERDR_CLAUDE_VIEW_PORT=7842 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts pair
+HERDR_CLAUDE_VIEW_PORT=7842 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts pair --url http://127.0.0.1:7842
 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun scripts/mobile-smoke.ts --url http://127.0.0.1:7842
 ```
 

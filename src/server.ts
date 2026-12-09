@@ -1,12 +1,12 @@
 import type { ServerWebSocket } from "bun";
 import { timingSafeEqual } from "crypto";
 import index from "../web/index.html";
-import { listenAddresses } from "./auth.ts";
+import { listenAddresses, listenSpec } from "./auth.ts";
 import { gate, MAX_MESSAGE, sendMessage } from "./input.ts";
 import { MAX_FRAME, Mobile, type MobileSocketData } from "./mobile.ts";
 import { keepServing } from "./safe.ts";
 import { Transcript } from "./parse.ts";
-import { listTerminals, pickSession, terminalInfo, validTerminal, type Session, type TerminalInfo } from "./resolve.ts";
+import { listTerminals, pickSession, STATE_DIR, terminalInfo, validTerminal, type Session, type TerminalInfo } from "./resolve.ts";
 import { Tail } from "./tail.ts";
 
 export const PORT = Number(process.env.HERDR_CLAUDE_VIEW_PORT ?? 7841);
@@ -54,11 +54,11 @@ export function phoneOnly(mobile: Mobile, hostname: string, port: number, websoc
 }
 
 /** The desktop page and its API on 127.0.0.1; the phone's /m/ API there and on every extra address
- *  in $HERDR_CLAUDE_VIEW_LISTEN (src/auth.ts). Returns the addresses it listens on. */
+ *  of the listen setting (src/auth.ts). Returns the addresses it listens on. */
 export function serve(): string[] {
   keepServing();
   const mobile = new Mobile();
-  const { addresses, problems, errors } = listenAddresses();
+  const { addresses, problems, errors } = listenAddresses(listenSpec(STATE_DIR));
   if (errors.length) throw new Error(errors.join("\n"));
   for (const p of problems) console.error(`not listening: ${p}`);
   mobile.listenOn(addresses, PORT);

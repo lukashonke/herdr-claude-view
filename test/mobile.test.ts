@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, statSync, utimesSync, writeFileSync } from "fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Inbox, isUnread, peek, plain, summarize, whereOf, type HerdrTerminal } from "../src/agents.ts";
-import { canonicalIp, ensureToken, hostsFor, listenAddresses, phoneAddress, readToken, refuseMobile, refuseOrigin, sameToken } from "../src/auth.ts";
+import { canonicalIp, ensureToken, hostsFor, listenAddresses, listenSpec, phoneAddress, readToken, refuseMobile, refuseOrigin, savedListen, saveListen, sameToken } from "../src/auth.ts";
 import { plainGate, plainSendResult } from "../src/input.ts";
 import { Mobile, parseAllow, type MobileSocketData } from "../src/mobile.ts";
 import type { Op } from "../src/parse.ts";
@@ -94,6 +94,31 @@ describe("auth", () => {
     for (const lan of ["192.168.1.20", "100.128.0.1", "100.63.255.255", "fd7a:115c:a1e1::1"]) {
       expect(listenAddresses(lan, false).errors[0]).toContain("HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1");
       expect(listenAddresses(lan, true)).toEqual({ addresses: ["127.0.0.1", canonicalIp(lan)!], problems: [], errors: [] });
+    }
+  });
+
+  test("listening: the saved setting is used unless the environment names one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hcv-listen-"));
+    const env = process.env.HERDR_CLAUDE_VIEW_LISTEN;
+    try {
+      delete process.env.HERDR_CLAUDE_VIEW_LISTEN;
+      expect(savedListen(dir)).toBe("");
+      expect(listenSpec(dir)).toBe("");
+      saveListen(dir, "100.64.0.7");
+      expect(savedListen(dir)).toBe("100.64.0.7");
+      expect(listenAddresses(listenSpec(dir), false).addresses).toEqual(["127.0.0.1", "100.64.0.7"]);
+      // Set in the environment, even to nothing, it wins: a dev bridge stays on 127.0.0.1.
+      process.env.HERDR_CLAUDE_VIEW_LISTEN = "";
+      expect(listenSpec(dir)).toBe("");
+      process.env.HERDR_CLAUDE_VIEW_LISTEN = "::1";
+      expect(listenSpec(dir)).toBe("::1");
+      delete process.env.HERDR_CLAUDE_VIEW_LISTEN;
+      saveListen(dir, "");
+      expect(listenSpec(dir)).toBe("");
+    } finally {
+      if (env === undefined) delete process.env.HERDR_CLAUDE_VIEW_LISTEN;
+      else process.env.HERDR_CLAUDE_VIEW_LISTEN = env;
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

@@ -11,22 +11,22 @@ expo-camera. TypeScript is strict. Tests use vitest.
 ## Install on your phone
 
 The phone reaches the bridge on your Mac over Tailscale. Both must be on the same tailnet (the
-Tailscale app signed in on the phone). Steps, from the repo root of this checkout:
+Tailscale app signed in on the phone). The bridge is part of the desktop ⌘I server (port 7841):
 
-1. **Start the bridge on its own port** (not 7841, which the desktop ⌘I server from the main
-   checkout uses), listening on this Mac's Tailscale address too. Leave it running in a tab:
+1. **Let the server listen on this Mac's Tailscale address too.** Once; the setting is saved:
 
    ```sh
-   HERDR_CLAUDE_VIEW_PORT=7850 HERDR_CLAUDE_VIEW_LISTEN=tailscale bun src/cli.ts serve
+   herdr-claude-view listen tailscale
+   herdr-claude-view restart
    ```
 
-   It prints `phone API also on 100.x.y.z`. Only `/m/` is served there, and only with the token.
-   `HERDR_CLAUDE_VIEW_LISTEN` takes only `tailscale`, loopback or Tailscale (100.x) addresses; any
-   other value stops the server (`HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1` overrides that; don't).
-2. **Show the pairing QR code** (same two variables, so the link carries the Tailscale address):
+   `restart` prints `phone API also on 100.x.y.z`. Only `/m/` is served there, and only with the
+   token. The setting takes only `tailscale`, loopback or Tailscale (100.x) addresses
+   (`HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1` allows others; don't). `listen off` undoes it.
+2. **Show the pairing QR code:**
 
    ```sh
-   HERDR_CLAUDE_VIEW_PORT=7850 HERDR_CLAUDE_VIEW_LISTEN=tailscale bun src/cli.ts pair
+   herdr-claude-view pair
    ```
 
    The link under the code should start `herdrchat://pair?url=http%3A%2F%2F100.`. Anyone with it
@@ -39,7 +39,7 @@ Tailscale app signed in on the phone). Steps, from the repo root of this checkou
 4. **Pair**: open Herdr Chat, tap **Scan the QR code**, scan the code from step 2, tap **Pair**.
    Or paste the `herdrchat://pair?...` link into the field under the button.
 
-Stop the bridge with Ctrl+C when you don't need the phone; nothing else listens on the tailnet.
+To take the phone API off the tailnet again: `herdr-claude-view listen off`, then `restart`.
 
 ## Prerequisites (macOS)
 
@@ -83,7 +83,7 @@ Tap **Try the demo** on the first screen to use the app without a computer.
 ```sh
 # repo root: a throwaway bridge on 7843 (never 7841, the real one)
 HERDR_CLAUDE_VIEW_PORT=7843 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts serve
-HERDR_CLAUDE_VIEW_PORT=7843 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts pair --url
+HERDR_CLAUDE_VIEW_PORT=7843 HERDR_CLAUDE_VIEW_STATE=/tmp/hcv-dev bun src/cli.ts pair --url http://127.0.0.1:7843
 adb reverse tcp:7843 tcp:7843
 ```
 

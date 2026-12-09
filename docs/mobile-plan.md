@@ -54,7 +54,7 @@ phone app (mobile/, Expo)  ──HTTP + WebSocket, bearer token, over Tailscale�
 ## The bridge (`src/`)
 
 Listening
-- Default stays `127.0.0.1` only. `HERDR_CLAUDE_VIEW_LISTEN` adds addresses (comma-separated);
+- Default stays `127.0.0.1` only. The saved `listen` setting or `HERDR_CLAUDE_VIEW_LISTEN` adds addresses (comma-separated);
   the word `tailscale` means this machine's Tailscale IPv4. Never `0.0.0.0` unless asked by name.
 - `/api/*` and the page keep their Host and Origin checks on every address.
 - `/m/*` needs the pairing token (constant-time compare) and refuses requests with an `Origin`

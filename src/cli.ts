@@ -3,21 +3,25 @@ import { mkdirSync, openSync, readdirSync } from "fs";
 import { hostname } from "os";
 import { join } from "path";
 import { renderUnicodeCompact } from "uqr";
-import { addressKind, canonicalIp, ensureToken, listenAddresses, phoneAddress } from "./auth.ts";
+import { addressKind, canonicalIp, ensureToken, listenAddresses, listenSpec, phoneAddress, savedListen, saveListen } from "./auth.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 
 const PORT = Number(process.env.HERDR_CLAUDE_VIEW_PORT ?? 7841);
 const BASE = `http://127.0.0.1:${PORT}`;
-const USAGE = `usage: herdr-claude-view serve | start | open [terminal-id] | status | pair [--rotate] [--url <base>]
+const USAGE = `usage: herdr-claude-view serve | start | restart | open [terminal-id] | status
+                         | listen [<addresses> | off] | pair [--rotate] [--url <base>]
 
   serve               run the server in the foreground (${BASE})
   start               start the server in the background if it isn't running
+  restart             stop the running server and start it again in the background
   open [terminal-id]  start the server in the background if needed and show that terminal's
                       Claude session in a webview pane beside you (default: $HC_TERMINAL_ID)
   status              is the server running, and which terminals the hook has mapped
+  listen [...]        show, save or (off) clear the extra addresses the phone app reaches the
+                      server on: "tailscale" or comma-separated IPs. Applies after a restart
   pair                print the link and QR code that pair the phone app with this machine
                       (--rotate: a new token, which unpairs every phone; --url: the address
-                      the phone should use, default the first of $HERDR_CLAUDE_VIEW_LISTEN)`;
+                      the phone should use, default the Tailscale one of the listen setting)`;
 
 async function health(): Promise<{ pid: number } | null> {
   try {
@@ -25,6 +29,16 @@ async function health(): Promise<{ pid: number } | null> {
     return r.ok ? ((await r.json()) as { pid: number }) : null;
   } catch {
     return null;
+  }
+}
+
+/** Whether a server answers at this base address (any HTTP status counts). */
+async function answers(base: string): Promise<boolean> {
+  try {
+    await fetch(`${base}/m/health`, { signal: AbortSignal.timeout(1000) });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -62,6 +76,19 @@ async function main(cmd = "", arg?: string) {
     case "start":
       await ensureServer();
       return;
+    case "restart": {
+      const old = await health();
+      if (old) {
+        process.kill(old.pid);
+        for (let i = 0; i < 50 && (await health()); i++) await Bun.sleep(100);
+      }
+      await ensureServer();
+      const extra = phoneAddresses().addresses.slice(1);
+      console.log(`running on ${BASE} (pid ${(await health())?.pid})${extra.length ? `; phone API also on ${extra.join(", ")}` : ""}`);
+      return;
+    }
+    case "listen":
+      return listen(arg);
     case "open": {
       const terminal = arg ?? process.env.HC_TERMINAL_ID;
       if (!terminal || !validTerminal(terminal)) {
@@ -91,17 +118,50 @@ async function main(cmd = "", arg?: string) {
   }
 }
 
-/** Prints the link the phone app scans: the server's address for the phone, the token, this machine's name. */
-function pair(args: string[]) {
-  const rotate = args.includes("--rotate");
-  const i = args.indexOf("--url");
-  const { addresses, problems, errors } = listenAddresses();
+/** The addresses of the listen setting in force; stops on a setting the server would refuse. */
+function phoneAddresses() {
+  const found = listenAddresses(listenSpec(STATE_DIR));
+  if (found.errors.length) {
+    for (const e of found.errors) console.error(e);
+    process.exit(2);
+  }
+  for (const p of found.problems) console.error(`warning: ${p}`);
+  return found;
+}
+
+/** Shows the listen setting, or saves one that the server accepts. */
+function listen(spec?: string) {
+  if (spec === undefined) {
+    console.log(`saved: ${savedListen(STATE_DIR) || "(none: 127.0.0.1 only)"}`);
+    if (process.env.HERDR_CLAUDE_VIEW_LISTEN !== undefined)
+      console.log(`in force here: $HERDR_CLAUDE_VIEW_LISTEN="${process.env.HERDR_CLAUDE_VIEW_LISTEN}"`);
+    return;
+  }
+  const value = spec === "off" ? "" : spec;
+  const { errors, problems } = listenAddresses(value);
   if (errors.length) {
     for (const e of errors) console.error(e);
     process.exit(2);
   }
   for (const p of problems) console.error(`warning: ${p}`);
-  const address = phoneAddress(addresses);
+  saveListen(STATE_DIR, value);
+  console.log(`Saved: ${value || "127.0.0.1 only"}. Apply it with: herdr-claude-view restart`);
+  if (process.env.HERDR_CLAUDE_VIEW_LISTEN !== undefined)
+    console.error("warning: $HERDR_CLAUDE_VIEW_LISTEN is set in this shell and wins over the saved setting");
+}
+
+/** Prints the link the phone app scans: the server's address for the phone, the token, this machine's name. */
+async function pair(args: string[]) {
+  const rotate = args.includes("--rotate");
+  const i = args.indexOf("--url");
+  const address = phoneAddress(phoneAddresses().addresses);
+  if (i < 0 && addressKind(canonicalIp(address) ?? address) === "loopback") {
+    // A code that carries 127.0.0.1 pairs a phone with itself: refuse instead of printing one.
+    console.error(`The server is set to listen on 127.0.0.1 only, which a phone can't reach.
+For a phone on Tailscale:  herdr-claude-view listen tailscale && herdr-claude-view restart
+(An emulator behind \`adb reverse\`: pair --url ${BASE})`);
+    process.exit(2);
+  }
   const base = (i >= 0 ? args[i + 1] : undefined) ?? `http://${address.includes(":") ? `[${address}]` : address}:${PORT}`;
   const host = base.match(/^https?:\/\/(\[[^\]]+\]|[^/:]+)(:\d+)?$/)?.[1];
   if (!host) {
@@ -123,9 +183,9 @@ function pair(args: string[]) {
   console.log(link);
   console.log();
   if (rotate) console.log("New token: phones paired before must pair again. A running server picks it up within 5 s.");
-  if (addresses.length < 2 && i < 0)
-    console.log(`The server listens on 127.0.0.1 only. For a phone on Tailscale, start it with HERDR_CLAUDE_VIEW_LISTEN=tailscale.`);
   console.log("Anyone with this link can type into your agents' terminals. Don't share it.");
+  if (!(await answers(base)))
+    console.error(`warning: nothing answers on ${base} from this machine. Start the server there: herdr-claude-view restart`);
 }
 
 await main(process.argv[2], process.argv[3]);
