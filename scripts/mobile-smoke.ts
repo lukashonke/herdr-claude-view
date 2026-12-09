@@ -1,8 +1,10 @@
 // A scripted phone: connects to a bridge's /m/ws, authenticates, prints the inbox, watches one
 // terminal and pages its history back to the start. Read-only.
 //
-//   bun scripts/mobile-smoke.ts [--url http://127.0.0.1:7842] [--token <t> | state folder's token] [--watch <terminal>] [--turns 3]
-//                               [--origin [<origin>]]
+//   bun scripts/mobile-smoke.ts [--url http://127.0.0.1:7842] [--watch <terminal>] [--turns 3] [--origin [<origin>]]
+//
+// The token comes from $HERDR_CLAUDE_VIEW_TOKEN, else the state folder's mobile-token
+// ($HERDR_CLAUDE_VIEW_STATE): never from the command line, which other processes can read.
 //
 // --origin sends an Origin header on the WebSocket upgrade, as React Native's WebSocket always
 // does: alone, the one it would send (http://<host>:<port> of the URL); with a value, that value.
@@ -18,7 +20,11 @@ const arg = (name: string) => {
 };
 const url = arg("url") ?? `http://127.0.0.1:${process.env.HERDR_CLAUDE_VIEW_PORT ?? 7842}`;
 const state = process.env.HERDR_CLAUDE_VIEW_STATE ?? join(homedir(), ".local/state/herdr-claude-view");
-const token = arg("token") ?? readFileSync(join(state, "mobile-token"), "utf8").trim();
+if (process.argv.includes("--token")) {
+  console.error("--token is gone: other processes can read a command line. Set HERDR_CLAUDE_VIEW_TOKEN or HERDR_CLAUDE_VIEW_STATE.");
+  process.exit(2);
+}
+const token = process.env.HERDR_CLAUDE_VIEW_TOKEN || readFileSync(join(state, "mobile-token"), "utf8").trim();
 const turns = Number(arg("turns") ?? 3);
 const auth = { authorization: `Bearer ${token}` };
 const originAt = process.argv.indexOf("--origin");
