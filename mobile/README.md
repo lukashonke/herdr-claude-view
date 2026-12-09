@@ -34,8 +34,8 @@ Tailscale app signed in on the phone). Steps, from the repo root of this checkou
 3. **Install the app**: `mobile/dist/herdr-chat.apk` (build it with `npm run android:release` in
    `mobile/`). Either `adb install -r mobile/dist/herdr-chat.apk` with the phone on USB and USB
    debugging on, or copy the file to the phone and open it there (Android asks once to allow
-   installs from that app). It is signed with the standard debug key, so a newer build installs
-   over it and keeps the pairing.
+   installs from that app). It is signed with your own release key (see
+   [Release signing](#release-signing)), so a newer build installs over it and keeps the pairing.
 4. **Pair**: open Herdr Chat, tap **Scan the QR code**, scan the code from step 2, tap **Pair**.
    Or paste the `herdrchat://pair?...` link into the field under the button.
 
@@ -90,6 +90,30 @@ adb reverse tcp:7843 tcp:7843
 Pair with a link whose `url` is `http://127.0.0.1:7843`. The bridge refuses `10.0.2.2`, because
 the Host header must be one of its listen addresses. To pair, paste the link on the Pair screen
 or open it with `adb shell am start -a android.intent.action.VIEW -d '<herdrchat://pair?...>'`.
+
+## Release signing
+
+Release builds (`npm run android:release`) are signed with a private key that lives outside the
+repo, never with the debug key (that key is public: anyone could build an app that installs
+over ours). `plugins/withAndroidReleaseSigning.cjs` reads it from
+`~/.config/herdr-chat/signing.properties`, or the file `HERDR_CHAT_SIGNING` names. Without it, a
+release build stops at once and says so; debug builds don't need it.
+
+Create the key once per computer you build releases on:
+
+```sh
+D=~/.config/herdr-chat && mkdir -p $D && chmod 700 $D && umask 077
+PW=$(openssl rand -base64 33 | tr -d '/+=\n' | cut -c1-40)
+keytool -genkeypair -storetype PKCS12 -keystore $D/release.keystore -alias herdr-chat \
+  -keyalg RSA -keysize 4096 -validity 36500 -storepass "$PW" -keypass "$PW" -dname "CN=Herdr Chat"
+printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=herdr-chat\nkeyPassword=%s\n' \
+  $D/release.keystore "$PW" "$PW" > $D/signing.properties
+```
+
+Back both files up. **If the keystore is lost, no build can update the installed app**: Android
+only installs an update signed with the same key. Uninstall the app first (which forgets its
+paired computers; pair them again), then install a build signed with the new key. The same goes
+once for phones that have a build signed with the debug key from before this existed.
 
 ## Checks
 

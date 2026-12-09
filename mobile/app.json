@@ -27,7 +27,12 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "softwareKeyboardLayoutMode": "resize",
-      "blockedPermissions": ["android.permission.RECORD_AUDIO"]
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "plugins": [
       "expo-router",
@@ -73,6 +78,9 @@
         }
       ],
       "expo-image",
+      ["expo-dev-client", { "addGeneratedScheme": false }],
+      "./plugins/withAndroidDevSchemeDebugOnly.cjs",
+      "./plugins/withAndroidReleaseSigning.cjs",
       "./plugins/withAndroidGradleHeap.cjs",
       "./plugins/withAndroidNdkVersion.cjs",
       "./plugins/withAndroidWindowDisplayMetrics.cjs",
