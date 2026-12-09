@@ -15,7 +15,7 @@ import { routes } from "@/navigation";
 import { useActive } from "@/lib/useActive";
 import { useConnection } from "@/state/connect";
 import { useAgent, useSession, useWatch } from "@/state/hooks";
-import { loadEarlier, patchAgent } from "@/state/stores";
+import { agentsStore, loadEarlier, patchAgent } from "@/state/stores";
 import { AppBar, Banner, Button, Icon, IconButton, Icons, Skeleton, StatusChip, Text, useIsWide } from "@/ui";
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
@@ -103,7 +103,29 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
     [cwd, open, index, terminal, animate],
   );
 
-  const onLayout = (e: LayoutChangeEvent) => setWidth(Math.round(e.nativeEvent.layout.width));
+  // The reader's place: the first row on screen when they last let go of the list. A width change
+  // (folding or unfolding the phone, split screen, the wide layout's pane) re-flows every row; the
+  // list holds this row where it was instead of drifting to another part of the conversation.
+  const place = useRef<string | null>(null);
+  const rememberPlace = () => {
+    const list = listRef.current;
+    if (!list) return;
+    place.current = list.getState().isAtEnd ? null : (list.anchorVisibleContent({ hold: false })?.key ?? null);
+  };
+  const onLayout = (e: LayoutChangeEvent) => {
+    const next = Math.round(e.nativeEvent.layout.width);
+    if (next === width) return;
+    const list = listRef.current;
+    const st = list?.getState();
+    if (list && st && width > 0 && !st.isAtEnd) {
+      // The remembered row if it is still on screen (a fold can change width twice in a row),
+      // else whatever row is first on screen now.
+      const at = place.current ? st.indexByKey(place.current) : undefined;
+      const onScreen = at !== undefined && at >= st.start && at <= st.end;
+      list.anchorVisibleContent(onScreen ? { key: place.current! } : undefined);
+    }
+    setWidth(next);
+  };
   const gutter = Math.max(GUTTER, (width - READING_WIDTH) / 2);
   const content = useMemo(() => ({ width: Math.max(0, width - 2 * gutter), gutter }), [width, gutter]);
 
@@ -187,6 +209,8 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 onScroll={onScroll}
+                onScrollEndDrag={rememberPlace}
+                onMomentumScrollEnd={rememberPlace}
                 scrollEventThrottle={32}
                 contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 12 }}
                 ListHeaderComponent={<EarlierControl terminal={terminal} />}
@@ -312,6 +336,7 @@ function useMarkSeen(terminal: string, unread: boolean) {
   const [focused, setFocused] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState === "active");
   const opened = useRef(false);
+  const refused = useRef(false);
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
@@ -323,10 +348,20 @@ function useMarkSeen(terminal: string, unread: boolean) {
     return () => sub.remove();
   }, []);
   useEffect(() => {
-    if (!connection || !focused || !foreground) return;
+    if (!connection || !focused || !foreground || refused.current) return;
     if (opened.current && !unread) return;
     opened.current = true;
+    const was = unread;
     patchAgent(terminal, { unread: false });
-    connection.seen(terminal).catch(() => {});
+    connection.seen(terminal).then(
+      (r) => r.ok || undo(),
+      () => undo(),
+    );
+    // The bridge kept it unread (writes not allowed, or an error): show that again, and don't
+    // retry while this chat stays open.
+    function undo() {
+      refused.current = true;
+      if (was && agentsStore.getState().byTerminal[terminal]?.unread === false) patchAgent(terminal, { unread: true });
+    }
   }, [connection, focused, foreground, unread, terminal]);
 }

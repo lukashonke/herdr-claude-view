@@ -3,15 +3,17 @@
 // and tables that keep their columns readable and scroll sideways when wider than the chat.
 // Parsing lives in src/lib/markdown.ts; this file only draws the tree.
 import * as Clipboard from "expo-clipboard";
-import { createContext, memo, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Linking, Pressable, ScrollView, Text as RNText, View } from "react-native";
 
 import { haptic } from "@/lib/haptics";
 import { highlight, type Hl } from "@/lib/highlight";
 import { parseMarkdown, type Align, type Inline, type MdBlock } from "@/lib/markdown";
 import { cn } from "@/lib/cn";
+import { withAlpha } from "@/lib/color";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { Icon, Icons, Text } from "@/ui";
+import { GUTTER } from "./layout";
 
 /** The width the chat's content has (the list's width minus its gutters), and the gutter. */
 export const ContentWidth = createContext<{ width: number; gutter: number }>({ width: 360, gutter: 16 });
@@ -273,18 +275,48 @@ function Table({ block: b }: { block: Extract<MdBlock, { t: "table" }> }) {
     </View>
   );
   if (!scrolls) return grid;
-  // Wide tables scroll from edge to edge of the chat, starting aligned with the text.
+  return <ScrollingTable grid={grid} gutter={gutter} />;
+}
+
+/** Width of the fade that says a scrolling table goes on past an edge. */
+const EDGE_FADE = 28;
+
+/**
+ * A table wider than the chat scrolls sideways. It reaches past the text into the chat's side
+ * padding (at most a phone's gutter, so it stays with the column on wide screens), starts
+ * aligned with the text, and fades out at an edge it continues past.
+ */
+function ScrollingTable({ grid, gutter }: { grid: ReactNode; gutter: number }) {
+  const colors = useColors();
+  const bleed = Math.min(gutter, GUTTER);
+  const [box, setBox] = useState({ x: 0, view: 0, content: 0 });
+  const more = { left: box.x > 2, right: box.x + box.view < box.content - 2 };
+  const fade = (to: "left" | "right") =>
+    `linear-gradient(to ${to}, ${withAlpha(colors.screen, 0)} 0%, ${withAlpha(colors.screen, 0.92)} 100%)`;
   return (
-    <ScrollView
-      horizontal
-      nestedScrollEnabled
-      showsHorizontalScrollIndicator={false}
-      style={{ marginHorizontal: -gutter }}
-      contentContainerStyle={{ paddingHorizontal: gutter }}
-      accessibilityHint="Scrolls sideways"
-    >
-      {grid}
-    </ScrollView>
+    <View style={{ marginHorizontal: -bleed }}>
+      <ScrollView
+        horizontal
+        nestedScrollEnabled
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: bleed }}
+        accessibilityHint="Scrolls sideways"
+        scrollEventThrottle={32}
+        onLayout={(e) => {
+          const view = e.nativeEvent.layout.width;
+          setBox((b) => (b.view === view ? b : { ...b, view }));
+        }}
+        onContentSizeChange={(content) => setBox((b) => (b.content === content ? b : { ...b, content }))}
+        onScroll={(e) => {
+          const x = e.nativeEvent.contentOffset.x;
+          setBox((b) => ((b.x > 2) === (x > 2) && (b.x + b.view < b.content - 2) === (x + b.view < b.content - 2) ? b : { ...b, x }));
+        }}
+      >
+        {grid}
+      </ScrollView>
+      {more.left && <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: EDGE_FADE, backgroundImage: fade("left") }} />}
+      {more.right && <View pointerEvents="none" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: EDGE_FADE, backgroundImage: fade("right") }} />}
+    </View>
   );
 }
 
