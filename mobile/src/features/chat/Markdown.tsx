@@ -61,6 +61,12 @@ function BlockView({ block: b, tone }: { block: MdBlock; tone: "default" | "mute
       return <Table block={b} />;
     case "hr":
       return <View className="my-1 h-px bg-separator" />;
+    case "plain":
+      return (
+        <Text selectable tone={tone}>
+          {b.text}
+        </Text>
+      );
   }
 }
 

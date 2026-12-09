@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { highlight, languageOf } from "./highlight";
-import { inlineText, parseMarkdown } from "./markdown";
+import { inlineText, MAX_MARKDOWN_CHARS, parseMarkdown } from "./markdown";
 
 describe("parseMarkdown", () => {
   it("keeps raw html as text and drops non-http link targets", () => {
@@ -58,5 +58,40 @@ describe("highlight", () => {
   it("leaves unknown languages plain", () => {
     expect(languageOf("mermaid")).toBeNull();
     expect(highlight("a\n\nb", "mermaid")).toEqual([[{ text: "a", hl: null }], [], [{ text: "b", hl: null }]]);
+  });
+});
+
+describe("hostile input", () => {
+  // marked's inline parsing is quadratic on some input; the app must not freeze on it.
+  const cases: [string, string][] = [
+    ["a*", "a*".repeat(60_000)],
+    ["**a", "**a".repeat(40_000)],
+    ["*a ", "*a ".repeat(16_000)],
+  ];
+  it.each(cases)("shows %s repeated past the limit as plain text, at once", (_name, src) => {
+    const t = performance.now();
+    const out = parseMarkdown(src);
+    expect(performance.now() - t).toBeLessThan(50);
+    expect(out).toEqual([{ t: "plain", text: src }]);
+  });
+
+  it("parses the worst known pattern just under the limit within a time bound", () => {
+    const src = "a*".repeat(Math.floor(MAX_MARKDOWN_CHARS / 2));
+    const t = performance.now();
+    parseMarkdown(src);
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+
+  it("flattens quotes nested deeper than a few levels instead of nesting thousands of views", () => {
+    const out = parseMarkdown(`${"> ".repeat(40)}deep`);
+    let depth = 0;
+    let b = out[0];
+    while (b?.t === "quote") {
+      depth++;
+      b = b.c[0];
+    }
+    expect(depth).toBeGreaterThan(0);
+    expect(depth).toBeLessThanOrEqual(10);
+    expect(JSON.stringify(b)).toContain("deep");
   });
 });

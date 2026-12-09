@@ -29,14 +29,27 @@ export type MdBlock =
   | { t: "quote"; c: MdBlock[] }
   | { t: "list"; ordered: boolean; start: number; items: ListItem[] }
   | { t: "table"; align: Align[]; header: Inline[][]; rows: Inline[][][] }
-  | { t: "hr" };
+  | { t: "hr" }
+  /** Text shown as it is, unparsed: too long to parse safely (see MAX_MARKDOWN_CHARS). */
+  | { t: "plain"; text: string };
+
+/**
+ * Longer text is not parsed. marked's inline parsing is quadratic on some input ("a*" repeated:
+ * 280 ms for 48k characters in V8, several times that in Hermes), and the parse runs on the JS
+ * thread, which would freeze the app. Real replies stay far below this.
+ */
+export const MAX_MARKDOWN_CHARS = 20_000;
+/** Quotes and lists nested deeper than this are shown as their source text: each level is a
+ *  nested view, and a hostile "> > > …" would otherwise build thousands. */
+const MAX_DEPTH = 8;
 
 export function safeHref(href: string | null | undefined): string | null {
   const h = (href ?? "").trim();
   return /^https?:\/\//i.test(h) ? h : null;
 }
 
-function inline(tokens: readonly Token[] | undefined): Inline[] {
+function inline(tokens: readonly Token[] | undefined, depth = 0): Inline[] {
+  if (depth > MAX_DEPTH) return [{ t: "text", text: (tokens ?? []).map((t) => t.raw).join("") }];
   const out: Inline[] = [];
   const text = (s: string) => {
     if (!s) return;
@@ -48,7 +61,7 @@ function inline(tokens: readonly Token[] | undefined): Inline[] {
     switch (tok.type) {
       case "text": {
         const tt = tok as Tokens.Text;
-        if (tt.tokens?.length) out.push(...inline(tt.tokens));
+        if (tt.tokens?.length) out.push(...inline(tt.tokens, depth + 1));
         else text(tt.text);
         break;
       }
@@ -56,13 +69,13 @@ function inline(tokens: readonly Token[] | undefined): Inline[] {
         text((tok as Tokens.Escape).text);
         break;
       case "strong":
-        out.push({ t: "strong", c: inline((tok as Tokens.Strong).tokens) });
+        out.push({ t: "strong", c: inline((tok as Tokens.Strong).tokens, depth + 1) });
         break;
       case "em":
-        out.push({ t: "em", c: inline((tok as Tokens.Em).tokens) });
+        out.push({ t: "em", c: inline((tok as Tokens.Em).tokens, depth + 1) });
         break;
       case "del":
-        out.push({ t: "del", c: inline((tok as Tokens.Del).tokens) });
+        out.push({ t: "del", c: inline((tok as Tokens.Del).tokens, depth + 1) });
         break;
       case "codespan":
         out.push({ t: "code", text: (tok as Tokens.Codespan).text });
@@ -72,7 +85,7 @@ function inline(tokens: readonly Token[] | undefined): Inline[] {
         break;
       case "link": {
         const l = tok as Tokens.Link;
-        out.push({ t: "link", href: safeHref(l.href), c: inline(l.tokens) });
+        out.push({ t: "link", href: safeHref(l.href), c: inline(l.tokens, depth + 1) });
         break;
       }
       case "image": {
@@ -91,7 +104,8 @@ function inline(tokens: readonly Token[] | undefined): Inline[] {
   return out;
 }
 
-function blocks(tokens: readonly Token[]): MdBlock[] {
+function blocks(tokens: readonly Token[], depth = 0): MdBlock[] {
+  if (depth > MAX_DEPTH) return [{ t: "plain", text: tokens.map((t) => t.raw).join("").trim() }];
   const out: MdBlock[] = [];
   for (const tok of tokens) {
     switch (tok.type) {
@@ -119,7 +133,7 @@ function blocks(tokens: readonly Token[]): MdBlock[] {
         break;
       }
       case "blockquote":
-        out.push({ t: "quote", c: blocks((tok as Tokens.Blockquote).tokens) });
+        out.push({ t: "quote", c: blocks((tok as Tokens.Blockquote).tokens, depth + 1) });
         break;
       case "list": {
         const l = tok as Tokens.List;
@@ -127,7 +141,7 @@ function blocks(tokens: readonly Token[]): MdBlock[] {
           t: "list",
           ordered: l.ordered,
           start: typeof l.start === "number" ? l.start : 1,
-          items: l.items.map((it) => ({ task: it.task ? !!it.checked : null, c: blocks(it.tokens) })),
+          items: l.items.map((it) => ({ task: it.task ? !!it.checked : null, c: blocks(it.tokens, depth + 1) })),
         });
         break;
       }
@@ -157,6 +171,7 @@ function blocks(tokens: readonly Token[]): MdBlock[] {
 }
 
 export function parseMarkdown(src: string): MdBlock[] {
+  if (src.length > MAX_MARKDOWN_CHARS) return [{ t: "plain", text: src }];
   try {
     return blocks(Lexer.lex(src, { gfm: true }));
   } catch {
