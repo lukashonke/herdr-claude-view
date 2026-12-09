@@ -13,6 +13,7 @@ import { optionKey, parsePrompt } from "./prompt.ts";
 import type { ActionResult, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 import { safely } from "./safe.ts";
+import { SidebarSource } from "./sidebar.ts";
 import { blockedState, Sessions } from "./session.ts";
 
 export const PROTOCOL = 1 as const;
@@ -36,6 +37,7 @@ export interface MobileSocketData {
   stops: Map<string, () => void>; // watched terminals
   asked?: Map<string, number>; // the latest watch/unwatch per terminal, while a watch is being checked
   stopInbox?: () => void;
+  stopSidebar?: () => void;
   timer?: ReturnType<typeof setTimeout>;
 }
 type Socket = ServerWebSocket<MobileSocketData>;
@@ -47,6 +49,8 @@ export interface MobileOptions {
   /** Terminal addresses or names that may be written to; empty: any agent terminal. */
   writeAllow?: string[];
   inbox?: Inbox;
+  /** The desktop sidebar's arrangement; default: read from the Herdr app on this machine. */
+  sidebar?: Pick<SidebarSource, "subscribe">;
   log?: (line: string) => void;
   /** For tests: how long a socket may stay unauthenticated, and how often the token is re-read. */
   authWait?: number;
@@ -60,6 +64,7 @@ const fail = (status: number, reason: string) => Response.json({ ok: false, reas
 
 export class Mobile {
   readonly inbox: Inbox;
+  private sidebar: Pick<SidebarSource, "subscribe">;
   private sessions: Sessions;
   private stateDir: string;
   private allow: string[];
@@ -78,6 +83,7 @@ export class Mobile {
     this.hosts = o.hosts ?? new Set();
     this.allow = o.writeAllow ?? parseAllow();
     this.inbox = o.inbox ?? new Inbox();
+    this.sidebar = o.sidebar ?? new SidebarSource(this.inbox);
     this.sessions = new Sessions(this.inbox);
     this.log = o.log ?? ((l) => console.log(l));
     this.authWait = o.authWait ?? AUTH_WAIT;
@@ -278,6 +284,7 @@ export class Mobile {
     this.pending.delete(ws);
     clearTimeout(ws.data.timer);
     ws.data.stopInbox?.();
+    ws.data.stopSidebar?.();
     for (const stop of ws.data.stops.values()) stop();
     ws.data.stops.clear();
     if (!this.sockets.size && this.rotationTimer) clearInterval(this.rotationTimer), (this.rotationTimer = null);
@@ -297,7 +304,11 @@ export class Mobile {
       if (this.sockets.size - this.pending.size > MAX_PHONES) return this.deny(ws, `at most ${MAX_PHONES} connections at once`, CLOSE.busy);
       ws.data.token = token;
       this.send(ws, { type: "hello", protocol: PROTOCOL, machine: MACHINE, server: SERVER });
-      ws.data.stopInbox = this.inbox.subscribe((agents) => this.send(ws, { type: "agents", agents }));
+      ws.data.stopInbox = this.inbox.subscribe((agents) => {
+        this.send(ws, { type: "agents", agents });
+        // The sidebar after the first agents frame, then whenever it changes.
+        if (!ws.data.stopSidebar && ws.readyState === 1) ws.data.stopSidebar = this.sidebar.subscribe((sidebar) => this.send(ws, { type: "sidebar", sidebar }));
+      });
       return;
     }
     switch (f.type) {

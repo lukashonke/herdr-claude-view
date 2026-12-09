@@ -37,7 +37,8 @@ export async function startMobile(terminals: HerdrTerminal[], o: Partial<MobileO
   const dir = tmp();
   const token = ensureToken(dir);
   const log: string[] = [];
-  const mobile = new Mobile({ stateDir: dir, inbox: fakeInbox(terminals), writeAllow: [], log: (l) => log.push(l), ...o });
+  // No sidebar unless a test gives one: the real one would ask this machine's Herdr app.
+  const mobile = new Mobile({ stateDir: dir, inbox: fakeInbox(terminals), sidebar: { subscribe: () => () => {} }, writeAllow: [], log: (l) => log.push(l), ...o });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
