@@ -44,8 +44,12 @@ export interface BridgeOptions {
 }
 
 /** Give up on a try when `hello` hasn't come by then (the bridge wants `auth` within 5 s). */
-/** Close code the bridge uses after refusing the token. */
+/** Close code the bridge uses after refusing the token: only a new pairing helps. */
 export const DENIED_CLOSE_CODE = 4001;
+/** No auth frame reached the bridge in time (a slow network): retry as usual. */
+export const AUTH_TIMEOUT_CLOSE_CODE = 4002;
+/** The bridge has too many connections: retry later, with the usual growing backoff. */
+export const BUSY_CLOSE_CODE = 4003;
 export const HELLO_TIMEOUT_MS = 8_000;
 /** While online, ping this often... */
 export const PING_INTERVAL_MS = 15_000;
@@ -356,6 +360,8 @@ export class BridgeConnection implements Connection {
  * reason the bridge itself sent is worth showing.
  */
 export function closeReason(ev: { code?: number; reason?: string }, opened: boolean): string {
+  if (ev.code === AUTH_TIMEOUT_CLOSE_CODE) return "The bridge didn't get this phone's key in time";
+  if (ev.code === BUSY_CLOSE_CODE) return "The bridge has too many connections open";
   if (ev.reason && ev.code !== undefined && ev.code !== 1006) return `The bridge closed the connection: ${ev.reason}`;
   return opened ? "Lost the connection to the bridge" : "Can't reach the bridge";
 }

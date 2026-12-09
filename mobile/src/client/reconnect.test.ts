@@ -263,6 +263,25 @@ describe("BridgeConnection", () => {
     expect(h.sockets).toHaveLength(1);
   });
 
+  it("retries after 4002 (auth timeout) and 4003 (too many connections) with a growing backoff", () => {
+    const h = harness();
+    h.conn.start();
+    h.last().open();
+    h.last().drop("auth timeout", 4002);
+    expect(h.conn.state).toMatchObject({ phase: "waiting", attempt: 1, reason: "The bridge didn't get this phone's key in time" });
+    h.advance(backoffDelay(1, 0));
+    expect(h.sockets).toHaveLength(2);
+    h.last().open();
+    h.last().drop("busy", 4003);
+    expect(h.conn.state).toMatchObject({ phase: "waiting", attempt: 2, reason: "The bridge has too many connections open" });
+    h.advance(backoffDelay(2, 0) - 1);
+    expect(h.sockets).toHaveLength(2);
+    h.advance(1);
+    expect(h.sockets).toHaveLength(3);
+    h.hello();
+    expect(h.statuses.at(-1)?.kind).toBe("online");
+  });
+
   it("watches again when history answers 409, so the bridge sends a fresh reset batch", async () => {
     const h = harness(async () => new Response(JSON.stringify({ ok: false, reason: "The session changed" }), { status: 409 }));
     h.conn.start();
