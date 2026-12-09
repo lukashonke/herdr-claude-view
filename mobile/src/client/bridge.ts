@@ -157,8 +157,10 @@ export class BridgeConnection implements Connection {
     }
     this.socket = socket;
     const current = () => generation === this.generation;
+    let opened = false;
     socket.onopen = () => {
       if (!current()) return;
+      opened = true;
       this.sendFrame({ type: "auth", token: this.options.token, client: this.options.client });
     };
     socket.onmessage = (ev) => {
@@ -171,7 +173,7 @@ export class BridgeConnection implements Connection {
       if (!current()) return;
       // 4001: the bridge refused the token (normally after a `denied` frame). Retrying can't help.
       if (ev.code === DENIED_CLOSE_CODE) return this.dispatch({ type: "denied", reason: ev.reason || "The pairing is no longer valid" });
-      this.lost(generation, ev.reason ? `Connection closed: ${ev.reason}` : "Connection lost");
+      this.lost(generation, closeReason(ev, opened));
     };
     this.helloTimer = this.deps.setTimeout(() => {
       this.helloTimer = null;
@@ -345,6 +347,17 @@ export class BridgeConnection implements Connection {
   private async request<T>(method: "GET" | "POST", path: string, body?: unknown, accept: number[] | "any-json" = []): Promise<T> {
     return bridgeRequest<T>(this.deps, this.base, this.options.token, method, path, body, accept);
   }
+}
+
+/**
+ * What to tell the person when the socket closes. React Native reports a failed socket as code
+ * 1006 with the network library's own text as the reason ("unexpected end of stream on
+ * http://…", "Failed to connect to /100.76.1.2:7841"), which means nothing to a person; only a
+ * reason the bridge itself sent is worth showing.
+ */
+export function closeReason(ev: { code?: number; reason?: string }, opened: boolean): string {
+  if (ev.reason && ev.code !== undefined && ev.code !== 1006) return `The bridge closed the connection: ${ev.reason}`;
+  return opened ? "Lost the connection to the bridge" : "Can't reach the bridge";
 }
 
 /** One HTTP call to the bridge. Exported for the pairing check, which has no connection yet. */

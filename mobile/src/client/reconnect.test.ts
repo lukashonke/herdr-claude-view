@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BridgeConnection, HELLO_TIMEOUT_MS, PING_INTERVAL_MS, PONG_TIMEOUT_MS, socketUrl, type SocketLike } from "./bridge";
+import { BridgeConnection, closeReason, HELLO_TIMEOUT_MS, PING_INTERVAL_MS, PONG_TIMEOUT_MS, socketUrl, type SocketLike } from "./bridge";
 import type { ConnectionSink, ConnectionStatus } from "./connection";
 import type { ClientFrame, ServerFrame } from "./protocol";
 import { BACKOFF_MAX_MS, backoffDelay, step, type LinkState } from "./reconnect";
@@ -271,6 +271,18 @@ describe("BridgeConnection", () => {
     h.last().sent.length = 0;
     await expect(h.conn.history("t1", "cur")).rejects.toMatchObject({ status: 409 });
     expect(h.last().sent).toEqual([{ type: "watch", terminal: "t1", turns: 3 }]);
+  });
+
+  it("words a failed socket plainly, and shows only reasons the bridge sent", () => {
+    // React Native: code 1006 and the network library's text.
+    expect(closeReason({ code: 1006, reason: "unexpected end of stream on http://127.0.0.1:7843/..." }, true)).toBe("Lost the connection to the bridge");
+    expect(closeReason({ code: 1006, reason: "Failed to connect to /100.76.1.2:7841" }, false)).toBe("Can't reach the bridge");
+    expect(closeReason({ code: 1001, reason: "server shutting down" }, true)).toBe("The bridge closed the connection: server shutting down");
+    expect(closeReason({}, true)).toBe("Lost the connection to the bridge");
+    const h = harness();
+    h.conn.start();
+    h.last().drop("unexpected end of stream", 1006);
+    expect(h.conn.state).toMatchObject({ phase: "waiting", reason: "Can't reach the bridge" });
   });
 
   it("stop closes the socket and no timer reopens it", () => {
