@@ -148,6 +148,21 @@ describe("pending sends", () => {
     expect(types(e)).toEqual(["user", "text", "pending"]);
   });
 
+  it("match slash commands and shell escapes, which the transcript records as command blocks", () => {
+    const blocks = [
+      { kind: "command" as const, id: "c1", name: "/model", args: "opus" },
+      { kind: "command" as const, id: "c2", name: "!", args: "ls  -la" },
+      { kind: "command" as const, id: "c3", name: "/clear", args: "" },
+    ];
+    const p = [
+      { id: "1", text: "/model opus", state: "sent" as const, baseline: 0 },
+      { id: "2", text: "!ls -la", state: "sent" as const, baseline: 0 },
+      { id: "3", text: "/clear", state: "sent" as const, baseline: 0 },
+      { id: "4", text: "/compact", state: "sent" as const, baseline: 0 },
+    ];
+    expect(unmatchedSends(p, blocks).map((x) => x.id)).toEqual(["4"]);
+  });
+
   it("need one new block each when the same text is sent twice", () => {
     const t = new TurnBuilder(T0);
     t.user("ok");

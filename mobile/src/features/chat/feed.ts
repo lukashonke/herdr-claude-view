@@ -241,13 +241,22 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-/** How many user blocks carry exactly this text (the transcript's copy of a send). */
+/** How many blocks are the transcript's copy of this send: a user message with the same text, or
+ *  a command block for a slash command ("/model opus") or shell escape ("!ls") as typed. */
 export function countUserText(blocks: readonly Block[], text: string): number {
-  const t = text.trim();
+  const t = squash(text);
   let n = 0;
-  for (const b of blocks) if (b.kind === "user" && b.text.trim() === t) n++;
+  for (const b of blocks) if (sentAs(b) === t) n++;
   return n;
 }
+
+function sentAs(b: Block): string | null {
+  if (b.kind === "user") return squash(b.text);
+  if (b.kind === "command") return squash(b.name === "!" ? `!${b.args}` : `${b.name} ${b.args}`);
+  return null;
+}
+
+const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Sends the transcript doesn't show yet: fewer matching user blocks than when sent, plus one. */
 export function unmatchedSends(pending: readonly PendingSend[], blocks: readonly Block[]): PendingSend[] {
