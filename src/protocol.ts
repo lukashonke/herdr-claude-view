@@ -76,8 +76,13 @@ export interface SpaceSummary {
   color: string;
   /** -2 lowered for good (grey avatar), -1 low for today, 0 normal, 1 high for today. Expired ones are 0. */
   priority: -2 | -1 | 0 | 1;
-  /** The repo its first terminal is in. Null when it is no repo or git could not answer. */
-  git: { branch: string; ahead: number; behind: number } | null;
+  /** The repo its first terminal is in. Null when it is no repo or git could not answer.
+   *  `repo`: the repo's name, only where the desktop shows it next to the space's name (not for a
+   *  worktree under its checkout, not when the space is named like the repo); else null. */
+  git: { branch: string; ahead: number; behind: number; repo: string | null } | null;
+  /** A git worktree's space shown under its checkout: the id of the open space, in the same
+   *  workspace, that holds the repo's main checkout. Null for every other space. */
+  worktreeOf: string | null;
 }
 
 /** A space put away on the desktop: no terminals run, it can be woken there. Read-only here. */
@@ -93,7 +98,9 @@ export interface HibernatedSpace {
 }
 
 export interface Sidebar {
-  /** Every open space, in the desktop's order (also spaces without agents). */
+  /** Every open space (also spaces without agents), in the order the desktop shows them: its own
+   *  order, except that each worktree space comes right after its checkout's space (after that
+   *  checkout's other worktrees, in their own order). Filter by workspace and the order holds. */
   spaces: SpaceSummary[];
   /** Newest first. */
   hibernated: HibernatedSpace[];

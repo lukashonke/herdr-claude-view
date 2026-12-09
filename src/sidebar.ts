@@ -48,7 +48,18 @@ export interface AppSpace {
   tabs?: { terminals?: { terminal?: string }[] }[];
 }
 
-type Git = SpaceSummary["git"];
+/** What git says about a place: branch and ahead/behind, and which repo it is in. */
+export interface RepoGit {
+  branch: string;
+  ahead: number;
+  behind: number;
+  /** The repo's common git folder, the same for its checkout and every worktree. */
+  repo: string;
+  /** The repo's name: its checkout's folder name. */
+  name: string;
+  /** A worktree (not the main checkout). */
+  linked: boolean;
+}
 
 /** The spaces on this machine from `herdr-app ls`'s output; null when it isn't that. */
 export function appSpaces(ls: unknown): AppSpace[] | null {
@@ -59,21 +70,17 @@ export function appSpaces(ls: unknown): AppSpace[] | null {
 
 /** The sidebar from the app's spaces, its shared.json and each space's git. Pure. Null when
  *  shared.json isn't an object (missing or broken). */
-export function sidebarOf(spaces: AppSpace[], shared: unknown, gitOf: (id: string) => Git, now: number): Sidebar | null {
+export function sidebarOf(spaces: AppSpace[], shared: unknown, gitOf: (id: string) => RepoGit | null, now: number): Sidebar | null {
   if (!shared || typeof shared !== "object" || Array.isArray(shared)) return null;
   const s = shared as Record<string, unknown>;
   const personal = new Set(Array.isArray(s["space.personal"]) ? s["space.personal"].filter((x) => typeof x === "string") : []);
   const workspace = (id: string): Workspace => (personal.has(id) ? "personal" : "default");
   const colors = obj(s["space.colors"]);
   const priority = obj(s["space.priority"]);
-  const open: SpaceSummary[] = spaces.map((w) => ({
-    id: w.id,
-    name: w.name,
-    workspace: workspace(w.id),
-    color: colorOf(colors[w.id]),
-    priority: priorityOf(priority[w.id], now),
-    git: gitOf(w.id),
-  }));
+  const open = grouped(
+    spaces.map((w) => ({ id: w.id, name: w.name, workspace: workspace(w.id), color: colorOf(colors[w.id]), priority: priorityOf(priority[w.id], now) })),
+    gitOf,
+  );
   const hibernated: HibernatedSpace[] = (Array.isArray(s["space.hibernated"]) ? s["space.hibernated"] : [])
     .filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && typeof r.id === "string" && typeof r.name === "string" && !r.machine)
     .map((r) => ({
@@ -94,6 +101,33 @@ export function sidebarOf(spaces: AppSpace[], shared: unknown, gitOf: (id: strin
   };
 }
 
+/**
+ * The spaces as the sidebar mod lists them (its `ordered`): in the desktop's order, except that a
+ * worktree's space goes right after the first space of its repo's main checkout in the same
+ * workspace (the mod shows one workspace at a time). The repo's name shows only where the mod's
+ * `gitTail` shows it: not for a worktree under its checkout, not when the space is named like it.
+ */
+function grouped(list: Omit<SpaceSummary, "git" | "worktreeOf">[], gitOf: (id: string) => RepoGit | null): SpaceSummary[] {
+  const rows = list.map((w) => ({ w, g: gitOf(w.id) }));
+  const key = (ws: string, repo: string) => JSON.stringify([ws, repo]);
+  const mains = new Map<string, string>(); // workspace + repo -> the first space with its main checkout
+  for (const { w, g } of rows) if (g && !g.linked && !mains.has(key(w.workspace, g.repo))) mains.set(key(w.workspace, g.repo), w.id);
+  const under = (r: (typeof rows)[number]) => (r.g?.linked ? (mains.get(key(r.w.workspace, r.g.repo)) ?? null) : null);
+  const out: SpaceSummary[] = [];
+  const summary = (r: (typeof rows)[number], worktreeOf: string | null): SpaceSummary => {
+    const g = r.g;
+    const shown = !worktreeOf && g && g.name.toLowerCase() !== r.w.name.toLowerCase() ? g.name : null;
+    return { ...r.w, git: g && { branch: g.branch, ahead: g.ahead, behind: g.behind, repo: shown }, worktreeOf };
+  };
+  for (const r of rows) {
+    if (under(r)) continue;
+    out.push(summary(r, null));
+    if (r.g && !r.g.linked && mains.get(key(r.w.workspace, r.g.repo)) === r.w.id)
+      for (const k of rows) if (under(k) === r.w.id) out.push(summary(k, r.w.id));
+  }
+  return out;
+}
+
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 /** Where a space is now: its first terminal's folder (the program in front's), else where it was made. */
@@ -108,7 +142,7 @@ export function placeOf(w: AppSpace, terminal: (address: string) => HerdrTermina
 }
 
 /** `git status --porcelain=v2 --branch` output as branch and ahead/behind. */
-export function parseStatus(out: string): NonNullable<Git> {
+export function parseStatus(out: string): { branch: string; ahead: number; behind: number } {
   const git = { branch: "", ahead: 0, behind: 0 };
   for (const line of out.split("\n")) {
     if (line.startsWith("# branch.head ")) git.branch = line.slice(14);
@@ -119,6 +153,13 @@ export function parseStatus(out: string): NonNullable<Git> {
     }
   }
   return git;
+}
+
+/** A repo's identity from `git rev-parse --git-common-dir --show-toplevel` (the mod's rules). */
+export function repoOf(common: string, top: string): { repo: string; name: string; linked: boolean } {
+  const base = (p: string) => p.replace(/\/+$/, "").split("/").pop() ?? p;
+  const name = common.endsWith("/.git") ? base(common.slice(0, -5)) : base(common).replace(/\.git$/, "");
+  return { repo: common, name, linked: common !== `${top}/.git` };
 }
 
 /** A command's output, or null when it failed, couldn't start or took longer than `ms`. A process
@@ -148,8 +189,7 @@ export async function run(argv: string[], opts: { cwd?: string; ms?: number } = 
 }
 
 interface GitEntry {
-  git: Git;
-  repo: string | null; // the repo's common git folder: places in one repo move together
+  git: RepoGit | null;
   checked: number;
   unsure: boolean; // git couldn't answer (not "not a repo"): asked again at the fallback
 }
@@ -171,8 +211,8 @@ export class GitCache {
 
   /** The place and every other known one in the same repo. */
   sameRepo(place: string): string[] {
-    const repo = this.entries.get(place)?.repo;
-    return repo ? [...this.entries].filter(([, e]) => e.repo === repo).map(([k]) => k) : [place];
+    const repo = this.entries.get(place)?.git?.repo;
+    return repo ? [...this.entries].filter(([, e]) => e.git?.repo === repo).map(([k]) => k) : [place];
   }
 
   /** Places whose fallback is due. */
@@ -214,14 +254,17 @@ export class GitCache {
     const r = await run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "--untracked-files=no"], { cwd: place, ms: this.ms });
     const old = this.entries.get(place);
     // Couldn't ask (timed out, didn't start): keep what it showed, ask again at the fallback.
-    if (!r) return void this.entries.set(place, { git: old?.git ?? null, repo: old?.repo ?? null, checked, unsure: true });
+    if (!r) return void this.entries.set(place, { git: old?.git ?? null, checked, unsure: true });
     if (r.code !== 0) {
       // Only git's own "no" is remembered as no repo; anything else is asked again later.
-      this.entries.set(place, { git: null, repo: null, checked, unsure: !/not a git repository/i.test(r.err) });
+      this.entries.set(place, { git: null, checked, unsure: !/not a git repository/i.test(r.err) });
       return;
     }
-    const common = await run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: place, ms: this.ms });
-    this.entries.set(place, { git: parseStatus(r.out), repo: common?.code === 0 ? common.out.trim() : null, checked, unsure: false });
+    // The repo's own git folder names it; a worktree's top folder differs from its checkout's.
+    const where = await run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"], { cwd: place, ms: this.ms });
+    const [repo, top] = where?.code === 0 ? where.out.trim().split("\n") : [];
+    if (!repo || !top) return void this.entries.set(place, { git: old?.git ?? null, checked, unsure: true });
+    this.entries.set(place, { git: { ...parseStatus(r.out), ...repoOf(repo, top) }, checked, unsure: false });
   }
 }
 

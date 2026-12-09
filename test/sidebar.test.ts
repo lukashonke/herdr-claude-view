@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { Inbox, type HerdrTerminal } from "../src/agents.ts";
 import type { ServerFrame, Sidebar } from "../src/protocol.ts";
-import { appSpaces, colorOf, GitCache, MARK, parseStatus, placeOf, priorityOf, run, SidebarSource, sidebarOf, type AppSpace } from "../src/sidebar.ts";
+import { appSpaces, colorOf, GitCache, MARK, parseStatus, placeOf, priorityOf, repoOf, run, SidebarSource, sidebarOf, type AppSpace } from "../src/sidebar.ts";
 import { agent, socket, startMobile, tmp } from "./helpers.ts";
 
 const NOW = 1_800_000_000_000;
@@ -33,12 +33,13 @@ describe("the sidebar from the app's state", () => {
   };
 
   test("workspaces, colors, priorities, hibernated, in the desktop's order", () => {
-    const git = { branch: "feature", ahead: 2, behind: 0 };
+    const git = { branch: "feature", ahead: 2, behind: 0, repo: "/code/shop/.git", name: "shop", linked: false };
     expect(sidebarOf(spaces, shared, (id) => (id === "s1" ? git : null), NOW)).toEqual({
       spaces: [
-        { id: "s1", name: "shop", workspace: "default", color: MARK.ansi3, priority: 1, git },
-        { id: "s2", name: "notes", workspace: "personal", color: "#abcdef", priority: 0, git: null }, // expired at midnight
-        { id: "s3", name: "infra", workspace: "default", color: MARK.ansi6, priority: -2, git: null },
+        // Named like its repo: the name isn't repeated.
+        { id: "s1", name: "shop", workspace: "default", color: MARK.ansi3, priority: 1, git: { branch: "feature", ahead: 2, behind: 0, repo: null }, worktreeOf: null },
+        { id: "s2", name: "notes", workspace: "personal", color: "#abcdef", priority: 0, git: null, worktreeOf: null }, // expired at midnight
+        { id: "s3", name: "infra", workspace: "default", color: MARK.ansi6, priority: -2, git: null, worktreeOf: null },
       ],
       hibernated: [
         { id: "h2", name: "older", workspace: "personal", color: "#112233", reason: "", at: 9 },
@@ -65,6 +66,38 @@ describe("the sidebar from the app's state", () => {
     expect(odd.hibernated).toEqual([]);
     expect([colorOf("#12345"), colorOf(7), colorOf("ansi5")]).toEqual([MARK.ansi6, MARK.ansi6, MARK.ansi5]);
     expect([priorityOf({ p: 1 }, NOW), priorityOf({ p: -1, until: NOW }, NOW), priorityOf(null, NOW)]).toEqual([1, 0, 0]);
+  });
+
+  test("worktree spaces right after their checkout's, per workspace, as the desktop lists them", () => {
+    const checkout = (name: string, branch = "main") => ({ branch, ahead: 0, behind: 0, repo: `/code/${name}/.git`, name, linked: false });
+    const worktree = (name: string, branch: string) => ({ ...checkout(name, branch), linked: true });
+    const git: Record<string, ReturnType<typeof checkout>> = {
+      a: worktree("shop", "fix-tax"), // listed before its checkout
+      b: checkout("shop"),
+      c: checkout("api"),
+      d: worktree("shop", "discounts"),
+      e: worktree("api", "auth"), // its checkout is in the other workspace: stays where it is
+      f: worktree("billing", "x"), // no checkout open
+      g: checkout("shop"), // a second checkout space of the same repo
+    };
+    const list = ["a", "b", "c", "d", "e", "f", "g"].map((id) => space(id, id === "b" ? "Shop" : `space ${id}`));
+    const s = sidebarOf(list, { "space.personal": ["e"] }, (id) => git[id] ?? null, NOW)!;
+    expect(s.spaces.map((w) => [w.id, w.worktreeOf, w.git?.repo])).toEqual([
+      ["b", null, null], // named like the repo, case aside
+      ["a", "b", null],
+      ["d", "b", null],
+      ["c", null, "api"],
+      ["e", null, "api"], // Personal: its checkout (c) is in Default
+      ["f", null, "billing"],
+      ["g", null, "shop"],
+    ]);
+    expect(s.spaces.find((w) => w.id === "a")?.git).toEqual({ branch: "fix-tax", ahead: 0, behind: 0, repo: null });
+  });
+
+  test("a repo's name and whether a folder is a worktree", () => {
+    expect(repoOf("/code/shop/.git", "/code/shop")).toEqual({ repo: "/code/shop/.git", name: "shop", linked: false });
+    expect(repoOf("/code/shop/.git", "/code/shop.worktrees/fix")).toEqual({ repo: "/code/shop/.git", name: "shop", linked: true });
+    expect(repoOf("/srv/shop.git", "/srv/shop-wt")).toMatchObject({ name: "shop", linked: true }); // a bare repo's worktree
   });
 
   test("only this machine's spaces from herdr-app ls", () => {
@@ -100,10 +133,23 @@ describe("git", () => {
     const cache = new GitCache(() => done++);
     cache.ask([repo, join(repo, "sub"), plain, repo]);
     while (done < 3) await Bun.sleep(10);
-    expect(cache.get(repo)?.git).toEqual({ branch: "trunk", ahead: 0, behind: 0 });
+    const real = Bun.spawnSync(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: repo }).stdout.toString().trim();
+    expect(cache.get(repo)?.git).toEqual({ branch: "trunk", ahead: 0, behind: 0, repo: real, name: real.split("/").at(-2)!, linked: false });
+    expect(cache.get(join(repo, "sub"))?.git?.linked).toBe(false);
     expect(cache.get(plain)).toMatchObject({ git: null, unsure: false });
     expect(cache.sameRepo(repo).sort()).toEqual([repo, join(repo, "sub")].sort());
     expect(cache.stale([repo, plain], Date.now() + 61_000)).toEqual([repo]); // a non-repo isn't asked again
+  });
+
+  test("a worktree is linked to its checkout's repo", async () => {
+    const wt = join(tmp(), "wt");
+    git("worktree", "add", "-q", "-b", "side", wt);
+    let done = 0;
+    const cache = new GitCache(() => done++);
+    cache.ask([wt, repo]);
+    while (done < 2) await Bun.sleep(10);
+    expect(cache.get(wt)?.git).toMatchObject({ branch: "side", linked: true, repo: cache.get(repo)?.git?.repo });
+    expect(cache.sameRepo(wt).sort()).toEqual([repo, wt].sort());
   });
 
   test("a command that hangs is given up on time", async () => {

@@ -208,6 +208,9 @@ the machine's name.
     `git --no-optional-locks status --porcelain=v2 --branch`, with a 3 s timeout and at most two at
     once. It runs again only when its answer could have changed: a new place, a space that moved,
     an agent in it that stopped working, or once a minute.
+  - **Worktrees.** As in the mod, a git worktree's space is listed right after its checkout's
+    space in the same workspace, with `worktreeOf` naming that space. `git.repo` carries the
+    repo's name only where the desktop shows it.
   - **Updates.** The rest is read every 3 s and on herdr events, only while a phone is connected.
     A `sidebar` frame goes out after the first `agents` frame and again only when something
     changed.
