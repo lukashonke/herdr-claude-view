@@ -255,8 +255,9 @@ function Table({ block: b }: { block: Extract<MdBlock, { t: "table" }> }) {
     const pad = 24 + 2;
     const raw = Array.from({ length: cols }, (_, c) => {
       const cells = [b.header[c] ?? [], ...b.rows.map((r) => r[c] ?? [])];
-      // Header cells are semibold, so a little wider per glyph.
-      const widest = Math.max(...cells.map((cell, i) => cellWidth(cell, scale.label.size * (i === 0 ? 0.62 : 0.56), codeSize * 0.62)));
+      // Header cells are semibold, so a little wider per glyph. Generous averages: a column that
+      // comes out a few dp short breaks its widest word in two ("Banan|a").
+      const widest = Math.max(...cells.map((cell, i) => cellWidth(cell, scale.label.size * (i === 0 ? 0.66 : 0.6), codeSize * 0.62)));
       return Math.min(MAX_COL, Math.max(MIN_COL, Math.ceil(widest + pad)));
     });
     const total = raw.reduce((s, w) => s + w, 0);
