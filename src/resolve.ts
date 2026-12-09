@@ -78,7 +78,8 @@ export function liveSession(pid: number, dirs = claudeDirs()): Session | null {
   for (const dir of own ? [own] : dirs) {
     try {
       const s = JSON.parse(readFileSync(join(dir, "sessions", `${pid}.json`), "utf8"));
-      if (typeof s.sessionId !== "string" || typeof s.cwd !== "string") continue;
+      // The id becomes a file name: a UUID, never a path.
+      if (typeof s.sessionId !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(s.sessionId) || typeof s.cwd !== "string") continue;
       const path = join(projectsOf(dir), projectSlug(s.cwd), `${s.sessionId}.jsonl`);
       return { path, sessionId: s.sessionId, cwd: s.cwd, guess: false, at: Number(s.startedAt) || 0 };
     } catch {}
@@ -86,22 +87,46 @@ export function liveSession(pid: number, dirs = claudeDirs()): Session | null {
   return null;
 }
 
-const envDirs = new Map<number, string | null>();
+const envDirs = new Map<number, { started: string; dir: string | null; checked: number }>();
+const RECHECK = 10_000; // how often a cached pid's start time is checked (a pid can be reused)
 
 /** A running process's Claude config folder: its $CLAUDE_CONFIG_DIR, else ~/.claude. Null when its
- *  environment can't be read. Read once per pid. */
+ *  environment can't be read. Cached per pid and process start time. */
 function processConfigDir(pid: number): string | null {
-  if (envDirs.has(pid)) return envDirs.get(pid)!;
+  const now = Date.now();
+  const hit = envDirs.get(pid);
+  if (hit && now - hit.checked < RECHECK) return hit.dir;
+  const started = ps(["-p", String(pid), "-o", "lstart="]);
+  if (hit && started && hit.started === started) return (hit.checked = now), hit.dir;
   let dir: string | null = null;
-  try {
-    // `ps e` prints a process's environment after its command line (same user only).
-    const p = Bun.spawnSync(["ps", "eww", "-p", String(pid), "-o", "command="]);
-    const out = p.stdout.toString();
-    if (p.exitCode === 0 && out.trim()) dir = out.match(/(?:^|\s)CLAUDE_CONFIG_DIR=(\S+)/)?.[1] ?? join(homedir(), ".claude");
-  } catch {}
+  // `ps -ww` prints the command line, `ps eww` the same followed by the environment (same user only).
+  const argv = ps(["-ww", "-p", String(pid), "-o", "command="]);
+  const all = ps(["eww", "-p", String(pid), "-o", "command="]);
+  if (started && argv && all) dir = configDirOf(argv, all);
   if (envDirs.size > 500) envDirs.clear();
-  envDirs.set(pid, dir);
+  envDirs.set(pid, { started: started ?? "", dir, checked: now });
   return dir;
+}
+
+function ps(args: string[]): string | null {
+  try {
+    const p = Bun.spawnSync(["ps", ...args], { stderr: "ignore" });
+    const out = p.stdout.toString().replace(/\n+$/, "");
+    return p.exitCode === 0 && out.trim() ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** $CLAUDE_CONFIG_DIR (else ~/.claude) from `ps eww`'s output, given the command line alone: only
+ *  what follows the command line is the environment, so an argument can't pose as the variable.
+ *  A value runs to the next ` NAME=`, so a folder with spaces in its name works. Null when the
+ *  environment isn't there (another user's process). */
+export function configDirOf(argv: string, all: string, home = homedir()): string | null {
+  if (!all.startsWith(argv) || all.length === argv.length) return null;
+  const env = all.slice(argv.length);
+  const m = env.match(/ CLAUDE_CONFIG_DIR=(.*?)(?= [A-Za-z_][A-Za-z0-9_]*=|$)/);
+  return m ? m[1]! || join(home, ".claude") : join(home, ".claude");
 }
 
 export function pickSession(terminal: string, info: TerminalInfo | null, current: Session | null): Session | null {

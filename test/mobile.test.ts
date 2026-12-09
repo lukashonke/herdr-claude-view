@@ -8,7 +8,7 @@ import { plainGate, plainSendResult } from "../src/input.ts";
 import { Mobile, parseAllow, type MobileSocketData } from "../src/mobile.ts";
 import type { Op } from "../src/parse.ts";
 import type { AgentSummary, ServerFrame } from "../src/protocol.ts";
-import { claudeDirs, liveSession, newestTranscript, projectSlug } from "../src/resolve.ts";
+import { claudeDirs, configDirOf, liveSession, newestTranscript, projectSlug } from "../src/resolve.ts";
 import { foreign, PORT } from "../src/server.ts";
 import { pageOps } from "../src/session.ts";
 
@@ -305,6 +305,25 @@ describe("Claude config folders", () => {
       at: 5,
     });
     expect(liveSession(pid + 1, claudeDirs(home, ""))).toBeNull();
+  });
+
+  test("a session id that isn't a plain id is never joined into a path", () => {
+    const pid = 4_000_002;
+    mkdirSync(join(home, ".claude-work/sessions"), { recursive: true });
+    for (const sessionId of ["../../../etc/passwd", "a/b", "", "x".repeat(65)]) {
+      writeFileSync(join(home, ".claude-work/sessions", `${pid}.json`), JSON.stringify({ pid, sessionId, cwd: "/x" }));
+      expect(liveSession(pid, claudeDirs(home, ""))).toBeNull();
+    }
+  });
+
+  test("the config folder comes from the environment, not the command line", () => {
+    const argv = "claude --append-system-prompt CLAUDE_CONFIG_DIR=/tmp/evil";
+    expect(configDirOf(argv, `${argv} PATH=/bin CLAUDE_CONFIG_DIR=/Users/demo/.claude-work TERM=xterm`, "/Users/demo")).toBe("/Users/demo/.claude-work");
+    expect(configDirOf(argv, `${argv} PATH=/bin TERM=xterm`, "/Users/demo")).toBe("/Users/demo/.claude");
+    expect(configDirOf("claude", "claude HOME=/Users/demo CLAUDE_CONFIG_DIR=/Users/demo/My Claude", "/Users/demo")).toBe("/Users/demo/My Claude");
+    // No environment (another user's process), or a command line that changed meanwhile.
+    expect(configDirOf(argv, argv, "/Users/demo")).toBeNull();
+    expect(configDirOf("claude", "node x CLAUDE_CONFIG_DIR=/tmp/evil", "/Users/demo")).toBeNull();
   });
 
   test("the guess takes the newest transcript across folders", () => {
