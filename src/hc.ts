@@ -27,6 +27,14 @@ export async function hc(args: string[], timeoutMs = 4000): Promise<HcResult> {
   }
 }
 
+/** `hc <cmd> --json -- <terminal> <rest…>`: after "--", a terminal or a text that starts with "-"
+ *  is taken as itself, never as an option. */
+export const hcOn = (cmd: string, terminal: string, rest: string[] = [], timeoutMs?: number) =>
+  hc([cmd, "--json", "--", terminal, ...rest], timeoutMs);
+
+/** A terminal on this machine: herdr names other machines' terminals `machine/t7`. */
+export const isLocal = (address: unknown): address is string => typeof address === "string" && !!address && !address.includes("/");
+
 export const json = (s: string): any => {
   try {
     return JSON.parse(s);

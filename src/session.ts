@@ -3,7 +3,7 @@
 // meta (title, state, send gate, the blocked dialog as a Prompt).
 
 import { gateOf } from "./input.ts";
-import { hc, json } from "./hc.ts";
+import { hcOn, json } from "./hc.ts";
 import { infoOf, type Inbox } from "./agents.ts";
 import { Transcript, type Op } from "./parse.ts";
 import { parsePrompt } from "./prompt.ts";
@@ -201,8 +201,8 @@ export class SessionFeed {
     this.metaBusy = true;
     try {
       const [t, screen] = await Promise.all([
-        hc(["get", this.terminal, "--json"]).then((r) => json(r.out)),
-        hc(["read", this.terminal, "--json"]).then((r) => json(r.out)?.text),
+        hcOn("get", this.terminal).then((r) => json(r.out)),
+        hcOn("read", this.terminal).then((r) => json(r.out)?.text),
       ]);
       this.setMeta(metaOf(t, screen, this.tr.title || this.inbox.terminal(this.terminal)?.labels?.["session.name"] || ""));
     } finally {
@@ -219,12 +219,16 @@ export class SessionFeed {
   }
 }
 
+/** Names one blocked state of a terminal: herdr changes status_ms when the status word changes,
+ *  and turn each time the agent stops working. Salts the dialog's option ids (src/prompt.ts). */
+export const blockedState = (t: any) => `${t?.status_ms ?? ""}:${t?.turn ?? ""}`;
+
 /** The meta from `hc get` and `hc read` taken together. */
 export function metaOf(t: any, screen: unknown, title: string): SessionMeta {
   const st = t?.status?.state;
   const state: AgentState = ["idle", "working", "done", "blocked", "error"].includes(st) ? st : "unknown";
   const input: Gate = gateOf(t, typeof screen === "string" ? screen : undefined) ?? { ok: false, reason: "Can't read the terminal's screen" };
-  const prompt = state === "blocked" && typeof screen === "string" ? parsePrompt(screen, t.status) : null;
+  const prompt = state === "blocked" && typeof screen === "string" ? parsePrompt(screen, t.status, blockedState(t)) : null;
   return { title, state, input, prompt };
 }
 

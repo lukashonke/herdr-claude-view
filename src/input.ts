@@ -2,7 +2,7 @@
 // never while Claude shows a dialog or menu (typed text would pick options), never on top of the
 // person's unsent draft, and never when the state can't be read for sure.
 
-import { hc, json, type HcResult } from "./hc.ts";
+import { hcOn, json, type HcResult } from "./hc.ts";
 
 export type Gate = { ok: true; working: boolean } | { ok: false; reason: string };
 
@@ -37,12 +37,12 @@ export function inputBox(screen: string): { draft: string } | null {
 
 /** Whether a message can be typed into the terminal now, and if not, why (for the page). */
 export async function gate(terminal: string): Promise<Gate> {
-  const t = json((await hc(["get", terminal, "--json"])).out);
+  const t = json((await hcOn("get", terminal)).out);
   if (!t) return no("Can't reach this terminal");
   // Only read the screen when the state alone doesn't decide.
   const early = gateOf(t, null);
   if (early) return early;
-  return gateOf(t, json((await hc(["read", terminal, "--json"])).out)?.text) ?? no("Can't read the terminal's screen");
+  return gateOf(t, json((await hcOn("read", terminal)).out)?.text) ?? no("Can't read the terminal's screen");
 }
 
 /** The gate from `hc get`'s terminal and `hc read`'s screen text. With no screen, null means "read the screen". */
@@ -67,7 +67,7 @@ export async function sendMessage(terminal: string, text: string): Promise<Gate>
   if (!g.ok) return g;
   // hc pastes the text as one bracketed paste, so newlines don't submit early, and refuses
   // (exit 9) if a dialog opened since the check.
-  const r = await hc(["send", terminal, text, "--json"], 15_000);
+  const r = await hcOn("send", terminal, [text], 15_000);
   if (r.code === 0) return g;
   if (r.code === 9) return no(WAITING);
   return no(json(r.err)?.error?.message ?? (r.code === 143 || r.code === null ? "Timed out typing into the terminal" : "Couldn't type into the terminal"));
@@ -100,5 +100,5 @@ export function plainSendResult(r: HcResult, before: Gate & { ok: true }): Gate 
 export async function sendPlain(t: { address: string; state?: string; status?: { state?: string } | null }, text: string): Promise<Gate> {
   const g = plainGate(t);
   if (!g.ok) return g;
-  return plainSendResult(await hc(["send", t.address, text, "--json"], SEND_WAIT), g);
+  return plainSendResult(await hcOn("send", t.address, [text], SEND_WAIT), g);
 }

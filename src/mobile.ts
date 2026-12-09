@@ -7,12 +7,12 @@ import type { ServerWebSocket } from "bun";
 import { hostname } from "os";
 import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
-import { hc, hcError, json } from "./hc.ts";
+import { hcError, hcOn, isLocal, json } from "./hc.ts";
 import { MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
 import type { ActionResult, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
-import { Sessions } from "./session.ts";
+import { blockedState, Sessions } from "./session.ts";
 
 export const PROTOCOL = 1 as const;
 export const SERVER = "herdr-claude-view";
@@ -55,6 +55,8 @@ export class Mobile {
   private sockets = new Set<Socket>();
   private hosts: Set<string>;
   private rotationTimer: ReturnType<typeof setInterval> | null = null;
+  /** Per terminal: the blocked state last answered in, and the option ids pressed in it. */
+  private answered = new Map<string, { state: string; ids: Set<string> }>();
 
   constructor(o: MobileOptions = {}) {
     this.stateDir = o.stateDir ?? STATE_DIR;
@@ -95,7 +97,7 @@ export class Mobile {
       guard(async (req) => {
         const id = req.params.id as string;
         const t = anyLive ? await this.live(id) : await this.agent(id);
-        const refused = !t ? `not a live ${anyLive ? "" : "agent "}terminal` : this.writable(t) ? null : "writes to this terminal are not allowed here";
+        const refused = !t ? `not a live ${anyLive ? "" : "agent "}terminal on this machine` : this.writable(t) ? null : "writes to this terminal are not allowed here";
         if (refused) {
           this.logWrite(id, action, `refused: ${refused}`);
           return fail(t ? 403 : 404, refused);
@@ -117,7 +119,7 @@ export class Mobile {
       "/m/t/:id/history": {
         GET: guard(async (req) => {
           const t = await this.agent(req.params.id as string);
-          if (!t) return fail(404, "not a live agent terminal");
+          if (!t) return fail(404, "not a live agent terminal on this machine");
           const url = new URL(req.url);
           const page = await this.sessions.get(t.address).history(url.searchParams.get("before"), Number(url.searchParams.get("turns") ?? 0));
           return "error" in page ? fail(409, page.error) : Response.json(page);
@@ -126,8 +128,8 @@ export class Mobile {
       "/m/t/:id/screen": {
         GET: guard(async (req) => {
           const t = await this.live(req.params.id as string);
-          if (!t) return fail(404, "not a live terminal");
-          const r = await hc(["read", t.address, "--json"]);
+          if (!t) return fail(404, "not a live terminal on this machine");
+          const r = await hcOn("read", t.address);
           const text = json(r.out)?.text;
           if (typeof text !== "string") return fail(502, hcError(r, "Couldn't read the screen"));
           return Response.json({ text, cols: t.cols ?? 0, rows: t.rows ?? 0 } satisfies Screen);
@@ -146,7 +148,7 @@ export class Mobile {
       "/m/t/:id/interrupt": {
         POST: write("interrupt", async (t) => {
           if (t.status?.state !== "working") return action(409, "The agent isn't working");
-          const r = await hc(["interrupt", t.address, "--json"], 15_000);
+          const r = await hcOn("interrupt", t.address, [], 15_000);
           return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't interrupt"));
         }),
       },
@@ -155,7 +157,7 @@ export class Mobile {
           const keys = ((await req.json().catch(() => null)) as { keys?: unknown } | null)?.keys;
           if (!Array.isArray(keys) || !keys.length || keys.length > 16 || !keys.every((k) => KEYS.has(k)))
             return action(400, "keys must be 1 to 16 names from the allowed list");
-          const r = await hc(["keys", t.address, ...keys, "--json"], 15_000);
+          const r = await hcOn("keys", t.address, keys, 15_000);
           return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't press the keys"));
         }, true),
       },
@@ -169,30 +171,43 @@ export class Mobile {
       "/m/t/:id/seen": {
         POST: write("seen", async (t) => {
           // Fresh, so a turn that ended since the phone's last frame isn't marked seen unread.
-          const now = json((await hc(["get", t.address, "--json"])).out) as HerdrTerminal | null;
+          const now = json((await hcOn("get", t.address)).out) as HerdrTerminal | null;
           if (!now) return action(502, "Can't reach this terminal");
           const turn = now.turn ?? 0;
           if (Number(now.labels?.["herdr.seen"] ?? -1) >= turn) return action(200);
-          const r = await hc(["label", t.address, `herdr.seen=${turn}`, "--json"]);
+          const r = await hcOn("label", t.address, [`herdr.seen=${turn}`]);
           return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't mark it seen"));
         }),
       },
     };
   }
 
-  /** Re-reads the screen and presses the option's key only if the same dialog is still there. */
+  /**
+   * Re-reads the screen and presses the option's key only if the same dialog is still there, in the
+   * same blocked state (the id is salted with it), and nothing was answered in that state yet: a
+   * double tap or a retry can't fall through to the next dialog. One race remains: the person can
+   * answer on the desktop between this read and herdr pressing the key (hc waits ~3 s of quiet).
+   */
   private async answer(terminal: string, option: string): Promise<Response> {
     const key = optionKey(option);
     if (!key) return action(400, "bad option id");
     const [t, screen] = await Promise.all([
-      hc(["get", terminal, "--json"]).then((r) => json(r.out)),
-      hc(["read", terminal, "--json"]).then((r) => json(r.out)?.text),
+      hcOn("get", terminal).then((r) => json(r.out)),
+      hcOn("read", terminal).then((r) => json(r.out)?.text),
     ]);
-    if (t?.status?.state !== "blocked") return action(409, "Claude isn't waiting for an answer any more");
-    const prompt = typeof screen === "string" ? parsePrompt(screen, t.status) : null;
+    if (t?.status?.state !== "blocked") {
+      this.answered.delete(terminal);
+      return action(409, "Claude isn't waiting for an answer any more");
+    }
+    const state = blockedState(t);
+    const done = this.answered.get(terminal);
+    if (done?.state === state && done.ids.size) return action(409, "This dialog was already answered; wait for the next one");
+    const prompt = typeof screen === "string" ? parsePrompt(screen, t.status, state) : null;
     if (!prompt) return action(409, "The dialog on the screen can't be read; answer it from the screen");
     if (!prompt.options.some((o) => o.id === option)) return action(409, "The dialog changed; look at it again");
-    const r = await hc(["keys", terminal, key, "--json"], 15_000);
+    this.answered.set(terminal, { state, ids: new Set([option]) }); // before the press: a parallel request sees it
+    const r = await hcOn("keys", terminal, [key], 15_000);
+    if (r.code !== 0) this.answered.delete(terminal);
     return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't press the key"));
   }
 
@@ -202,10 +217,11 @@ export class Mobile {
     return t?.status?.app ? t : null;
   }
 
-  /** The terminal if it is live, whatever runs in it. */
+  /** The terminal if it is live and on this machine, whatever runs in it. A name can resolve to
+   *  another machine's terminal (`vps/t7`): those are never read or written from here. */
   private async live(id: string): Promise<HerdrTerminal | null> {
     const t = await this.inbox.find(id);
-    return t && t.state === "live" ? t : null;
+    return t && t.state === "live" && isLocal(t.address) ? t : null;
   }
 
   private writable(t: HerdrTerminal) {

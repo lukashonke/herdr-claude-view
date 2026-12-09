@@ -37,7 +37,8 @@ export function claudeDirs(home = homedir(), extra = process.env.CLAUDE_CONFIG_D
 
 const projectsOf = (dir: string) => PROJECTS ?? join(dir, "projects");
 
-export const validTerminal = (id: string) => /^[A-Za-z0-9_-]{1,64}$/.test(id);
+/** A terminal address or name as hc takes it; never a leading "-", which a CLI could read as an option. */
+export const validTerminal = (id: string) => /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/.test(id);
 
 export interface Session {
   path: string;
@@ -146,7 +147,7 @@ async function hc(args: string[]): Promise<any> {
 }
 
 export async function terminalInfo(terminal: string): Promise<TerminalInfo | null> {
-  const t = await hc(["get", terminal, "--json"]);
+  const t = await hc(["get", "--json", "--", terminal]);
   if (!t) return null;
   return {
     address: t.address,

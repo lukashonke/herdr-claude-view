@@ -5,7 +5,7 @@
 import type { Subprocess } from "bun";
 import { closeSync, openSync, readSync, statSync } from "fs";
 import { basename } from "path";
-import { hc, hcEnv, json } from "./hc.ts";
+import { hcEnv, hcOn, isLocal, json } from "./hc.ts";
 import type { AgentState, AgentSummary, BlockKind } from "./protocol.ts";
 import { pickSession, type Session, type TerminalInfo } from "./resolve.ts";
 
@@ -231,14 +231,14 @@ export class Inbox {
   async find(id: string): Promise<HerdrTerminal | null> {
     const own = this.terminals.get(id) ?? [...this.terminals.values()].find((t) => t.name === id);
     if (own && this.proc) return own;
-    const t = json((await hc(["get", id, "--json"])).out) as HerdrTerminal | null;
-    return t?.address ? t : null;
+    const t = json((await hcOn("get", id)).out) as HerdrTerminal | null;
+    return t?.address ? t : null; // callers check that it's live and on this machine
   }
 
   agents(): AgentSummary[] {
     const out: AgentSummary[] = [];
     for (const t of this.terminals.values()) {
-      if (t.state !== "live" || !t.status?.app) continue;
+      if (t.state !== "live" || !t.status?.app || !isLocal(t.address)) continue;
       let session: Session | null = null;
       if (t.status.app === "claude-code") {
         session = pickSession(t.address, infoOf(t), this.sessions.get(t.address) ?? null);
@@ -365,7 +365,7 @@ export class Inbox {
   }
 
   private async refetch(address: string) {
-    const t = json((await hc(["get", address, "--json"])).out) as HerdrTerminal | null;
+    const t = json((await hcOn("get", address)).out) as HerdrTerminal | null;
     if (t?.address && t.state === "live") this.terminals.set(address, t);
     else this.terminals.delete(address);
     this.changed(address);
