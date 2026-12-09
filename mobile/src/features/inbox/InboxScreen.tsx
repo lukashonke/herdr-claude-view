@@ -17,7 +17,7 @@ import { openAgent, routes } from "@/navigation";
 import { getConnection } from "@/state/connect";
 import { useAgents, useConnectionStatus } from "@/state/hooks";
 import { useMachines } from "@/state/machines";
-import { patchAgent } from "@/state/stores";
+import { agentsStore, patchAgent } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
 import { AppBar, Chip, EmptyState, Icon, IconButton, Icons, Skeleton, Text, useIsWide } from "@/ui";
@@ -86,9 +86,13 @@ function InboxView() {
   const markRead = useCallback((a: AgentSummary) => {
     if (!a.unread) return;
     patchAgent(a.terminal, { unread: false });
+    // The bridge can keep it unread (writes not allowed, an error): show it unread again.
+    const undo = () => {
+      if (agentsStore.getState().byTerminal[a.terminal]?.unread === false) patchAgent(a.terminal, { unread: true });
+    };
     getConnection()
       ?.seen(a.terminal)
-      .catch(() => {});
+      .then((r) => r.ok || undo(), undo);
   }, []);
 
   const open = useCallback(
@@ -287,6 +291,8 @@ function SearchField() {
   const query = useInboxSearch((s) => s.query);
   const setQuery = useInboxSearch((s) => s.setQuery);
   const setOpen = useInboxSearch((s) => s.setOpen);
+  const [autoFocus] = useState(() => useInboxSearch.getState().focus);
+  useEffect(() => useInboxSearch.getState().focused(), []);
   const input = useRef<TextInputInstance>(null);
 
   useEffect(() => {
@@ -303,7 +309,7 @@ function SearchField() {
         <Icon icon={Icons.Search} size={18} tone="fg-subtle" />
         <TextInput
           ref={input}
-          autoFocus
+          autoFocus={autoFocus}
           value={query}
           onChangeText={setQuery}
           placeholder="Title, space, tab or folder"

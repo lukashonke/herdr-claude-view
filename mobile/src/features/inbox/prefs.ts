@@ -44,13 +44,19 @@ export const useInboxPrefs = create<InboxPrefs>()(
 interface InboxSearch {
   open: boolean;
   query: string;
+  /** The person just opened search: the field takes focus (and the keyboard) once. A field that
+   *  mounts again for another reason (a fold switches layouts) leaves the keyboard down. */
+  focus: boolean;
   setQuery(query: string): void;
   setOpen(open: boolean): void;
+  focused(): void;
 }
 
 export const useInboxSearch = create<InboxSearch>()((set) => ({
   open: false,
   query: "",
+  focus: false,
   setQuery: (query) => set({ query }),
-  setOpen: (open) => set(open ? { open } : { open, query: "" }),
+  setOpen: (open) => set(open ? { open, focus: true } : { open, query: "", focus: false }),
+  focused: () => set({ focus: false }),
 }));
