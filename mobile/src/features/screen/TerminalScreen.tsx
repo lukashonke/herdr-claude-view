@@ -5,7 +5,7 @@
 // bridge can't read.
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Pressable, ScrollView, TextInput, View, type ScrollViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { runOnJS, useAnimatedStyle } from "react-native-reanimated";
@@ -66,6 +66,14 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   const [keyError, setKeyError] = useState<string | null>(null);
 
   useScreenFeed(terminal, setScreen, setError);
+
+  // A terminal's live part is at the bottom (the input box, a dialog): open there, and follow it
+  // unless the person scrolled up to read.
+  const vertical = useRef<ScrollViewInstance>(null);
+  const atEnd = useRef(true);
+  const keepAtEnd = () => {
+    if (atEnd.current) vertical.current?.scrollToEnd({ animated: false });
+  };
 
   const fontSize = Math.round(type.code.size * zoom * 2) / 2;
   // Tight lines, so box-drawing characters join up the way they do in a terminal.
@@ -153,7 +161,19 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
               ))}
             </View>
           ) : (
-            <ScrollView className="flex-1" contentContainerClassName="py-3" nestedScrollEnabled>
+            <ScrollView
+              ref={vertical}
+              className="flex-1"
+              contentContainerClassName="py-3"
+              nestedScrollEnabled
+              scrollEventThrottle={64}
+              onScroll={(e) => {
+                const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+                atEnd.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24;
+              }}
+              onContentSizeChange={keepAtEnd}
+              onLayout={keepAtEnd}
+            >
               <ScrollView horizontal nestedScrollEnabled contentContainerClassName="px-3" showsHorizontalScrollIndicator={false}>
                 <Text
                   selectable
