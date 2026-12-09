@@ -21,6 +21,8 @@ Tailscale app signed in on the phone). Steps, from the repo root of this checkou
    ```
 
    It prints `phone API also on 100.x.y.z`. Only `/m/` is served there, and only with the token.
+   `HERDR_CLAUDE_VIEW_LISTEN` takes only `tailscale`, loopback or Tailscale (100.x) addresses; any
+   other value stops the server (`HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1` overrides that; don't).
 2. **Show the pairing QR code** (same two variables, so the link carries the Tailscale address):
 
    ```sh
