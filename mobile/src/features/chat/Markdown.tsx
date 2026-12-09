@@ -4,11 +4,11 @@
 // Parsing lives in src/lib/markdown.ts; this file only draws the tree.
 import * as Clipboard from "expo-clipboard";
 import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Linking, Pressable, ScrollView, Text as RNText, View } from "react-native";
+import { Alert, Linking, Pressable, ScrollView, Text as RNText, View } from "react-native";
 
 import { haptic } from "@/lib/haptics";
 import { highlight, type Hl } from "@/lib/highlight";
-import { parseMarkdown, type Align, type Inline, type MdBlock } from "@/lib/markdown";
+import { deceptiveHost, inlineText, parseMarkdown, type Align, type Inline, type MdBlock } from "@/lib/markdown";
 import { cn } from "@/lib/cn";
 import { withAlpha } from "@/lib/color";
 import { useColors, useTypeScale } from "@/theme/appearance";
@@ -139,7 +139,7 @@ function Spans({ c, code }: { c: readonly Inline[]; code?: number }) {
               <RNText
                 key={i}
                 className={href ? "text-accent-text underline" : undefined}
-                onPress={href ? () => Linking.openURL(href).catch(() => haptic("error")) : undefined}
+                onPress={href ? () => openLink(inlineText(x.c), href) : undefined}
                 accessibilityRole={href ? "link" : undefined}
               >
                 <Spans c={x.c} code={codeSize} />
@@ -150,6 +150,18 @@ function Spans({ c, code }: { c: readonly Inline[]; code?: number }) {
       })}
     </>
   );
+}
+
+/** Open a link; first confirm when its text names another host than the one it opens. */
+function openLink(text: string, href: string) {
+  const open = () => Linking.openURL(href).catch(() => haptic("error"));
+  const real = deceptiveHost(text, href);
+  if (!real) return void open();
+  haptic("warning");
+  Alert.alert("This link goes somewhere else", `The text says ${text.trim()}, but the link opens ${real || "another address"}:\n\n${href}`, [
+    { text: "Cancel", style: "cancel" },
+    { text: `Open ${real || "it"}`, onPress: open },
+  ]);
 }
 
 // ------------------------------------------------------------------ code

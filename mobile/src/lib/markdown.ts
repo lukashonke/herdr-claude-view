@@ -43,6 +43,28 @@ export const MAX_MARKDOWN_CHARS = 20_000;
  *  nested view, and a hostile "> > > …" would otherwise build thousands. */
 const MAX_DEPTH = 8;
 
+/** The host of an http(s) URL, lowercased ("" when there is none). */
+export function hostOf(url: string): string {
+  return (/^https?:\/\/(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)/i.exec(url.trim())?.[1] ?? "").toLowerCase();
+}
+
+const FILE_EXT = /\.(md|mdx|txt|json|jsonl|ya?ml|toml|lock|ini|cfg|env|log|csv|tsv|xml|html?|css|scss|less|[cm]?[jt]sx?|py|pyi|rb|rs|go|java|kt|kts|swift|c|cc|cpp|h|hpp|cs|php|sh|bash|zsh|fish|ps1|sql|proto|gradle|tf|vue|svelte|lua|dart|ex|exs|zig|nix|pdf|png|jpe?g|gif|svg|webp)$/i;
+
+/**
+ * When a link's text looks like an address on another host than the one it opens
+ * ("[bank.com](https://evil.example)"), the host it really opens; else null.
+ */
+export function deceptiveHost(text: string, href: string): string | null {
+  const t = text.trim();
+  const m = /^(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:[/?#]\S*)?$/i.exec(t);
+  if (!m) return null;
+  // "README.md" or "app.json" is a file name, not a host (unless written as a URL).
+  if (!/^https?:\/\//i.test(t) && FILE_EXT.test(m[1]!)) return null;
+  const real = hostOf(href);
+  const bare = (h: string) => h.toLowerCase().replace(/^www\./, "");
+  return bare(m[1]!) === bare(real) ? null : real;
+}
+
 export function safeHref(href: string | null | undefined): string | null {
   const h = (href ?? "").trim();
   return /^https?:\/\//i.test(h) ? h : null;

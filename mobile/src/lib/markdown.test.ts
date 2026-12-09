@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { highlight, languageOf } from "./highlight";
-import { inlineText, MAX_MARKDOWN_CHARS, parseMarkdown } from "./markdown";
+import { deceptiveHost, inlineText, MAX_MARKDOWN_CHARS, parseMarkdown } from "./markdown";
 
 describe("parseMarkdown", () => {
   it("keeps raw html as text and drops non-http link targets", () => {
@@ -93,5 +93,23 @@ describe("hostile input", () => {
     expect(depth).toBeGreaterThan(0);
     expect(depth).toBeLessThanOrEqual(10);
     expect(JSON.stringify(b)).toContain("deep");
+  });
+});
+
+describe("deceptiveHost", () => {
+  it("names the real host when the text looks like another address", () => {
+    expect(deceptiveHost("bank.com", "https://evil.example/login")).toBe("evil.example");
+    expect(deceptiveHost("https://github.com/x/y", "http://gh.evil.io/x/y")).toBe("gh.evil.io");
+    expect(deceptiveHost("10.0.0.1:8080", "https://203.0.113.9")).toBe("203.0.113.9");
+  });
+
+  it("is quiet for matching hosts and for text that isn't an address", () => {
+    expect(deceptiveHost("github.com/x/y", "https://github.com/x/y")).toBeNull();
+    expect(deceptiveHost("www.example.com", "https://example.com")).toBeNull();
+    expect(deceptiveHost("https://Example.com/a", "https://example.com/b")).toBeNull();
+    expect(deceptiveHost("the docs", "https://evil.example")).toBeNull();
+    // File names are not hosts.
+    expect(deceptiveHost("README.md", "https://github.com/x/y/blob/main/README.md")).toBeNull();
+    expect(deceptiveHost("src/app.tsx", "https://github.com/x/y/blob/main/src/app.tsx")).toBeNull();
   });
 });
