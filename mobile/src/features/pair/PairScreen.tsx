@@ -1,7 +1,10 @@
 // Pair a computer: scan the QR code that `herdr-claude-view pair` shows, paste its link, or open
 // the link (herdrchat://pair?...) which lands here with the params. Nothing is saved until the
 // bridge answers /m/health with that token AND the person confirms, so a stray link can't
-// silently point the app at someone else's bridge.
+// silently point the app at someone else's bridge. The confirmation leads with the address (a
+// link's name is whatever its author typed), warns about addresses outside the local network or
+// Tailscale and about a familiar name at a new address, and holds the Pair button for a moment
+// whenever the link changes, so a link opened from elsewhere can't swap in under a tap.
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -11,23 +14,34 @@ import { bridgeRequest, defaultDeps } from "@/client/bridge";
 import { RequestError } from "@/client/connection";
 import type { Health } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
-import { parsePairingLink, type PairingLink } from "@/lib/pairing";
+import { hostPort, pairingWarnings, parsePairingLink, type PairingLink } from "@/lib/pairing";
 import { goHome } from "@/navigation";
 import { saveMachine, setActive, useMachines } from "@/state/machines";
-import { Banner, Button, Card, IconButton, Icons, Screen, Text, TextField } from "@/ui";
+import { Banner, Button, Card, Icon, IconButton, Icons, Screen, Text, TextField } from "@/ui";
 import { QrScannerSheet } from "./QrScannerSheet";
 
 type Check = { phase: "idle" } | { phase: "checking" } | { phase: "failed"; title: string; message: string };
 
+/** How long the Pair button stays off after the link on screen changed. */
+const ARM_MS = 900;
+
 export function PairScreen() {
   const params = useLocalSearchParams<{ url?: string; token?: string; name?: string }>();
   const hasMachines = useMachines((s) => s.machines.length > 0 || s.active !== null);
+  const machines = useMachines((s) => s.machines);
   const [text, setText] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
   const [link, setLink] = useState<PairingLink | null>(null);
   const [check, setCheck] = useState<Check>({ phase: "idle" });
   const [scanning, setScanning] = useState(false);
   const handled = useRef("");
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    setArmed(false);
+    if (!link) return;
+    const t = setTimeout(() => setArmed(true), ARM_MS);
+    return () => clearTimeout(t);
+  }, [link]);
 
   // A deep link (or a scan) fills in the link and asks for confirmation.
   useEffect(() => {
@@ -36,8 +50,9 @@ export function PairScreen() {
     if (handled.current === key) return;
     handled.current = key;
     const r = parsePairingLink({ url: params.url, token: params.token, name: params.name });
+    setCheck({ phase: "idle" });
     if (r.ok) setLink(r.link);
-    else setInputError(r.reason);
+    else (setLink(null), setInputError(r.reason));
   }, [params.url, params.token, params.name]);
 
   const applyText = (value: string) => {
@@ -58,8 +73,9 @@ export function PairScreen() {
   const pair = async (l: PairingLink) => {
     setCheck({ phase: "checking" });
     try {
-      const health = await bridgeRequest<Health>(defaultDeps(), l.url, l.token, "GET", "/m/health");
-      const machine = await saveMachine({ name: health.machine || l.name, url: l.url, token: l.token });
+      await bridgeRequest<Health>(defaultDeps(), l.url, l.token, "GET", "/m/health");
+      // The name the person confirmed, not whatever the bridge says now.
+      const machine = await saveMachine({ name: l.name, url: l.url, token: l.token });
       await setActive({ kind: "machine", id: machine.id });
       haptic("success");
       goHome();
@@ -80,28 +96,39 @@ export function PairScreen() {
 
       {link ? (
         <Card className="gap-4">
-          <View className="flex-row items-center gap-3">
+          <View className="flex-row items-start gap-3">
             <View className="size-10 items-center justify-center rounded-full bg-accent-soft">
-              <Text variant="headline" tone="accent">
-                {link.name.slice(0, 1).toUpperCase()}
-              </Text>
+              <Icon icon={Icons.Monitor} size={20} tone="accent-text" />
             </View>
-            <View className="min-w-0 flex-1">
-              <Text weight="semibold" numberOfLines={1}>
-                Pair with {link.name}?
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text variant="label" tone="muted">
+                Pair with the computer at
               </Text>
-              <Text variant="label" tone="muted" numberOfLines={1}>
-                {link.url}
+              <Text variant="headline" mono accessibilityLabel={`Address ${hostPort(link.url)}`}>
+                {hostPort(link.url)}
+              </Text>
+              <Text variant="label" tone="muted">
+                It calls itself “{link.name}”
               </Text>
             </View>
           </View>
+          {pairingWarnings(link, machines).map((w) => (
+            <Banner key={w.title} tone="warning" title={w.title} message={w.message} />
+          ))}
           <Text variant="label" tone="muted">
             This computer will be able to show you its agents, and you will be able to type into them.
           </Text>
           {check.phase === "failed" && <Banner tone="error" title={check.title} message={check.message} />}
           <View className="flex-row gap-2">
             <Button label="Cancel" onPress={() => (setLink(null), setCheck({ phase: "idle" }))} />
-            <Button label={check.phase === "failed" ? "Try again" : "Pair"} variant="primary" loading={check.phase === "checking"} onPress={() => pair(link)} className="flex-1" />
+            <Button
+              label={check.phase === "failed" ? "Try again" : "Pair"}
+              variant="primary"
+              loading={check.phase === "checking"}
+              disabled={!armed}
+              onPress={() => pair(link)}
+              className="flex-1"
+            />
           </View>
         </Card>
       ) : (
@@ -180,7 +207,7 @@ function explain(e: unknown, l: PairingLink): Extract<Check, { phase: "failed" }
     if (e.status === null)
       return {
         phase: "failed",
-        title: `Can't reach ${l.url}`,
+        title: `Can't reach ${hostPort(l.url)}`,
         message: `${e.message}. Check that the bridge runs, listens on this address, and that the phone is on the same network or Tailscale.`,
       };
     return { phase: "failed", title: "The bridge answered with an error", message: e.message };
