@@ -267,6 +267,11 @@ function EarlierControl({ terminal }: { terminal: string }) {
           onPress={() => connection && loadEarlier(terminal, (c) => connection.history(terminal, c))}
         />
       )}
+      {session.history.busy && (
+        <Text variant="caption" tone="muted" className="px-6 text-center" accessibilityLiveRegion="polite">
+          The computer has too many chats open right now. Try again in a moment.
+        </Text>
+      )}
     </View>
   );
 }

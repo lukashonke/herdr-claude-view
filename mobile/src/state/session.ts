@@ -23,7 +23,9 @@ export interface SessionState {
   results: Readonly<Record<string, ToolResult>>;
   /** Cursor for the turns before the first block; null when the first block starts the session. */
   earlier: string | null;
-  history: { loading: boolean; error: string | null };
+  /** Paging state. `busy`: the bridge refused for now (503, its open-session limit): retrying
+   *  later works, so the UI says so quietly instead of showing an error. */
+  history: { loading: boolean; error: string | null; busy: boolean };
   meta: SessionMeta | null;
   info: SessionInfo | null;
   /** Why this terminal has no chat to show (from an `unavailable` frame), else null. */
@@ -39,7 +41,7 @@ export const emptySession: SessionState = {
   pos: new Map(),
   results: {},
   earlier: null,
-  history: { loading: false, error: null },
+  history: { loading: false, error: null, busy: false },
   meta: null,
   info: null,
   unavailable: null,
@@ -99,7 +101,7 @@ export function prependPage(s: SessionState, page: OpsPage): SessionState {
     pos,
     results: { ...results, ...s.results },
     earlier: page.earlier,
-    history: { loading: false, error: null },
+    history: { loading: false, error: null, busy: false },
     version: s.version + 1,
   };
 }

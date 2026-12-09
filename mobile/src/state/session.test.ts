@@ -129,7 +129,7 @@ describe("sessions store + sink", () => {
     await loadEarlier("t1", async () => {
       throw new Error("offline");
     });
-    expect(getSession("t1").history).toEqual({ loading: false, error: "offline" });
+    expect(getSession("t1").history).toEqual({ loading: false, error: "offline", busy: false });
     expect(sessionsStore.getState().byTerminal.t1?.earlier).toBe("c");
   });
 
@@ -138,6 +138,18 @@ describe("sessions store + sink", () => {
     await loadEarlier("t1", async () => {
       throw new RequestError("The session changed", 409);
     });
-    expect(getSession("t1").history).toEqual({ loading: false, error: null });
+    expect(getSession("t1").history).toEqual({ loading: false, error: null, busy: false });
+  });
+
+  it("loadEarlier marks a 503 (the bridge's session limit) as busy, keeps the cursor, and retries cleanly", async () => {
+    storeSink.ops("t1", { reset: true, ops: [], earlier: "c" });
+    await loadEarlier("t1", async () => {
+      throw new RequestError("Too many sessions are open on this computer; try again soon", 503);
+    });
+    expect(getSession("t1").history).toEqual({ loading: false, error: null, busy: true });
+    expect(getSession("t1").earlier).toBe("c");
+    await loadEarlier("t1", async () => ({ ops: [b(user("old"))], earlier: null }));
+    expect(getSession("t1").history).toEqual({ loading: false, error: null, busy: false });
+    expect(getSession("t1").earlier).toBeNull();
   });
 });

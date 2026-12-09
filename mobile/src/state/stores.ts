@@ -98,16 +98,20 @@ export async function loadEarlier(terminal: string, fetchPage: (before: string) 
   const s = getSession(terminal);
   if (s.history.loading || s.earlier === null) return;
   const cursor = s.earlier;
-  updateSession(terminal, (cur) => withHistory(cur, { loading: true, error: null }));
+  updateSession(terminal, (cur) => withHistory(cur, { loading: true, error: null, busy: false }));
   try {
     const page = await fetchPage(cursor);
     // Drop the page if the session was reset meanwhile (its cursor no longer matches).
-    updateSession(terminal, (cur) => (cur.earlier === cursor ? prependPage(cur, page) : withHistory(cur, { loading: false, error: null })));
+    updateSession(terminal, (cur) => (cur.earlier === cursor ? prependPage(cur, page) : withHistory(cur, { loading: false, error: null, busy: false })));
   } catch (e) {
     // 409: the session changed under the cursor. The connection re-watches and a reset batch
     // replaces what the chat holds, so this is not an error to show.
     const stale = e instanceof RequestError && e.status === 409;
-    updateSession(terminal, (cur) => withHistory(cur, { loading: false, error: stale ? null : e instanceof Error ? e.message : String(e) }));
+    // 503: the bridge is at its limit of open sessions. Nothing is wrong with this chat; the
+    // same request works once another session closes. No re-watch (it would be refused too).
+    const busy = e instanceof RequestError && e.status === 503;
+    const error = stale || busy ? null : e instanceof Error ? e.message : String(e);
+    updateSession(terminal, (cur) => withHistory(cur, { loading: false, error, busy }));
   }
 }
 
