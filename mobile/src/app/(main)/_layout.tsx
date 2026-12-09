@@ -7,6 +7,10 @@ import { useColors } from "@/theme/appearance";
 import { LIST_PANE_WIDTH } from "@/theme/tokens";
 import { useIsWide } from "@/ui";
 
+// A chat opened straight from a link or a notification has the inbox under it, so back returns
+// there instead of leaving the app.
+export const unstable_settings = { anchor: "index" };
+
 /**
  * Inbox, chat and screen. Narrow: one stack. Wide (>= 700 dp): the inbox list stays on the left
  * and the stack fills the right pane. The stack keeps its place in the tree in both layouts, so
