@@ -3,7 +3,7 @@ import { mkdirSync, openSync, readdirSync } from "fs";
 import { hostname } from "os";
 import { join } from "path";
 import { renderUnicodeCompact } from "uqr";
-import { ensureToken, listenAddresses } from "./auth.ts";
+import { addressKind, canonicalIp, ensureToken, listenAddresses, phoneAddress } from "./auth.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 
 const PORT = Number(process.env.HERDR_CLAUDE_VIEW_PORT ?? 7841);
@@ -49,7 +49,13 @@ async function main(cmd = "", arg?: string) {
   switch (cmd) {
     case "serve": {
       const { serve } = await import("./server.ts");
-      const extra = serve().slice(1);
+      let extra: string[];
+      try {
+        extra = serve().slice(1);
+      } catch (err) {
+        console.error(err instanceof Error ? err.message : err);
+        process.exit(2);
+      }
       console.log(`herdr-claude-view on ${BASE} (pid ${process.pid})${extra.length ? `; phone API also on ${extra.join(", ")}` : ""}`);
       return;
     }
@@ -89,15 +95,25 @@ async function main(cmd = "", arg?: string) {
 function pair(args: string[]) {
   const rotate = args.includes("--rotate");
   const i = args.indexOf("--url");
-  const token = ensureToken(STATE_DIR, rotate);
-  const { addresses, problems } = listenAddresses();
+  const { addresses, problems, errors } = listenAddresses();
+  if (errors.length) {
+    for (const e of errors) console.error(e);
+    process.exit(2);
+  }
   for (const p of problems) console.error(`warning: ${p}`);
-  const address = addresses[1] ?? addresses[0]!;
+  const address = phoneAddress(addresses);
   const base = (i >= 0 ? args[i + 1] : undefined) ?? `http://${address.includes(":") ? `[${address}]` : address}:${PORT}`;
-  if (!/^https?:\/\/[^/]+$/.test(base)) {
+  const host = base.match(/^https?:\/\/(\[[^\]]+\]|[^/:]+)(:\d+)?$/)?.[1];
+  if (!host) {
     console.error(`--url needs a base URL such as http://100.64.0.1:${PORT}`);
     process.exit(2);
   }
+  const ip = canonicalIp(host.replace(/^\[(.*)\]$/, "$1"));
+  if (ip && addressKind(ip) === "wildcard") {
+    console.error(`--url ${base}: a phone can't reach ${host}; give the address it should use, such as http://100.64.0.1:${PORT}`);
+    process.exit(2);
+  }
+  const token = ensureToken(STATE_DIR, rotate);
   const name = hostname().replace(/\.local$/, "");
   const link = `herdrchat://pair?url=${encodeURIComponent(base)}&token=${encodeURIComponent(token)}&name=${encodeURIComponent(name)}`;
   // The blocks are the code's light modules. Paint them white on black, so the code reads the right

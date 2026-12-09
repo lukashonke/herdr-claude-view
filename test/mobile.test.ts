@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, statSync, utimesSync, writeFile
 import { tmpdir } from "os";
 import { join } from "path";
 import { Inbox, isUnread, peek, plain, summarize, whereOf, type HerdrTerminal } from "../src/agents.ts";
-import { ensureToken, hostsFor, listenAddresses, readToken, refuseMobile, refuseOrigin, sameToken } from "../src/auth.ts";
+import { canonicalIp, ensureToken, hostsFor, listenAddresses, phoneAddress, readToken, refuseMobile, refuseOrigin, sameToken } from "../src/auth.ts";
 import { plainGate, plainSendResult } from "../src/input.ts";
 import { Mobile, parseAllow, type MobileSocketData } from "../src/mobile.ts";
 import type { Op } from "../src/parse.ts";
@@ -74,8 +74,43 @@ describe("auth", () => {
   });
 
   test("listening: 127.0.0.1 always, extra addresses added once", () => {
-    expect(listenAddresses("").addresses).toEqual(["127.0.0.1"]);
-    expect(listenAddresses(" ::1, 127.0.0.1,::1 ").addresses).toEqual(["127.0.0.1", "::1"]);
+    expect(listenAddresses("", false).addresses).toEqual(["127.0.0.1"]);
+    expect(listenAddresses(" ::1, 127.0.0.1,::1 ", false).addresses).toEqual(["127.0.0.1", "::1"]);
+  });
+
+  test("listening: loopback and Tailscale only, never every interface", () => {
+    const ok = listenAddresses("100.64.0.7,100.127.255.1,fd7a:115c:a1e0::53,[FD7A:115C:A1E0:0::1],127.0.0.2", false);
+    expect(ok).toEqual({ addresses: ["127.0.0.1", "100.64.0.7", "100.127.255.1", "fd7a:115c:a1e0::53", "fd7a:115c:a1e0::1", "127.0.0.2"], problems: [], errors: [] });
+    for (const wildcard of ["0.0.0.0", "::", "0:0:0:0:0:0:0:0", "[::]", "::ffff:0.0.0.0"]) {
+      for (const insecure of [false, true]) {
+        const r = listenAddresses(wildcard, insecure);
+        expect(r.addresses).toEqual(["127.0.0.1"]);
+        expect(r.errors[0]).toContain("listens on every network");
+      }
+    }
+    for (const garbage of ["my-mac.local", "localhost", "100.64.0.7:80", "fe80::1%en0", "1.2.3"])
+      expect(listenAddresses(garbage, true).errors[0]).toContain("is not an IP address");
+    // A LAN address (or one just outside Tailscale's ranges) only when asked for.
+    for (const lan of ["192.168.1.20", "100.128.0.1", "100.63.255.255", "fd7a:115c:a1e1::1"]) {
+      expect(listenAddresses(lan, false).errors[0]).toContain("HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1");
+      expect(listenAddresses(lan, true)).toEqual({ addresses: ["127.0.0.1", canonicalIp(lan)!], problems: [], errors: [] });
+    }
+  });
+
+  test("pair links the Tailscale address first", () => {
+    expect(phoneAddress(["127.0.0.1"])).toBe("127.0.0.1");
+    expect(phoneAddress(["127.0.0.1", "::1", "192.168.1.20", "100.64.0.7"])).toBe("100.64.0.7");
+    expect(phoneAddress(["127.0.0.1", "::1", "192.168.1.20"])).toBe("192.168.1.20");
+  });
+
+  test("two pair runs at once agree on the first token", async () => {
+    const dir = tmp();
+    const script = join(dir, "pair.ts");
+    writeFileSync(script, `import { ensureToken } from ${JSON.stringify(join(import.meta.dir, "../src/auth.ts"))};\nconsole.log(ensureToken(process.argv[2]));`);
+    const runs = Array.from({ length: 8 }, () => Bun.spawn([process.execPath, script, join(dir, "state")], { stdout: "pipe" }));
+    const tokens = await Promise.all(runs.map((p) => new Response(p.stdout).text()));
+    expect(new Set(tokens.map((t) => t.trim())).size).toBe(1);
+    expect(readToken(join(dir, "state"))).toBe(tokens[0]!.trim());
   });
 });
 

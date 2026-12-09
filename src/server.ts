@@ -58,7 +58,8 @@ export function phoneOnly(mobile: Mobile, hostname: string, port: number, websoc
 export function serve(): string[] {
   keepServing();
   const mobile = new Mobile();
-  const { addresses, problems } = listenAddresses();
+  const { addresses, problems, errors } = listenAddresses();
+  if (errors.length) throw new Error(errors.join("\n"));
   for (const p of problems) console.error(`not listening: ${p}`);
   mobile.listenOn(addresses, PORT);
   const websocket = {

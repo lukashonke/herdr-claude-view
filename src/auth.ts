@@ -8,7 +8,8 @@
 // (React Native's WebSocket always sends that one, on Android and iOS).
 
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, writeSync } from "fs";
+import { isIP } from "net";
 import { join } from "path";
 
 export const tokenFile = (stateDir: string) => join(stateDir, "mobile-token");
@@ -39,12 +40,41 @@ export function ensureToken(stateDir: string, rotate = false): string {
   mkdirSync(stateDir, { recursive: true });
   const token = randomBytes(32).toString("base64url");
   const path = tokenFile(stateDir);
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${token}\n`, { mode: 0o600 });
-  chmodSync(tmp, 0o600); // the mode above is masked by umask
-  renameSync(tmp, path);
   cache = null;
+  if (rotate) {
+    // Replaced in one step: a reader sees the old token or the new one, never half of one.
+    const tmp = `${path}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${token}\n`, { mode: 0o600 });
+    chmodSync(tmp, 0o600); // the mode above is masked by umask
+    renameSync(tmp, path);
+    return token;
+  }
+  // The first token: created only if there is none, so two `pair` runs at once print the same one.
+  let fd: number;
+  try {
+    fd = openSync(path, "wx", 0o600);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    return waitForToken(stateDir);
+  }
+  try {
+    writeSync(fd, `${token}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  chmodSync(path, 0o600);
   return token;
+}
+
+/** The token another process has just created: it may not have written it yet. */
+function waitForToken(stateDir: string): string {
+  for (let i = 0; i < 200; i++) {
+    cache = null;
+    const t = readToken(stateDir);
+    if (t) return t;
+    Bun.sleepSync(10);
+  }
+  throw new Error(`${tokenFile(stateDir)} exists but holds no token; delete it and pair again`);
 }
 
 /** Constant time, also in the length: both sides are hashed first. */
@@ -80,19 +110,71 @@ export function refuseMobile(req: Request, token: string | null, hosts: Set<stri
   return null;
 }
 
+/** An IP address in its canonical form (IPv6 compressed, lowercase, no brackets); null for anything else. */
+export function canonicalIp(a: string): string | null {
+  const v = isIP(a);
+  if (v === 4) return a;
+  if (v !== 6) return null;
+  try {
+    return new URL(`http://[${a}]/`).hostname.slice(1, -1);
+  } catch {
+    return null; // a zone id (fe80::1%en0)
+  }
+}
+
+export type AddressKind = "wildcard" | "loopback" | "tailscale" | "other";
+
+/** What an address (canonical, from canonicalIp) reaches: every interface, this machine, the tailnet, or anything else. */
+export function addressKind(ip: string): AddressKind {
+  if (ip === "0.0.0.0" || ip === "::" || ip === "::ffff:0:0") return "wildcard";
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split(".").map(Number) as [number, number];
+    if (a === 127) return "loopback";
+    if (a === 100 && b >= 64 && b < 128) return "tailscale"; // 100.64.0.0/10, the carrier-grade NAT range Tailscale uses
+    return "other";
+  }
+  if (ip === "::1") return "loopback";
+  if (ip.startsWith("fd7a:115c:a1e0:")) return "tailscale"; // fd7a:115c:a1e0::/48, Tailscale's IPv6 range
+  return "other";
+}
+
 /**
- * Where to listen: always 127.0.0.1, plus $HERDR_CLAUDE_VIEW_LISTEN (comma-separated addresses;
- * `tailscale` is this machine's Tailscale IPv4). Addresses that can't be found are reported and left out.
+ * Where to listen: always 127.0.0.1, plus $HERDR_CLAUDE_VIEW_LISTEN (comma-separated IP addresses;
+ * `tailscale` is this machine's Tailscale IPv4). Only loopback and Tailscale addresses, unless
+ * $HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1 also allows others (a LAN: anyone on it can reach the port).
+ * `errors`: settings that are wrong, and the server must not start with. `problems`: an address
+ * that can't be found now (Tailscale not running), left out.
  */
-export function listenAddresses(spec = process.env.HERDR_CLAUDE_VIEW_LISTEN ?? ""): { addresses: string[]; problems: string[] } {
+export function listenAddresses(
+  spec = process.env.HERDR_CLAUDE_VIEW_LISTEN ?? "",
+  insecure = process.env.HERDR_CLAUDE_VIEW_LISTEN_INSECURE === "1",
+): { addresses: string[]; problems: string[]; errors: string[] } {
   const addresses = ["127.0.0.1"];
   const problems: string[] = [];
+  const errors: string[] = [];
   for (const raw of spec.split(",").map((s) => s.trim()).filter(Boolean)) {
-    const a = raw === "tailscale" ? tailscaleIp() : raw;
-    if (!a) problems.push("no Tailscale IPv4 address (is Tailscale running?)");
-    else if (!addresses.includes(a)) addresses.push(a);
+    if (raw === "tailscale") {
+      const ip = tailscaleIp();
+      if (!ip) problems.push("no Tailscale IPv4 address (is Tailscale running?)");
+      else if (!addresses.includes(ip)) addresses.push(ip);
+      continue;
+    }
+    const ip = canonicalIp(raw.replace(/^\[(.*)\]$/, "$1"));
+    const kind = ip && addressKind(ip);
+    if (!ip) errors.push(`HERDR_CLAUDE_VIEW_LISTEN: "${raw}" is not an IP address (use an address such as 100.101.102.103, or "tailscale")`);
+    else if (kind === "wildcard")
+      errors.push(`HERDR_CLAUDE_VIEW_LISTEN: "${raw}" listens on every network the machine is on; name the address to listen on (for Tailscale: "tailscale")`);
+    else if (kind === "other" && !insecure)
+      errors.push(`HERDR_CLAUDE_VIEW_LISTEN: ${raw} is neither loopback nor Tailscale; anyone on its network could reach the bridge. Set HERDR_CLAUDE_VIEW_LISTEN_INSECURE=1 to allow it anyway`);
+    else if (!addresses.includes(ip)) addresses.push(ip);
   }
-  return { addresses, problems };
+  return { addresses, problems, errors };
+}
+
+/** The address a phone should use: Tailscale first, then any other non-loopback one, else 127.0.0.1. */
+export function phoneAddress(addresses: string[]): string {
+  const kinds = addresses.map((a) => addressKind(canonicalIp(a) ?? a));
+  return addresses[kinds.indexOf("tailscale")] ?? addresses[kinds.indexOf("other")] ?? addresses[0]!;
 }
 
 export function tailscaleIp(): string | null {
