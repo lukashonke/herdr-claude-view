@@ -198,4 +198,19 @@ describe("DemoConnection", () => {
     expect(await r).toEqual({ ok: true });
     expect(getSession("t9").meta!.input.ok).toBe(false);
   });
+
+  it("sends to programs other than Claude Code by herdr's rules: typed onto the screen, refused while blocked", async () => {
+    demo.start();
+    await vi.advanceTimersByTimeAsync(400);
+    const sent = demo.send("t6", "run the auth tests");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await sent).toEqual({ ok: true, working: false });
+    const screen = demo.screen("t6");
+    await vi.advanceTimersByTimeAsync(5);
+    expect((await screen).text).toContain("› run the auth tests");
+
+    const refused = demo.send("t12", "hello");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await refused).toEqual({ ok: false, reason: "The program is waiting for an answer in the terminal" });
+  });
 });

@@ -1,7 +1,7 @@
 // Invented demo data: agents, sessions and screens. Nothing here comes from a real session.
 // Covers every agent state, helper nesting, unread and pinned rows, and sessions with long
 // markdown (tables, code), many tool calls (one failed), thinking, compaction, a slash command,
-// a blocked agent with a readable prompt and one without, and a live session (see live.ts).
+// a blocked agent with a readable prompt and one without, and a live session (see liveLedger.ts).
 import type { AgentSummary, Prompt, Screen } from "../protocol";
 import { turn, type Turn } from "./build";
 
@@ -431,7 +431,7 @@ export function demoSessions(now: number): Record<string, { turns: Turn[]; pendi
     ],
   };
 
-  // t2: the live session's opening; live.ts keeps adding to it.
+  // t2: the live session's opening; liveLedger.ts keeps adding to it.
   sessions.t2 = {
     turns: [
       turn(now - 14 * MIN, (t) =>
@@ -494,21 +494,6 @@ export function demoSessions(now: number): Record<string, { turns: Turn[]; pendi
   sessions.t2b = { turns: [turn(now - 7 * MIN, (t) => t.user("Review db/migrations/0042_ledger.sql for safety", "t2").tool("Read", { file_path: "/Users/demo/billing/db/migrations/0042_ledger.sql" }, "INSERT INTO ledger_entries …").text("Two issues: the credit-note insert misses `ON CONFLICT`, and the batch size of 50k will hold locks too long. Suggest 5k.").done(70_000))] };
 
   return sessions;
-}
-
-/** The live session's script (t2): one step every few seconds, then it starts over. */
-export function ledgerScript(): ((t: import("./build").TurnBuilder) => unknown)[] {
-  return [
-    (t) => t.thinking(1800),
-    (t) => t.tool("Bash", { command: "npm run migrate:dry -- --table invoices --batch 5000", description: "Dry run: invoices" }, "batch 1/257 ok (5000 rows, 212 ms)\nbatch 2/257 ok (5000 rows, 198 ms)\n…\nbatch 257/257 ok (4113 rows, 171 ms)"),
-    (t) => t.tool("Bash", { command: "npm run migrate:dry -- --table credit_notes --batch 5000", description: "Dry run: credit notes" }, "batch 1/10 ok\n…\nbatch 10/10 ok"),
-    (t) => t.tool("Read", { file_path: "/Users/demo/billing/src/ledger/migrate.ts" }, "export async function migrate(table: string, batch: number) {\n  // …\n}"),
-    (t) => t.tool("Edit", { file_path: "/Users/demo/billing/src/ledger/migrate.ts", old_string: "  // …", new_string: "  for await (const rows of batches(table, batch)) {\n    await db.tx((tx) => insertEntries(tx, rows));\n  }" }, "The file has been updated."),
-    (t) => t.tool("Bash", { command: "npm test -- ledger", description: "Run the ledger tests" }, "✓ migrates invoices in batches (41 ms)\n✓ rerun skips existing source ids (12 ms)\n✓ balances match the old table (88 ms)"),
-    (t) => t.text("The dry run is clean: **1,332,815 rows** in 267 batches, and a rerun inserts nothing. Balances match the old table to the cent.\n\nNext I'll run it for real on staging."),
-    (t) => t.notice("Worked for 2m 40s", "duration"),
-    (t) => t.user("Go ahead on staging. Stop if any batch takes longer than a second."),
-  ];
 }
 
 // ------------------------------------------------------------------ screens

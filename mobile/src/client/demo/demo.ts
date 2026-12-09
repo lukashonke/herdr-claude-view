@@ -6,7 +6,8 @@ import type { Connection, ConnectionSink } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
 import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON } from "./chatDemo";
-import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, ledgerScript } from "./data";
+import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions } from "./data";
+import { ledgerTurn } from "./liveLedger";
 
 /** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
 const PAGE_TURNS = 2;
@@ -30,6 +31,9 @@ export class DemoConnection implements Connection {
   private readonly watched = new Map<string, number>();
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private live: ReturnType<typeof setInterval> | null = null;
+  private liveTurn = 0;
+  /** Lines sent from the Screen view to programs other than Claude Code, per terminal. */
+  private readonly typed = new Map<string, string[]>();
   private liveStep = 0;
   private running = false;
   private offline = false;
@@ -141,11 +145,26 @@ export class DemoConnection implements Connection {
 
   async screen(terminal: string): Promise<Screen> {
     await this.delay();
-    return demoScreen(terminal, this.agent(terminal)?.title ?? terminal);
+    const screen = demoScreen(terminal, this.agent(terminal)?.title ?? terminal);
+    const typed = this.typed.get(terminal);
+    if (!typed?.length) return screen;
+    // Lines sent from the Screen view show above the program's prompt line.
+    const rows = screen.text.split("\n");
+    let at = rows.length;
+    while (at > 0 && !rows[at - 1]!.trim()) at--;
+    rows.splice(Math.max(0, at - 1), 0, ...typed.slice(-6).flatMap((t) => [`› ${t}`, ""]));
+    return { ...screen, text: rows.slice(0, Math.max(screen.rows, rows.length)).join("\n"), rows: Math.max(screen.rows, rows.length) };
   }
 
   async send(terminal: string, text: string): Promise<Gate> {
     await this.delay();
+    const agent = this.agent(terminal);
+    // Programs other than Claude Code get herdr's own guards only, as on the bridge.
+    if (agent && !agent.chat) {
+      if (agent.state === "blocked") return { ok: false, reason: "The program is waiting for an answer in the terminal" };
+      this.typed.set(terminal, [...(this.typed.get(terminal) ?? []), text]);
+      return { ok: true, working: agent.state === "working" };
+    }
     const gate = this.gate(terminal);
     if (!gate.ok) return gate;
     const t = new TurnBuilder(Date.now());
@@ -303,8 +322,8 @@ export class DemoConnection implements Connection {
 
   /** One step of the live session (t2). */
   private tick() {
-    const script = ledgerScript();
-    const stepFn = script[this.liveStep % script.length]!;
+    const steps = ledgerTurn(this.liveTurn);
+    const stepFn = steps[this.liveStep]!;
     const t = new TurnBuilder(Date.now());
     stepFn(t);
     const isPrompt = t.ops.some((o) => o.op === "block" && o.block.kind === "user");
@@ -312,7 +331,10 @@ export class DemoConnection implements Connection {
     const tool = t.ops.find((o) => o.op === "block" && o.block.kind === "tool");
     const msg = tool && tool.op === "block" && tool.block.kind === "tool" ? `${tool.block.name} ${String(Object.values(tool.block.input)[0] ?? "").slice(0, 40)}` : "Thinking";
     this.patch("t2", { msg, preview: this.agent("t2")?.preview ?? null });
-    this.liveStep++;
+    if (++this.liveStep >= steps.length) {
+      this.liveTurn++;
+      this.liveStep = 0;
+    }
   }
 
   private later(ms: number, fn: () => void) {
