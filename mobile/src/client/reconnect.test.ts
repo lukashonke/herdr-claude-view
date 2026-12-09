@@ -242,11 +242,13 @@ describe("BridgeConnection", () => {
     expect(h.conn.state.phase).toBe("connecting");
   });
 
-  it("stays down after denied and ignores the old socket's close", () => {
+  it("stays down after a denied frame and close 4001, as the bridge sends them", () => {
     const h = harness();
     h.conn.start();
     h.last().open();
     h.last().frame({ type: "denied", reason: "token rotated" });
+    expect(h.statuses.at(-1)?.kind).not.toBe("denied");
+    h.last().drop("denied", 4001);
     expect(h.statuses.at(-1)).toEqual({ kind: "denied", reason: "token rotated" });
     h.advance(60_000);
     h.conn.reconnectNow();
@@ -263,15 +265,17 @@ describe("BridgeConnection", () => {
     expect(h.sockets).toHaveLength(1);
   });
 
-  it("retries after 4002 (auth timeout) and 4003 (too many connections) with a growing backoff", () => {
+  it("retries after 4002 (auth timeout) and 4003 (too many connections) with a growing backoff, though a denied frame comes first", () => {
     const h = harness();
     h.conn.start();
     h.last().open();
+    h.last().frame({ type: "denied", reason: "no auth frame in time" });
     h.last().drop("auth timeout", 4002);
     expect(h.conn.state).toMatchObject({ phase: "waiting", attempt: 1, reason: "The bridge didn't get this phone's key in time" });
     h.advance(backoffDelay(1, 0));
     expect(h.sockets).toHaveLength(2);
     h.last().open();
+    h.last().frame({ type: "denied", reason: "at most 4 connections at once" });
     h.last().drop("busy", 4003);
     expect(h.conn.state).toMatchObject({ phase: "waiting", attempt: 2, reason: "The bridge has too many connections open" });
     h.advance(backoffDelay(2, 0) - 1);

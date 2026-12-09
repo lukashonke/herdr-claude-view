@@ -89,6 +89,9 @@ export class BridgeConnection implements Connection {
   private socket: SocketLike | null = null;
   /** Bumped for every socket, so events from an old one are ignored. */
   private generation = 0;
+  /** The reason in the bridge's last `denied` frame on the current socket. The frame comes before
+   *  every refusal close; only the close code says whether retrying can help. */
+  private deniedReason: string | null = null;
   private backoffTimer: unknown = null;
   private helloTimer: unknown = null;
   private pingTimer: unknown = null;
@@ -161,6 +164,7 @@ export class BridgeConnection implements Connection {
       return;
     }
     this.socket = socket;
+    this.deniedReason = null;
     const current = () => generation === this.generation;
     let opened = false;
     socket.onopen = () => {
@@ -176,8 +180,10 @@ export class BridgeConnection implements Connection {
     };
     socket.onclose = (ev) => {
       if (!current()) return;
-      // 4001: the bridge refused the token (normally after a `denied` frame). Retrying can't help.
-      if (ev.code === DENIED_CLOSE_CODE) return this.dispatch({ type: "denied", reason: ev.reason || "The pairing is no longer valid" });
+      // 4001: the bridge refused the token. Retrying can't help until the pairing changes. Any
+      // other code (4002 auth timeout, 4003 too many connections, a dropped link) retries.
+      if (ev.code === DENIED_CLOSE_CODE)
+        return this.dispatch({ type: "denied", reason: this.deniedReason ?? (ev.reason && ev.reason !== "denied" ? ev.reason : "The pairing is no longer valid") });
       this.lost(generation, closeReason(ev, opened));
     };
     this.helloTimer = this.deps.setTimeout(() => {
@@ -254,7 +260,9 @@ export class BridgeConnection implements Connection {
       case "hello":
         return this.dispatch({ type: "hello", machine: frame.machine, server: frame.server });
       case "denied":
-        return this.dispatch({ type: "denied", reason: frame.reason });
+        // Not final by itself: the close that follows carries the code that decides.
+        this.deniedReason = frame.reason;
+        return;
       case "agents":
         return sink.agents(frame.agents);
       case "session":
