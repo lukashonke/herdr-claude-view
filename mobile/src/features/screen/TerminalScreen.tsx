@@ -150,10 +150,13 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
           </View>
         }
         right={
-          <View className="flex-row">
-            <IconButton icon={ChatIcons.ZoomOut} label="Smaller text" disabled={zoom <= ZOOM_MIN} onPress={() => zoomBy(1 / ZOOM_STEP)} />
-            <IconButton icon={ChatIcons.ZoomIn} label="Larger text" disabled={zoom >= ZOOM_MAX} onPress={() => zoomBy(ZOOM_STEP)} />
-          </View>
+          // An ended terminal with no last screen has nothing to zoom.
+          gone && !screen ? undefined : (
+            <View className="flex-row">
+              <IconButton icon={ChatIcons.ZoomOut} label="Smaller text" disabled={zoom <= ZOOM_MIN} onPress={() => zoomBy(1 / ZOOM_STEP)} />
+              <IconButton icon={ChatIcons.ZoomIn} label="Larger text" disabled={zoom >= ZOOM_MAX} onPress={() => zoomBy(ZOOM_STEP)} />
+            </View>
+          )
         }
       />
       <ConnectionBanner className="mx-4 mb-2" />
