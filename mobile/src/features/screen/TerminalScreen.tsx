@@ -15,7 +15,7 @@ import type { KeyName, Screen as ScreenText } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
 import { useConnection } from "@/state/connect";
-import { useAgent, useSession } from "@/state/hooks";
+import { useAgent, useAgentGone, useSession } from "@/state/hooks";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
 import { AppBar, Banner, Icon, IconButton, Icons, Skeleton, StatusChip, Text, useIsWide } from "@/ui";
@@ -55,6 +55,7 @@ const KEYS: Key[] = [
 export function TerminalScreen({ terminal, primary, note }: { terminal: string; primary?: boolean; note?: string | null }) {
   const connection = useConnection();
   const agent = useAgent(terminal);
+  const gone = useAgentGone(terminal);
   const meta = useSession(terminal).meta;
   const wide = useIsWide();
   const insets = useSafeAreaInsets();
@@ -65,7 +66,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   const [zoom, setZoom] = useState(1);
   const [keyError, setKeyError] = useState<string | null>(null);
 
-  useScreenFeed(terminal, setScreen, setError);
+  useScreenFeed(terminal, setScreen, setError, !gone);
 
   // A terminal's live part is at the bottom (the input box, a dialog): open there, and follow it
   // unless the person scrolled up to read.
@@ -135,7 +136,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
               {meta?.title || agent?.title || terminal}
             </Text>
             <View className="mt-0.5 flex-row items-center gap-2">
-              <StatusChip state={state} size="sm" />
+              {!gone && <StatusChip state={state} size="sm" />}
               <Text variant="caption" tone="muted" numberOfLines={1} className="shrink">
                 {[primary ? agent?.program : "Terminal", where].filter(Boolean).join(" · ")}
               </Text>
@@ -150,8 +151,17 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
         }
       />
       <ConnectionBanner className="mx-4 mb-2" />
-      {!!note && agent?.chat !== false && <Banner tone="neutral" title="No chat for this session" message={note} className="mx-4 mb-2" />}
-      {error && <Banner tone="error" title="Could not read the screen" message={error} className="mx-4 mb-2" />}
+      {gone ? (
+        <Banner tone="neutral" title="This terminal has ended" message={screen ? "It is no longer in Herdr. Below is the last screen it showed." : "It is no longer in Herdr, so there is no screen to show."} className="mx-4 mb-2" />
+      ) : (
+        <>
+          {!!note && agent?.chat !== false && <Banner tone="neutral" title="No chat for this session" message={note} className="mx-4 mb-2" />}
+          {error && <Banner tone="error" title="Could not read the screen" message={error} className="mx-4 mb-2" />}
+        </>
+      )}
+      {gone && !screen ? (
+        <View className="flex-1" />
+      ) : (
       <GestureDetector gesture={pinch}>
         <View className="mx-3 mb-2 flex-1 overflow-hidden rounded-md border border-border bg-code-bg">
           {!screen ? (
@@ -188,6 +198,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
           )}
         </View>
       </GestureDetector>
+      )}
       {!!keyError && (
         <View className="mx-4 mb-1 flex-row items-center gap-2">
           <Icon icon={Icons.AlertCircle} size={14} tone="error-text" />
@@ -196,19 +207,23 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
           </Text>
         </View>
       )}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="always"
-        contentContainerClassName="gap-1.5 px-3 py-1"
-        className="grow-0"
-        accessibilityLabel="Keys"
-      >
-        {KEYS.map((k) => (
-          <KeyCap key={k.label} k={k} onPress={() => press(k)} />
-        ))}
-      </ScrollView>
-      <MessageField terminal={terminal} />
+      {!gone && (
+        <>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            contentContainerClassName="gap-1.5 px-3 py-1"
+            className="grow-0"
+            accessibilityLabel="Keys"
+          >
+            {KEYS.map((k) => (
+              <KeyCap key={k.label} k={k} onPress={() => press(k)} />
+            ))}
+          </ScrollView>
+          <MessageField terminal={terminal} />
+        </>
+      )}
       <Animated.View style={bottomStyle} className="bg-screen" />
     </View>
   );
@@ -318,7 +333,7 @@ function MessageField({ terminal }: { terminal: string }) {
 }
 
 /** Poll the screen every second while this view is focused and the app is in the foreground. */
-function useScreenFeed(terminal: string, setScreen: (s: ScreenText) => void, setError: (e: string | null) => void) {
+function useScreenFeed(terminal: string, setScreen: (s: ScreenText) => void, setError: (e: string | null) => void, enabled: boolean) {
   const connection = useConnection();
   const [foreground, setForeground] = useState(AppState.currentState === "active");
   useEffect(() => {
@@ -327,7 +342,7 @@ function useScreenFeed(terminal: string, setScreen: (s: ScreenText) => void, set
   }, []);
   useFocusEffect(
     useCallback(() => {
-      if (!connection || !foreground) return;
+      if (!connection || !foreground || !enabled) return;
       let alive = true;
       let timer: ReturnType<typeof setTimeout> | null = null;
       // One request at a time: the next starts a second after the last one finished.
@@ -347,6 +362,6 @@ function useScreenFeed(terminal: string, setScreen: (s: ScreenText) => void, set
         alive = false;
         if (timer) clearTimeout(timer);
       };
-    }, [connection, terminal, foreground, setScreen, setError]),
+    }, [connection, terminal, foreground, enabled, setScreen, setError]),
   );
 }

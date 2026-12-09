@@ -20,6 +20,11 @@ export function useAgent(terminal: string): AgentSummary | undefined {
   return useStore(agentsStore, (s) => s.byTerminal[terminal]);
 }
 
+/** True once the inbox has arrived and this terminal is not in it: it ended or was removed. */
+export function useAgentGone(terminal: string): boolean {
+  return useStore(agentsStore, (s) => s.received && !s.byTerminal[terminal]);
+}
+
 export function useSession(terminal: string): SessionState {
   return useStore(sessionsStore, (s) => s.byTerminal[terminal] ?? emptySession);
 }
