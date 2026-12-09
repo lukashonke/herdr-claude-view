@@ -499,7 +499,9 @@ export function demoSessions(now: number): Record<string, { turns: Turn[]; pendi
 
 // ------------------------------------------------------------------ screens
 
-export function demoScreen(terminal: string, title: string): Screen {
+/** A terminal's screen in the demo. `claude`: the terminal runs Claude Code, so the screen looks
+ *  like its own (with the symbols it draws: ⏺ ⎿ ✻ ⏵⏵ ✓). */
+export function demoScreen(terminal: string, title: string, claude = false): Screen {
   const rows: string[] = [];
   if (terminal === "t5") {
     rows.push(
@@ -524,6 +526,26 @@ export function demoScreen(terminal: string, title: string): Screen {
       "",
       "▌ Ask codex to do anything",
     );
+  } else if (claude) {
+    const rule = "─".repeat(64);
+    const work =
+      terminal === "t1"
+        ? [
+            "⏺ Read(src/checkout/totals.ts)",
+            "  ⎿  Read 42 lines",
+            "",
+            "⏺ Update(src/checkout/totals.ts)",
+            "  ⎿  Updated src/checkout/totals.ts with 2 additions and 2 removals",
+            "",
+            "⏺ Bash(npm test -- src/checkout)",
+            "  ⎿  ✓ totals applies the coupon before shipping",
+            "     ✓ totals keeps free shipping on the full subtotal",
+            "     Tests: 2 passed, 2 total",
+            "",
+            "⏺ Done. The discount applies again, and both tests pass.",
+          ]
+        : ["⏺ Read(README.md)", "  ⎿  Read 120 lines", "", "⏺ Bash(git status --short)", "  ⎿   M src/index.ts", "", `⏺ ${title}: see the chat for the details.`];
+    rows.push(`> ${title}`, "", ...work, "", "✻ Worked for 1m 12s", "", rule, "❯ ", rule, "  ⏵⏵ accept edits on (shift+tab to cycle)");
   } else {
     rows.push(`  ${title}`, "", "  (demo screen)", "", "> ");
   }

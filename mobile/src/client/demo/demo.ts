@@ -146,7 +146,8 @@ export class DemoConnection implements Connection {
 
   async screen(terminal: string): Promise<Screen> {
     await this.delay();
-    const screen = demoScreen(terminal, this.agent(terminal)?.title ?? terminal);
+    const agent = this.agent(terminal);
+    const screen = demoScreen(terminal, agent?.title ?? terminal, !!agent?.chat);
     const typed = this.typed.get(terminal);
     if (!typed?.length) return screen;
     // Lines sent from the Screen view show above the program's prompt line.
