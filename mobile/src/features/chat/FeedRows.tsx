@@ -403,7 +403,7 @@ function ThoughtRow({ entry: e }: { entry: Of<"thought"> }) {
         <Icon icon={KIND_ICON.thinking} size={16} tone="fg-subtle" />
       </View>
       <Shimmer on={e.live}>
-        <Text variant="label" tone="muted" numberOfLines={1} className="shrink">
+        <Text variant="label" tone="muted" numberOfLines={1} className="shrink-0">
           {label}
         </Text>
         {hasText && !e.open && (
