@@ -43,6 +43,12 @@ SOFTWARE.
 `assets/fonts/*.ttf` are Geist and Geist Mono by The Geist Project Authors
 (https://github.com/vercel/geist-font). The full license is in `assets/fonts/OFL.txt`.
 
+`assets/fonts/GeistMono-*.ttf` are modified: `scripts/build-mono-fonts.py` adds the symbols
+terminal programs draw (⏺ ⎿ ✻ ⏵ ⏸ ✓ ✗ ❯ ⚠ and a few more) to the originals in
+`assets/fonts/source/`. Most of those glyphs come from DejaVu Sans Mono 2.37
+(https://dejavu-fonts.github.io), under the Bitstream Vera license with DejaVu's changes in the
+public domain; its full text is in `assets/fonts/source/DejaVu-LICENSE.txt`.
+
 ## Icons
 
 lucide (https://lucide.dev) under the ISC license, installed from npm as `lucide-react-native`.
