@@ -151,8 +151,9 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
     const next = Math.round(e.nativeEvent.layout.width);
     if (next === width) return;
     if (width > 0) {
-      // At the end, the list follows the end by itself (maintainScrollAtEnd).
-      const target = restore.current ?? (atEnd ? null : (place.current ?? readPlace()));
+      // No place: the person hasn't left the end, which the list follows by itself
+      // (maintainScrollAtEnd). The list's state mid-resize is no guide, so it isn't read here.
+      const target = restore.current ?? place.current;
       if (target) {
         restore.current = { ...target, until: Date.now() + RESTORE_MS };
         place.current = target;
