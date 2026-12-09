@@ -1,9 +1,10 @@
 // The card above the composer while Claude waits on a dialog: the question, what it is about,
 // and one button per option. The bridge presses the option's key after herdr's quiet wait
 // (about 3 s), so a pressed option shows progress and every button stays off until the next
-// `meta` arrives. A 409 ("The dialog changed") shows its reason. When the dialog could not be
+// `meta` arrives. A refusal (409: "already answered", "The dialog changed") shows its reason and
+// keeps the buttons off until the next `meta`: the bridge takes one answer per dialog. When the dialog could not be
 // read (`prompt: null`), the card offers the terminal screen instead.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 
 import type { Prompt, SessionMeta } from "@/client/protocol";
@@ -42,8 +43,12 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
   const colors = useColors();
   // The option being answered, and the meta it was answered against: a newer meta ends it.
   const [answering, setAnswering] = useState<{ option: string; meta: SessionMeta } | null>(null);
+  // The meta whose answer the bridge refused: retrying the same dialog only gets refused again.
+  const [refused, setRefused] = useState<SessionMeta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  // Set synchronously, so a double tap can't send two answers before the next render.
+  const sending = useRef(false);
   useEffect(() => {
     if (answering && answering.meta !== meta) setAnswering(null);
   }, [meta, answering]);
@@ -52,7 +57,8 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
     setExpanded(false);
   }, [p.title, p.detail]);
 
-  const busy = !!answering && answering.meta === meta;
+  const waiting = !!answering && answering.meta === meta;
+  const busy = waiting || refused === meta;
   const { label, code, note } = detailParts(p);
   // The longer part collapses; a short command above a long plan stays whole.
   const isLong = (s: string | null) => !!s && (s.split("\n").length > LONG_DETAIL_LINES || s.length > LONG_DETAIL_CHARS);
@@ -60,7 +66,8 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
   const clamp = (s: string | null) => (isLong(s) && !expanded ? LONG_DETAIL_LINES : undefined);
 
   const answer = async (option: string) => {
-    if (!connection || busy) return;
+    if (!connection || busy || sending.current) return;
+    sending.current = true;
     haptic("tap");
     setError(null);
     setAnswering({ option, meta });
@@ -69,13 +76,17 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
       if (r.ok) haptic("success");
       else {
         setAnswering(null);
+        setRefused(meta);
         setError(r.reason);
         haptic("error");
       }
     } catch (e) {
+      // The request didn't get through (network, timeout): trying again is fine.
       setAnswering(null);
       setError(e instanceof Error ? e.message : String(e));
       haptic("error");
+    } finally {
+      sending.current = false;
     }
   };
 
@@ -123,7 +134,7 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
         )}
         <View className="gap-2">
           {p.options.map((o, i) => {
-            const pressed = answering?.option === o.id && busy;
+            const pressed = answering?.option === o.id && waiting;
             return (
               <Pressable
                 key={o.id}
@@ -162,7 +173,7 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
             );
           })}
         </View>
-        {busy && (
+        {waiting && (
           <Text variant="caption" tone="subtle">
             Answering… Claude picks it up in a few seconds.
           </Text>
