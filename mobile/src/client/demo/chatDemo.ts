@@ -1,6 +1,7 @@
 // Invented demo sessions that exercise the chat view (demo.ts merges them with data.ts):
 //   t20  blocked on a plan approval
-//   t21  idle, but its gate is closed by a draft left in Claude's input box after an interrupt
+//   t21  idle, but its gate is closed by text typed in Claude's input box (an interrupted prompt)
+//   (t8 from data.ts shows a grey suggestion in its input box)
 //   t22  a long finished session (50 turns, 300+ blocks, 3 history pages of 20 turns) ending in a
 //        long reply with a wide table and code in several languages
 // Nothing here comes from a real session.
@@ -12,9 +13,19 @@ const MIN = 60_000;
 /** Turns per history page for sessions that want more than the demo's default of 2. */
 export const CHAT_PAGE_TURNS: Readonly<Record<string, number>> = { t22: 20 };
 
-/** Terminals whose gate starts closed by text in Claude's input box, and that text (t21: the
- *  interrupted prompt, which Claude Code puts back into the box). */
-export const CHAT_DRAFTS: Readonly<Record<string, string>> = { t21: "Also make it accept semicolons as the separator, and add tests for both." };
+/** Text in Claude's input box. `suggestion`: Claude's grey suggestion, which clearing leaves
+ *  and a send replaces; else typed text, which clearing removes and a send is appended to. */
+export interface DemoDraft {
+  text: string;
+  suggestion: boolean;
+}
+
+/** Terminals whose gate starts closed by text in Claude's input box (t21: the interrupted
+ *  prompt, which Claude Code puts back into the box; t8: a suggestion after a finished turn). */
+export const CHAT_DRAFTS: Readonly<Record<string, DemoDraft>> = {
+  t21: { text: "Also make it accept semicolons as the separator, and add tests for both.", suggestion: false },
+  t8: { text: "Commit the benchmark results", suggestion: true },
+};
 
 export const DRAFT_REASON = "There's text in Claude's input box in the terminal (a draft, or Claude's grey suggestion)";
 

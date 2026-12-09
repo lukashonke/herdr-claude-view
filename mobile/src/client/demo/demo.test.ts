@@ -214,6 +214,22 @@ describe("DemoConnection", () => {
     expect(users.at(-1)).toMatchObject({ text: "Also make it accept semicolons as the separator, and add tests for both. Thanks." });
   });
 
+  it("a grey suggestion survives clearing, and a send over it replaces it", async () => {
+    demo.start();
+    demo.watch("t8");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(getSession("t8").meta!.input).toMatchObject({ ok: false, draft: "Commit the benchmark results" });
+    const k = demo.clearDraft("t8");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await k).toEqual({ ok: true });
+    expect(getSession("t8").meta!.input).toMatchObject({ ok: false, draft: "Commit the benchmark results" });
+    const sent = demo.send("t8", "Also try 100 MB files", { overDraft: true });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await sent).toEqual({ ok: true, working: false });
+    const users = getSession("t8").blocks.filter((b) => b.kind === "user");
+    expect(users.at(-1)).toMatchObject({ text: "Also try 100 MB files" });
+  });
+
   it("sends to programs other than Claude Code by herdr's rules: typed onto the screen, refused while blocked", async () => {
     demo.start();
     await vi.advanceTimersByTimeAsync(400);

@@ -5,7 +5,7 @@
 import type { Connection, ConnectionSink } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
-import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON } from "./chatDemo";
+import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON, type DemoDraft } from "./chatDemo";
 import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions } from "./data";
 import { ledgerTurn } from "./liveLedger";
 
@@ -40,7 +40,7 @@ export class DemoConnection implements Connection {
   private startDelayMs = 350;
   /** Terminals whose Claude input box holds text (after an interrupt), and the text: their gate
    *  is closed until it is cleared or a message is sent over it. */
-  private drafts = new Map<string, string>();
+  private drafts = new Map<string, DemoDraft>();
   /** Answers pressed but not yet taken by the dialog. */
   private answering = new Set<string>();
 
@@ -169,10 +169,10 @@ export class DemoConnection implements Connection {
     const draft = this.drafts.get(terminal);
     const gate = this.gate(terminal, opts?.overDraft);
     if (!gate.ok) return gate;
-    // Over a draft, typed text and the message go in together, as on the bridge.
+    // As on the bridge: a send replaces a suggestion, and is appended to typed text.
     this.drafts.delete(terminal);
     const t = new TurnBuilder(Date.now());
-    t.user(opts?.overDraft && draft ? draft + text : text);
+    t.user(opts?.overDraft && draft && !draft.suggestion ? draft.text + text : text);
     this.append(terminal, t.ops, true);
     this.setState(terminal, "working", { msg: "Thinking" });
     this.later(1200, () => this.append(terminal, new TurnBuilder(Date.now()).thinking(1100).ops));
@@ -189,7 +189,7 @@ export class DemoConnection implements Connection {
     if (!a || a.state !== "working") return { ok: false, reason: "The agent is not working" };
     this.append(terminal, new TurnBuilder(Date.now()).notice("Interrupted").ops);
     // Claude Code puts the interrupted prompt back into its input box.
-    this.drafts.set(terminal, lastUserText(this.sessions[terminal]?.turns) ?? "the interrupted prompt");
+    this.drafts.set(terminal, { text: lastUserText(this.sessions[terminal]?.turns) ?? "the interrupted prompt", suggestion: false });
     this.setState(terminal, "idle", { msg: null });
     return { ok: true };
   }
@@ -248,15 +248,20 @@ export class DemoConnection implements Connection {
   async keys(terminal: string, keys: KeyName[]): Promise<ActionResult> {
     await this.delay();
     // Esc twice clears Claude's input box.
-    if (keys.join(",") === "esc,esc" && this.drafts.delete(terminal) && this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
+    if (keys.join(",") === "esc,esc" && this.clearTyped(terminal) && this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
     return { ok: true };
   }
 
   async clearDraft(terminal: string): Promise<ActionResult> {
     await this.delay();
     if (this.agent(terminal)?.state === "working") return { ok: false, reason: "Claude is working; Esc would interrupt it" };
-    if (this.drafts.delete(terminal) && this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
+    // As on the bridge: typed text goes; a suggestion stays (the box is empty already).
+    if (this.clearTyped(terminal) && this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
     return { ok: true };
+  }
+
+  private clearTyped(terminal: string): boolean {
+    return !this.drafts.get(terminal)?.suggestion && this.drafts.delete(terminal);
   }
 
   async seen(terminal: string): Promise<ActionResult> {
@@ -281,7 +286,7 @@ export class DemoConnection implements Connection {
     if (a.state === "blocked") return { ok: false, reason: "Claude is waiting for an answer to its question" };
     if (a.state === "unknown") return { ok: false, reason: "Can't tell whether the terminal is ready for input" };
     const draft = this.drafts.get(terminal);
-    if (draft !== undefined && !overDraft) return { ok: false, reason: DRAFT_REASON, draft };
+    if (draft !== undefined && !overDraft) return { ok: false, reason: DRAFT_REASON, draft: draft.text };
     return { ok: true, working: a.state === "working" };
   }
 
