@@ -8,6 +8,37 @@ Stack: Expo SDK 58 (React Native 0.88, New Architecture), expo-router, Uniwind (
 Reanimated 4, Gesture Handler 3, keyboard-controller, `@legendapp/list`, zustand, expo-secure-store,
 expo-camera. TypeScript is strict. Tests use vitest.
 
+## Install on your phone
+
+The phone reaches the bridge on your Mac over Tailscale. Both must be on the same tailnet (the
+Tailscale app signed in on the phone). Steps, from the repo root of this checkout:
+
+1. **Start the bridge on its own port** (not 7841, which the desktop ⌘I server from the main
+   checkout uses), listening on this Mac's Tailscale address too. Leave it running in a tab:
+
+   ```sh
+   HERDR_CLAUDE_VIEW_PORT=7850 HERDR_CLAUDE_VIEW_LISTEN=tailscale bun src/cli.ts serve
+   ```
+
+   It prints `phone API also on 100.x.y.z`. Only `/m/` is served there, and only with the token.
+2. **Show the pairing QR code** (same two variables, so the link carries the Tailscale address):
+
+   ```sh
+   HERDR_CLAUDE_VIEW_PORT=7850 HERDR_CLAUDE_VIEW_LISTEN=tailscale bun src/cli.ts pair
+   ```
+
+   The link under the code should start `herdrchat://pair?url=http%3A%2F%2F100.`. Anyone with it
+   can type into your agents; `pair --rotate` makes a new token and unpairs every phone.
+3. **Install the app**: `mobile/dist/herdr-chat.apk` (build it with `npm run android:release` in
+   `mobile/`). Either `adb install -r mobile/dist/herdr-chat.apk` with the phone on USB and USB
+   debugging on, or copy the file to the phone and open it there (Android asks once to allow
+   installs from that app). It is signed with the standard debug key, so a newer build installs
+   over it and keeps the pairing.
+4. **Pair**: open Herdr Chat, tap **Scan the QR code**, scan the code from step 2, tap **Pair**.
+   Or paste the `herdrchat://pair?...` link into the field under the button.
+
+Stop the bridge with Ctrl+C when you don't need the phone; nothing else listens on the tailnet.
+
 ## Prerequisites (macOS)
 
 - Node 22+ and npm. The app has its own `node_modules`. Run `npm install` here, not at the repo root.
