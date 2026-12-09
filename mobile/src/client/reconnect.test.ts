@@ -282,6 +282,22 @@ describe("BridgeConnection", () => {
     expect(h.statuses.at(-1)?.kind).toBe("online");
   });
 
+  it("sends over a draft only when asked, and clears the draft through its own endpoint", async () => {
+    const calls: { url: string; body: unknown }[] = [];
+    const h = harness(async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify({ ok: true, working: false }), { status: 200 });
+    });
+    await h.conn.send("t1", "hi");
+    await h.conn.send("t1", "hi", { overDraft: true });
+    await h.conn.clearDraft("t1");
+    expect(calls).toEqual([
+      { url: "http://100.1.2.3:7841/m/t/t1/send", body: { text: "hi" } },
+      { url: "http://100.1.2.3:7841/m/t/t1/send", body: { text: "hi", overDraft: true } },
+      { url: "http://100.1.2.3:7841/m/t/t1/clear-draft", body: {} },
+    ]);
+  });
+
   it("watches again when history answers 409, so the bridge sends a fresh reset batch", async () => {
     const h = harness(async () => new Response(JSON.stringify({ ok: false, reason: "The session changed" }), { status: 409 }));
     h.conn.start();

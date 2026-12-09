@@ -49,8 +49,11 @@ export interface Connection {
 
   history(terminal: string, before: string, turns?: number): Promise<OpsPage>;
   screen(terminal: string): Promise<Screen>;
-  /** Resolves with the gate; a closed gate (409) resolves too, with `ok: false`. */
-  send(terminal: string, text: string): Promise<Gate>;
+  /** Resolves with the gate; a closed gate (409) resolves too, with `ok: false`. `overDraft`:
+   *  send although Claude's input box shows text (`Gate.draft`); see SendBody. */
+  send(terminal: string, text: string, opts?: { overDraft?: boolean }): Promise<Gate>;
+  /** Empty Claude's input box (only when the gate reports a `draft` and Claude isn't working). */
+  clearDraft(terminal: string): Promise<ActionResult>;
   interrupt(terminal: string): Promise<ActionResult>;
   answer(terminal: string, option: string): Promise<ActionResult>;
   keys(terminal: string, keys: KeyName[]): Promise<ActionResult>;

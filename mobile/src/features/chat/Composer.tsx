@@ -1,9 +1,11 @@
 // The message field under the chat. It follows the send gate the bridge reports in `meta`:
 //   gate open, idle      Send (arrow)
 //   gate open, working   "Queue": Claude reads it after its current step; Stop interrupts
-//   gate closed          the field is off and the reason shows; "Clear the draft" only when the
-//                        reason is text in Claude's own input box (double Esc on an empty box
-//                        would open Claude's rewind menu instead)
+//   gate closed          the field is off and the reason shows
+//   text in the box      (Gate.draft: the only obstacle) the field stays on and the note quotes the
+//                        text; sending first clears the box through the bridge (typed text goes,
+//                        a grey suggestion stays), then sends over whatever is left, which
+//                        replaces a suggestion. The person sees the text before they send.
 //   sending              spinner
 // The draft is kept per terminal while the app runs. A send shows as a "Sending"/"Queued" row
 // in the feed until the transcript has the message.
@@ -18,15 +20,11 @@ import { getSession } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
 import { Icon, Icons, Text } from "@/ui";
-import { ChatIcons } from "./chatIcons";
 import { BOTTOM_WIDTH } from "./layout";
 import { addPending, setDraft, updatePending, useDraft } from "./chatStore";
 import { countUserText } from "./feed";
 
 const MAX_LINES = 6;
-
-/** The gate's reason says Claude's input box holds text (after an interrupt, or a typed draft). */
-export const isDraftReason = (reason: string) => /input box/i.test(reason);
 
 let sendSeq = 0;
 
@@ -37,10 +35,11 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const text = useDraft(terminal);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [clearing, setClearing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const closed = gate && !gate.ok ? gate.reason : null;
+  // Text in Claude's input box (a grey suggestion or typed text) when that is all that's in the way.
+  const draft = gate && !gate.ok && gate.draft ? gate.draft : null;
+  const closed = gate && !gate.ok && !draft ? gate.reason : null;
   const working = !!gate?.ok && gate.working;
   const offline = !connection || !gate;
   const canSend = !!text.trim() && !closed && !offline && !sending;
@@ -54,7 +53,13 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     setSending(true);
     setError(null);
     try {
-      const g = await connection.send(terminal, body);
+      if (draft) {
+        // Clear first, so typed text is not joined to the message; a suggestion survives the
+        // clear and the send over it replaces it.
+        const c = await connection.clearDraft(terminal);
+        if (!c.ok) throw new Error(c.reason);
+      }
+      const g = await connection.send(terminal, body, draft ? { overDraft: true } : undefined);
       if (g.ok) {
         updatePending(terminal, id, { state: g.working ? "queued" : "sent" });
         haptic("success");
@@ -103,22 +108,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     ]);
   };
 
-  const clearDraft = async () => {
-    if (!connection) return;
-    setClearing(true);
-    setError(null);
-    try {
-      const r = await connection.keys(terminal, ["esc", "esc"]);
-      if (!r.ok) setError(r.reason);
-      else haptic("tap");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setClearing(false);
-    }
-  };
-
-  const note = error ?? closed;
+  const note = error ?? closed ?? (draft ? `Claude's input box shows “${oneLine(draft)}” (its suggestion, or typed text). Sending replaces it.` : null);
   const lineHeight = type.body.line;
 
   return (
@@ -130,21 +120,6 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
             <Text variant="label" tone={error ? "error" : "muted"} className="flex-1" numberOfLines={3}>
               {note}
             </Text>
-            {!error && closed && isDraftReason(closed) && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Clear the draft in Claude's input box"
-                disabled={clearing}
-                hitSlop={6}
-                onPress={clearDraft}
-                className="h-8 flex-row items-center gap-1.5 rounded-full bg-surface-2 px-3 active:bg-surface-3"
-              >
-                {clearing ? <ActivityIndicator size={12} color={colors["fg-muted"]} /> : <Icon icon={ChatIcons.Eraser} size={14} tone="fg-muted" />}
-                <Text variant="label" weight="medium">
-                  Clear the draft
-                </Text>
-              </Pressable>
-            )}
             {!!error && (
               <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10} onPress={() => setError(null)} className="size-8 items-center justify-center">
                 <Icon icon={Icons.X} size={14} tone="fg-subtle" />
@@ -228,4 +203,10 @@ function SendButton({ working, sending, enabled, onPress }: { working: boolean; 
       </View>
     </Pressable>
   );
+}
+
+/** The input box's text on one line, cut to fit a note. */
+function oneLine(text: string, max = 80): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }

@@ -11,6 +11,7 @@ import type {
   KeyName,
   OpsPage,
   Screen,
+  SendBody,
   ServerFrame,
 } from "./protocol";
 import { step, toStatus, type LinkEffect, type LinkEvent, type LinkState } from "./reconnect";
@@ -322,9 +323,14 @@ export class BridgeConnection implements Connection {
     return this.request<Screen>("GET", `/m/t/${encodeURIComponent(terminal)}/screen`);
   }
 
-  send(terminal: string, text: string): Promise<Gate> {
+  send(terminal: string, text: string, opts?: { overDraft?: boolean }): Promise<Gate> {
     // A closed gate comes back as 409 with the Gate as the body: that is an answer, not an error.
-    return this.request<Gate>("POST", `/m/t/${encodeURIComponent(terminal)}/send`, { text }, [409]);
+    const body: SendBody = opts?.overDraft ? { text, overDraft: true } : { text };
+    return this.request<Gate>("POST", `/m/t/${encodeURIComponent(terminal)}/send`, body, [409]);
+  }
+
+  clearDraft(terminal: string): Promise<ActionResult> {
+    return this.action(terminal, "clear-draft");
   }
 
   interrupt(terminal: string): Promise<ActionResult> {

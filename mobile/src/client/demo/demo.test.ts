@@ -180,15 +180,16 @@ describe("DemoConnection", () => {
     expect(getSession("t20").meta).toMatchObject({ state: "working", prompt: null });
   });
 
-  it("an interrupt leaves a draft that closes the gate until Esc Esc clears it", async () => {
+  it("text in Claude's input box closes the gate, with the text, until it is cleared", async () => {
     demo.start();
     demo.watch("t21");
     await vi.advanceTimersByTimeAsync(600);
     const gate = getSession("t21").meta!.input;
+    expect(gate).toMatchObject({ ok: false, draft: "also check the refund path" });
     expect(gate.ok === false && gate.reason).toMatch(/input box/);
-    const k = demo.keys("t21", ["esc", "esc"]);
+    const k = demo.clearDraft("t21");
     await vi.advanceTimersByTimeAsync(5);
-    await k;
+    expect(await k).toEqual({ ok: true });
     expect(getSession("t21").meta!.input).toEqual({ ok: true, working: false });
 
     demo.watch("t9");
@@ -197,6 +198,20 @@ describe("DemoConnection", () => {
     await vi.advanceTimersByTimeAsync(5);
     expect(await r).toEqual({ ok: true });
     expect(getSession("t9").meta!.input.ok).toBe(false);
+  });
+
+  it("sends over the text in Claude's input box only when asked to, and submits both together", async () => {
+    demo.start();
+    demo.watch("t21");
+    await vi.advanceTimersByTimeAsync(600);
+    const refused = demo.send("t21", " now");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await refused).toMatchObject({ ok: false, draft: "also check the refund path" });
+    const sent = demo.send("t21", " now", { overDraft: true });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await sent).toEqual({ ok: true, working: false });
+    const users = getSession("t21").blocks.filter((b) => b.kind === "user");
+    expect(users.at(-1)).toMatchObject({ text: "also check the refund path now" });
   });
 
   it("sends to programs other than Claude Code by herdr's rules: typed onto the screen, refused while blocked", async () => {

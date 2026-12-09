@@ -12,8 +12,8 @@ const MIN = 60_000;
 /** Turns per history page for sessions that want more than the demo's default of 2. */
 export const CHAT_PAGE_TURNS: Readonly<Record<string, number>> = { t22: 20 };
 
-/** Terminals whose gate starts closed by a draft in Claude's input box. */
-export const CHAT_DRAFTS: readonly string[] = ["t21"];
+/** Terminals whose gate starts closed by text in Claude's input box, and that text. */
+export const CHAT_DRAFTS: Readonly<Record<string, string>> = { t21: "also check the refund path" };
 
 export const DRAFT_REASON = "There's text in Claude's input box in the terminal (a draft, or Claude's grey suggestion)";
 

@@ -6,7 +6,6 @@ import Bot from "lucide-react-native/icons/bot";
 import Brain from "lucide-react-native/icons/brain";
 import BookOpen from "lucide-react-native/icons/book-open";
 import CornerDownLeft from "lucide-react-native/icons/corner-down-left";
-import Eraser from "lucide-react-native/icons/eraser";
 import FilePen from "lucide-react-native/icons/file-pen";
 import FileText from "lucide-react-native/icons/file-text";
 import Globe from "lucide-react-native/icons/globe";
@@ -21,7 +20,7 @@ import ZoomOut from "lucide-react-native/icons/zoom-out";
 import type { IconComponent } from "@/ui";
 import type { ToolKind } from "./tools";
 
-export const ChatIcons = { ArrowLeft, ArrowRight, Bot, Brain, CornerDownLeft, Eraser, ZoomIn, ZoomOut } as const;
+export const ChatIcons = { ArrowLeft, ArrowRight, Bot, Brain, CornerDownLeft, ZoomIn, ZoomOut } as const;
 
 export const KIND_ICON: Record<ToolKind | "thinking", IconComponent> = {
   command: Terminal,

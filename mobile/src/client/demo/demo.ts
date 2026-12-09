@@ -38,8 +38,9 @@ export class DemoConnection implements Connection {
   private running = false;
   private offline = false;
   private startDelayMs = 350;
-  /** Terminals whose Claude input box holds a draft (after an interrupt): their gate is closed. */
-  private drafts = new Set<string>();
+  /** Terminals whose Claude input box holds text (after an interrupt), and the text: their gate
+   *  is closed until it is cleared or a message is sent over it. */
+  private drafts = new Map<string, string>();
   /** Answers pressed but not yet taken by the dialog. */
   private answering = new Set<string>();
 
@@ -54,7 +55,7 @@ export class DemoConnection implements Connection {
     const now = Date.now();
     this.agents = [...demoAgents(now), ...chatDemoAgents(now)];
     this.sessions = { ...demoSessions(now), ...chatDemoSessions(now) };
-    this.drafts = new Set(CHAT_DRAFTS);
+    this.drafts = new Map(Object.entries(CHAT_DRAFTS));
     this.sink.status({ kind: "connecting", attempt: 0 });
     this.later(this.startDelayMs, () => {
       this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
@@ -156,7 +157,7 @@ export class DemoConnection implements Connection {
     return { ...screen, text: rows.slice(0, Math.max(screen.rows, rows.length)).join("\n"), rows: Math.max(screen.rows, rows.length) };
   }
 
-  async send(terminal: string, text: string): Promise<Gate> {
+  async send(terminal: string, text: string, opts?: { overDraft?: boolean }): Promise<Gate> {
     await this.delay();
     const agent = this.agent(terminal);
     // Programs other than Claude Code get herdr's own guards only, as on the bridge.
@@ -165,10 +166,13 @@ export class DemoConnection implements Connection {
       this.typed.set(terminal, [...(this.typed.get(terminal) ?? []), text]);
       return { ok: true, working: agent.state === "working" };
     }
-    const gate = this.gate(terminal);
+    const draft = this.drafts.get(terminal);
+    const gate = this.gate(terminal, opts?.overDraft);
     if (!gate.ok) return gate;
+    // Over a draft, typed text and the message go in together, as on the bridge.
+    this.drafts.delete(terminal);
     const t = new TurnBuilder(Date.now());
-    t.user(text);
+    t.user(opts?.overDraft && draft ? draft + text : text);
     this.append(terminal, t.ops, true);
     this.setState(terminal, "working", { msg: "Thinking" });
     this.later(1200, () => this.append(terminal, new TurnBuilder(Date.now()).thinking(1100).ops));
@@ -185,7 +189,7 @@ export class DemoConnection implements Connection {
     if (!a || a.state !== "working") return { ok: false, reason: "The agent is not working" };
     this.append(terminal, new TurnBuilder(Date.now()).notice("Interrupted").ops);
     // Claude Code puts the interrupted prompt back into its input box.
-    this.drafts.add(terminal);
+    this.drafts.set(terminal, lastUserText(this.sessions[terminal]?.turns) ?? "the interrupted prompt");
     this.setState(terminal, "idle", { msg: null });
     return { ok: true };
   }
@@ -248,6 +252,13 @@ export class DemoConnection implements Connection {
     return { ok: true };
   }
 
+  async clearDraft(terminal: string): Promise<ActionResult> {
+    await this.delay();
+    if (this.agent(terminal)?.state === "working") return { ok: false, reason: "Claude is working; Esc would interrupt it" };
+    if (this.drafts.delete(terminal) && this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
+    return { ok: true };
+  }
+
   async seen(terminal: string): Promise<ActionResult> {
     await this.delay();
     this.patch(terminal, { unread: false });
@@ -264,12 +275,13 @@ export class DemoConnection implements Connection {
     return this.agents.find((a) => a.terminal === terminal);
   }
 
-  private gate(terminal: string): Gate {
+  private gate(terminal: string, overDraft = false): Gate {
     const a = this.agent(terminal);
     if (!a) return { ok: false, reason: "No such terminal" };
     if (a.state === "blocked") return { ok: false, reason: "Claude is waiting for an answer to its question" };
     if (a.state === "unknown") return { ok: false, reason: "Can't tell whether the terminal is ready for input" };
-    if (this.drafts.has(terminal)) return { ok: false, reason: DRAFT_REASON };
+    const draft = this.drafts.get(terminal);
+    if (draft !== undefined && !overDraft) return { ok: false, reason: DRAFT_REASON, draft };
     return { ok: true, working: a.state === "working" };
   }
 
@@ -350,3 +362,10 @@ export class DemoConnection implements Connection {
   }
 }
 
+
+/** The text of the last user message in a demo session, as Claude puts it back after an interrupt. */
+function lastUserText(turns: readonly Turn[] | undefined): string | undefined {
+  for (const turn of [...(turns ?? [])].reverse())
+    for (const op of [...turn].reverse()) if (op.op === "block" && op.block.kind === "user") return op.block.text;
+  return undefined;
+}
