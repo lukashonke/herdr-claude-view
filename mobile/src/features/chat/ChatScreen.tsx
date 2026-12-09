@@ -3,7 +3,7 @@
 // card and the composer, which ride the keyboard. Renders full-screen on a phone and inside the
 // detail pane of the wide layout, so it sizes from its own layout, never the window.
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -40,11 +40,13 @@ const RESTORE_RETRIES_MS = [50, 150, 300, 600, 1000, 1400];
 type Place = { key: string; fraction: number } | { key: null; fraction: 0 };
 
 export function ChatScreen({ terminal }: { terminal: string }) {
-  useWatch(terminal);
+  useWatch(terminal, useIsFocused());
   const agent = useAgent(terminal);
   const session = useSession(terminal);
+  // A meta from before the current watch (the chat was covered, or just reopened) may be out of
+  // date: the inbox's state wins until a fresh one arrives.
   const meta = session.meta;
-  const state: AgentState = meta?.state ?? agent?.state ?? "unknown";
+  const state: AgentState = (session.metaFresh ? meta?.state : undefined) ?? agent?.state ?? meta?.state ?? "unknown";
 
   useMarkSeen(terminal, agent?.unread ?? false);
 
@@ -212,7 +214,8 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   const showScreen = () => router.push(routes.screen(terminal));
   const kb = useReanimatedKeyboardAnimation();
   const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }));
-  const blocked = state === "blocked" && !!meta;
+  // Never offer a dialog's options from a meta older than this watch: it may have been answered.
+  const blocked = state === "blocked" && !!meta && session.metaFresh;
   const subtitle = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
 
   return (
@@ -303,7 +306,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
           <BlockedCard terminal={terminal} meta={meta!} onShowScreen={showScreen} maxHeight={height * 0.62} />
         </View>
       ) : (
-        (meta || connection) && <Composer terminal={terminal} gate={meta?.input ?? null} />
+        (meta || connection) && <Composer terminal={terminal} gate={session.metaFresh ? (meta?.input ?? null) : null} />
       )}
       <Animated.View style={bottomStyle} className="bg-screen" />
     </View>

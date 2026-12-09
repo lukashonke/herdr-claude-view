@@ -1,12 +1,13 @@
 // React hooks over the stores. Components use these, not the stores directly.
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 
 import type { ConnectionStatus } from "@/client/connection";
 import type { AgentSummary } from "@/client/protocol";
 import { useConnection } from "./connect";
+import { GraceWatch } from "./graceWatch";
 import { emptySession, type SessionState } from "./session";
-import { agentsStore, connectionStore, sessionsStore, type AgentsStore } from "./stores";
+import { agentsStore, connectionStore, holdSession, markMetaStale, sessionsStore, type AgentsStore } from "./stores";
 
 export function useConnectionStatus(): ConnectionStatus {
   return useStore(connectionStore, (s) => s.status);
@@ -29,11 +30,33 @@ export function useSession(terminal: string): SessionState {
   return useStore(sessionsStore, (s) => s.byTerminal[terminal] ?? emptySession);
 }
 
-/** Watch a terminal's session while the calling screen is mounted. */
-export function useWatch(terminal: string | undefined, turns?: number) {
+/**
+ * Keep a terminal's session while the calling screen is mounted, and watch it while `visible`
+ * (the screen is focused). A covered screen lets the watch go after a grace period
+ * (GraceWatch) and watches again when shown; what the chat already holds stays meanwhile.
+ */
+export function useWatch(terminal: string | undefined, visible = true, turns?: number) {
   const connection = useConnection();
+  const shown = useRef(visible);
+  shown.current = visible;
+  const grace = useRef<GraceWatch | null>(null);
+  useEffect(() => (terminal ? holdSession(terminal) : undefined), [terminal]);
   useEffect(() => {
     if (!connection || !terminal) return;
-    return connection.watch(terminal, turns);
+    const g = new GraceWatch(() => {
+      markMetaStale(terminal);
+      const release = connection.watch(terminal, turns);
+      return () => {
+        release();
+        markMetaStale(terminal);
+      };
+    });
+    grace.current = g;
+    g.setVisible(shown.current);
+    return () => {
+      g.dispose();
+      grace.current = null;
+    };
   }, [connection, terminal, turns]);
+  useEffect(() => grace.current?.setVisible(visible), [visible]);
 }
