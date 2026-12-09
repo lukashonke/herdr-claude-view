@@ -5,6 +5,7 @@
 // option list 1..N with exactly one "❯" cursor, the question right above it, and the dialog's own
 // footer ("… · Esc to cancel") right below it.
 
+import { createHash } from "crypto";
 import type { BlockKind, Prompt, PromptOption } from "./protocol.ts";
 
 const OPTION = /^(\s*)(❯\s+)?([1-9])\.\s+(\S.*)$/;
@@ -30,8 +31,10 @@ interface Raw {
 const indent = (l: string) => l.length - l.trimStart().length;
 
 /** The dialog on this screen as a Prompt, or null unless it is recognized for sure. Pass the
- *  terminal's herdr status to require that the agent says it is blocked, and on what. */
-export function parsePrompt(screen: string, status?: Status | null): Prompt | null {
+ *  terminal's herdr status to require that the agent says it is blocked, and on what, and a salt
+ *  that names this one blocked state (herdr's status_ms and turn), so an option id never matches
+ *  a later dialog that looks the same. */
+export function parsePrompt(screen: string, status?: Status | null, salt = ""): Prompt | null {
   if (status && status.state !== "blocked") return null;
   const lines = screen.split("\n").map((l) => l.replace(/\s+$/, ""));
   let end = lines.length - 1;
@@ -79,7 +82,7 @@ export function parsePrompt(screen: string, status?: Status | null): Prompt | nu
   const above = lines.slice(0, top + 1);
 
   let kind: BlockKind;
-  let detail: string;
+  let detail: string | null;
   let wrapsLabel = true; // a continuation line is the label wrapped, not a description
   if (/Enter to select/.test(footer)) {
     // One question with single choice. Several questions (tabs) or multiple choice (checkboxes,
@@ -95,10 +98,13 @@ export function parsePrompt(screen: string, status?: Status | null): Prompt | nu
     kind = "permission"; // herdr-core reports plan approval as a permission
     detail = planText(above);
   } else return null;
+  // The dialog's top (or the plan's frame) scrolled off: what is being approved can't be shown, and
+  // two different commands would look the same. The phone shows the raw screen instead.
+  if (detail === null) return null;
   if (status?.kind && status.kind !== kind) return null;
 
   // The detail too: two Bash requests in a row ask the same question with the same options.
-  const fp = fingerprint([kind, title, detail, ...raws.map((r) => r.label)].join("\n"));
+  const fp = fingerprint([salt, kind, title, detail, ...raws.map((r) => r.label)].join("\n"));
   const options: PromptOption[] = raws
     .filter((r) => !FREE_TEXT.test(r.label))
     .map((r) => {
@@ -119,18 +125,19 @@ function optionColumn(l: string): number {
   return m[1]!.length + (m[2]?.length ?? 0);
 }
 
-/** What the dialog shows above its question, from its top edge: the command, the file, the diff. */
-function body(above: string[], keep: (l: string) => boolean = () => true): string {
+/** What the dialog shows above its question, from its top edge: the command, the file, the diff.
+ *  Null when the top edge isn't on the screen (scrolled off): then it isn't known. */
+function body(above: string[], keep: (l: string) => boolean = () => true): string | null {
   let start = above.length - 1;
   while (start >= 0 && !TOP.test(above[start]!)) start--;
-  if (start < 0) return ""; // the top scrolled off: not sure where the dialog starts
+  if (start < 0) return null;
   return block(above.slice(start + 1).filter((l) => !DASHES.test(l) && !RULE.test(l) && keep(l)));
 }
 
-/** The plan between its two dashed frames. */
-function planText(above: string[]): string {
+/** The plan between its two dashed frames, and the dialog's top edge above them; else null. */
+function planText(above: string[]): string | null {
   const marks = above.flatMap((l, i) => (DASHES.test(l) ? [i] : []));
-  if (marks.length < 2) return "";
+  if (marks.length < 2 || !above.slice(0, marks.at(-2)).some((l) => TOP.test(l))) return null;
   return block(above.slice(marks.at(-2)! + 1, marks.at(-1)!));
 }
 
@@ -144,9 +151,7 @@ function block(lines: string[]): string {
     .trim();
 }
 
-/** FNV-1a, 32 bits, hex: ties an option id to the exact dialog it was read from. */
+/** SHA-256, 64 bits of it in hex: ties an option id to the exact dialog and blocked state it was read from. */
 function fingerprint(s: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(16).padStart(8, "0");
+  return createHash("sha256").update(s).digest("hex").slice(0, 16);
 }

@@ -124,6 +124,40 @@ describe("parsePrompt", () => {
     expect(a.options[0]!.id).not.toBe(b.options[0]!.id);
     expect(a.options[0]!.id).not.toBe(c.options[0]!.id);
     expect(parsePrompt(bash.replace("❯ 1. Yes", "  1. Yes").replace("  2. Yes, and", "❯ 2. Yes, and"))!.options[0]!.id).toBe(a.options[0]!.id);
+    expect(a.options[0]!.id).toMatch(/^1\.[0-9a-f]{16}$/);
+  });
+
+  test("the same dialog in a later blocked state gets new ids", () => {
+    const first = parsePrompt(bash, blocked("permission"), "1700000000000:4")!;
+    const again = parsePrompt(bash, blocked("permission"), "1700000000000:4")!;
+    const later = parsePrompt(bash, blocked("permission"), "1700000009000:5")!;
+    expect(again.options[0]!.id).toBe(first.options[0]!.id);
+    expect(later.options[0]!.id).not.toBe(first.options[0]!.id);
+  });
+
+  describe("a dialog whose top scrolled off is not read (what is approved can't be shown)", () => {
+    // A long command pushes the dialog's top edge off the screen: only its end is visible.
+    const cut = (screen: string, from: string) => {
+      const i = screen.indexOf(from);
+      if (i < 0) throw new Error(`not in the screen: ${from}`);
+      return screen.slice(i);
+    };
+    test("a permission request without its top edge", () => {
+      expect(parsePrompt(cut(bash, " Run the unit tests"), blocked("permission"))).toBeNull();
+      expect(parsePrompt(cut(bash, `${dashes}\n npm test`), blocked("permission"))).toBeNull();
+      expect(parsePrompt(cut(bash, " Do you want to proceed?"), blocked("permission"))).toBeNull();
+    });
+    test("a plan without its first frame or its top", () => {
+      expect(parsePrompt(cut(plan, "   1. Add a discount"), blocked("permission"))).toBeNull();
+      expect(parsePrompt(cut(plan, "   Here is Claude's plan:"), blocked("permission"))).toBeNull();
+    });
+    test("a question without its top edge", () => {
+      expect(parsePrompt(cut(question, "  Which database"), blocked("question"))).toBeNull();
+    });
+    test("a dialog whose body is truly empty is still read", () => {
+      const bare = [rule, "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " Esc to cancel · Tab to amend · Esc to cancel"].join("\n");
+      expect(parsePrompt(bare, blocked("permission"))?.detail).toBe("");
+    });
   });
 
   describe("anything not known for sure is null", () => {
