@@ -23,12 +23,16 @@ export const SPACE_ROW = {
   dot: 8,
   /** How far a helper's dot sits right of its parent's. */
   helperIndent: 18,
+  /** How far a worktree space's group (header and rows) sits right of its checkout's. */
+  worktreeIndent: 20,
 } as const;
 
 /** Left edge of a row's state dot: centered under the header's avatar, or at the gutter. */
-export const dotLeft = (avatars: boolean) => (avatars ? SPACE_ROW.gutter + SPACE_ROW.avatar / 2 - SPACE_ROW.dot / 2 : SPACE_ROW.gutter);
+export const dotLeft = (avatars: boolean, worktree = false) =>
+  (worktree ? SPACE_ROW.worktreeIndent : 0) + (avatars ? SPACE_ROW.gutter + SPACE_ROW.avatar / 2 - SPACE_ROW.dot / 2 : SPACE_ROW.gutter);
 /** Where a row's text starts: under the space's name. */
-export const textLeft = (avatars: boolean) => (avatars ? SPACE_ROW.gutter + SPACE_ROW.avatar + SPACE_ROW.gap : SPACE_ROW.gutter + SPACE_ROW.dot + SPACE_ROW.gap);
+export const textLeft = (avatars: boolean, worktree = false) =>
+  (worktree ? SPACE_ROW.worktreeIndent : 0) + (avatars ? SPACE_ROW.gutter + SPACE_ROW.avatar + SPACE_ROW.gap : SPACE_ROW.gutter + SPACE_ROW.dot + SPACE_ROW.gap);
 
 const LETTER: Record<number, TextRole> = { 26: "label", 28: "caption", 34: "body" };
 
@@ -69,12 +73,13 @@ export function SpaceHeader({ space, look, label, worktree, avatars, git }: { sp
       accessibilityRole="header"
       accessibilityLabel={[space.name, worktree ? "worktree" : null, tail?.where, tail?.ahead ? `${tail.ahead} ahead` : null, tail?.behind ? `${tail.behind} behind` : null, label].filter(Boolean).join(", ")}
       className="min-h-10 flex-row items-center bg-screen pb-1 pt-3"
-      style={{ paddingLeft: SPACE_ROW.gutter, paddingRight: SPACE_ROW.gutter, gap: SPACE_ROW.gap }}
+      style={{ paddingLeft: SPACE_ROW.gutter + (worktree ? SPACE_ROW.worktreeIndent : 0), paddingRight: SPACE_ROW.gutter, gap: SPACE_ROW.gap }}
     >
       <View style={{ opacity: look.dim ? 0.5 : 1 }} className="min-w-0 flex-1 flex-row items-center" pointerEvents="none">
-        {/* A worktree under its checkout: a branch glyph where the avatar would be, as on the desktop. */}
+        {/* A worktree under its checkout: indented, a branch glyph where the avatar would be, as on
+            the desktop. Its rows move in with it, their dots under the glyph. */}
         {worktree ? (
-          <View style={{ width: avatars ? SPACE_ROW.avatar : undefined, marginRight: avatars ? SPACE_ROW.gap : 6 }} className="items-center">
+          <View style={{ width: avatars ? SPACE_ROW.avatar : SPACE_ROW.dot, marginRight: SPACE_ROW.gap }} className="items-center">
             <Icon icon={Icons.GitBranch} size={16} tone="fg-subtle" />
           </View>
         ) : (
@@ -120,6 +125,8 @@ export interface SpaceAgentRowProps {
   match: SearchMatch | null;
   selected: boolean;
   now: number;
+  /** In a worktree group drawn under its checkout. */
+  worktree: boolean;
   avatars: boolean;
   preview: boolean;
   density: Density;
@@ -128,7 +135,7 @@ export interface SpaceAgentRowProps {
 }
 
 /** Two lines: the title, then why it waits or what it last said. The time and unread dot right. */
-export const SpaceAgentRow = memo(function SpaceAgentRow({ agent, look, depth, hasHelpers, lastHelper, match, selected, now, avatars, preview, density, onPress, onLongPress }: SpaceAgentRowProps) {
+export const SpaceAgentRow = memo(function SpaceAgentRow({ agent, look, depth, hasHelpers, lastHelper, match, selected, now, worktree, avatars, preview, density, onPress, onLongPress }: SpaceAgentRowProps) {
   const colors = useColors();
   const type = useTypeScale();
   const bg = selected ? colors["accent-soft"] : colors.screen;
@@ -141,9 +148,9 @@ export const SpaceAgentRow = memo(function SpaceAgentRow({ agent, look, depth, h
   const showPlace = !!match && !hitTitle && match.place.length > 0 && !!place;
   const time = relativeTime(agent.since, now);
   const pad = density === "compact" ? 3 : 6;
-  const dotX = dotLeft(avatars) + (helper ? SPACE_ROW.helperIndent : 0);
-  const textX = textLeft(avatars) + (helper ? SPACE_ROW.helperIndent : 0);
-  const guideX = dotLeft(avatars) + SPACE_ROW.dot / 2;
+  const dotX = dotLeft(avatars, worktree) + (helper ? SPACE_ROW.helperIndent : 0);
+  const textX = textLeft(avatars, worktree) + (helper ? SPACE_ROW.helperIndent : 0);
+  const guideX = dotLeft(avatars, worktree) + SPACE_ROW.dot / 2;
   // The dot sits on the title's first line: half a line down, minus half the dot.
   const dotTop = pad + type.body.line / 2 - SPACE_ROW.dot / 2;
 
@@ -212,11 +219,11 @@ export function StatusText({ status, variant = "label" }: { status: ReturnType<t
 }
 
 /** The space view's "3 helpers" fold toggle, its chevron over the helpers' dots. */
-export function SpaceHelpersToggle({ total, hidden, collapsed, avatars, dim, onPress }: { total: number; hidden: number; collapsed: boolean; avatars: boolean; dim: boolean; onPress: () => void }) {
+export function SpaceHelpersToggle({ total, hidden, collapsed, avatars, worktree, dim, onPress }: { total: number; hidden: number; collapsed: boolean; avatars: boolean; worktree: boolean; dim: boolean; onPress: () => void }) {
   const colors = useColors();
   const label = collapsed ? (hidden === total ? `${total} ${total === 1 ? "helper" : "helpers"}` : `${hidden} more ${hidden === 1 ? "helper" : "helpers"}`) : `Hide ${total === 1 ? "helper" : "helpers"}`;
-  const guideX = dotLeft(avatars) + SPACE_ROW.dot / 2;
-  const helperDot = dotLeft(avatars) + SPACE_ROW.helperIndent;
+  const guideX = dotLeft(avatars, worktree) + SPACE_ROW.dot / 2;
+  const helperDot = dotLeft(avatars, worktree) + SPACE_ROW.helperIndent;
   return (
     <Pressable
       accessibilityRole="button"
@@ -225,7 +232,7 @@ export function SpaceHelpersToggle({ total, hidden, collapsed, avatars, dim, onP
       onPress={onPress}
       android_ripple={{ color: colors["surface-3"], foreground: true }}
       className="min-h-8 flex-row items-center pr-4"
-      style={{ paddingLeft: textLeft(avatars) + SPACE_ROW.helperIndent, opacity: dim ? 0.5 : 1 }}
+      style={{ paddingLeft: textLeft(avatars, worktree) + SPACE_ROW.helperIndent, opacity: dim ? 0.5 : 1 }}
     >
       <View pointerEvents="none" style={{ position: "absolute", left: guideX, top: 0, bottom: collapsed && hidden === total ? "50%" : 0, width: 1, backgroundColor: colors["border-strong"] }} />
       {collapsed && <View pointerEvents="none" style={{ position: "absolute", left: guideX, top: "50%", width: helperDot - guideX - 3, height: 1, backgroundColor: colors["border-strong"] }} />}

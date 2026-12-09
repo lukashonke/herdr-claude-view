@@ -141,7 +141,7 @@ function InboxView() {
           toggleCollapsed(item.parent);
         };
         return bySpace ? (
-          <SpaceHelpersToggle total={item.total} hidden={item.hidden} collapsed={item.collapsed} avatars={options.show.avatars} dim={item.look.dim} onPress={fold} />
+          <SpaceHelpersToggle total={item.total} hidden={item.hidden} collapsed={item.collapsed} avatars={options.show.avatars} worktree={item.worktree} dim={item.look.dim} onPress={fold} />
         ) : (
           <HelpersToggle total={item.total} hidden={item.hidden} collapsed={item.collapsed} onPress={fold} />
         );
@@ -163,6 +163,7 @@ function InboxView() {
               match={item.match}
               selected={selected === a.terminal}
               now={now}
+              worktree={item.worktree}
               avatars={options.show.avatars}
               preview={options.show.preview}
               density={options.density}

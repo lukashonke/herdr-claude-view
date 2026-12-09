@@ -217,6 +217,8 @@ export type InboxItem =
       agent: AgentSummary;
       space: SpaceInfo;
       look: PriorityLook;
+      /** In a worktree space's group drawn under its checkout (indented with it). */
+      worktree: boolean;
       /** 1 for a helper shown under its parent. */
       depth: 0 | 1;
       /** Shown although its parent's helpers are collapsed, because it needs you. */
@@ -230,6 +232,7 @@ export type InboxItem =
       key: string;
       parent: string;
       look: PriorityLook;
+      worktree: boolean;
       /** All helpers of the parent that are in the list. */
       total: number;
       /** Helpers not shown right now (collapsed and not surfaced). */
@@ -394,16 +397,16 @@ export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions =
   // 3. Rows.
   const items: InboxItem[] = [];
   const stickyIndices: number[] = [];
-  const pushFamily = (fam: Family, look: (a: AgentSummary) => PriorityLook) => {
+  const pushFamily = (fam: Family, look: (a: AgentSummary) => PriorityLook, worktree = false) => {
     const head = fam.head;
-    items.push({ type: "agent", key: head.terminal, agent: head, space: space(head), look: look(head), depth: 0, surfaced: false, lastHelper: false, match: matches.get(head.terminal) ?? null });
+    items.push({ type: "agent", key: head.terminal, agent: head, space: space(head), look: look(head), worktree, depth: 0, surfaced: false, lastHelper: false, match: matches.get(head.terminal) ?? null });
     if (fam.helpers.length === 0) return;
     // A search shows every matching helper; folding would hide what was searched for.
     const folded = collapsed.has(head.terminal) && !searching;
     const shownHelpers = folded ? fam.helpers.filter(needsYou) : fam.helpers;
-    items.push({ type: "helpers", key: `x:${head.terminal}`, parent: head.terminal, look: look(head), total: fam.helpers.length, hidden: fam.helpers.length - shownHelpers.length, collapsed: folded });
+    items.push({ type: "helpers", key: `x:${head.terminal}`, parent: head.terminal, look: look(head), worktree, total: fam.helpers.length, hidden: fam.helpers.length - shownHelpers.length, collapsed: folded });
     shownHelpers.forEach((h, i) =>
-      items.push({ type: "agent", key: h.terminal, agent: h, space: space(h), look: look(head), depth: 1, surfaced: folded, lastHelper: i === shownHelpers.length - 1, match: matches.get(h.terminal) ?? null }),
+      items.push({ type: "agent", key: h.terminal, agent: h, space: space(h), look: look(head), worktree, depth: 1, surfaced: folded, lastHelper: i === shownHelpers.length - 1, match: matches.get(h.terminal) ?? null }),
     );
   };
   const rowLook = (a: AgentSummary) => priorityLook(space(a), o.matchMac);
@@ -437,7 +440,7 @@ export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions =
       if (!worktree) checkout = g.space.worktreeOf === null ? g.space.key : null;
       stickyIndices.push(items.length);
       items.push({ type: "space", key: `s:${g.space.key}`, space: g.space, look, label, count, worktree });
-      for (const fam of g.fams.sort(famOrder)) pushFamily(fam, () => look);
+      for (const fam of g.fams.sort(famOrder)) pushFamily(fam, () => look, worktree);
     }
   } else if (o.groupBy === "state") {
     for (const section of ORDER) {

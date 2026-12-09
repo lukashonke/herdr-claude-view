@@ -318,6 +318,9 @@ describe("worktree spaces", () => {
   it("sit under their checkout like on the desktop, with Match on", () => {
     expect(shape(buildInbox(list, { sidebar: tree }).items)).toEqual(["@ app (1 agent)", "app", "@ └ app-spike (1 agent)", "app-spike", "@ └ app-fix (1 agent)", "app-fix", "@ other (1 agent)", "other"]);
     expect(shape(buildInbox(list, { sidebar: tree, list: { matchMac: false } }).items).filter((l) => l.includes("└"))).toEqual([]);
+    // Its rows move in with it.
+    const rows = buildInbox(list, { sidebar: tree }).items.filter((i) => i.type === "agent");
+    expect(rows.map((i) => i.type === "agent" && i.worktree)).toEqual([false, true, true, false]);
   });
 
   it("stand on their own when their checkout has no agents in the list", () => {
