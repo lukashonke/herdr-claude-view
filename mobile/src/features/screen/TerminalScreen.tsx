@@ -273,8 +273,11 @@ function MessageField({ terminal }: { terminal: string }) {
     const t = setTimeout(() => setSlow(true), 3000);
     return () => clearTimeout(t);
   }, [busy]);
+  // A second tap must not start a second send before React re-renders with `busy`.
+  const inflight = useRef(false);
   const send = async () => {
-    if (!connection || !text.trim() || busy) return;
+    if (!connection || !text.trim() || busy || inflight.current) return;
+    inflight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -290,6 +293,7 @@ function MessageField({ terminal }: { terminal: string }) {
       setError(e instanceof Error ? e.message : String(e));
       haptic("error");
     } finally {
+      inflight.current = false;
       setBusy(false);
     }
   };

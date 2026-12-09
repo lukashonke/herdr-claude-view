@@ -2,14 +2,15 @@
 //   gate open, idle      Send (arrow)
 //   gate open, working   "Queue": Claude reads it after its current step; Stop interrupts
 //   gate closed          the field is off and the reason shows
-//   text in the box      (Gate.draft: the only obstacle) the field stays on and the note quotes the
-//                        text; sending first clears the box through the bridge (typed text goes,
-//                        a grey suggestion stays), then sends over whatever is left, which
-//                        replaces a suggestion. The person sees the text before they send.
+//   text in the box      (Gate.draft: the only obstacle) the field stays on and a notice quotes the
+//                        text, with "Clear it". Sending first clears the box through the bridge
+//                        (typed text goes, a grey suggestion stays), then sends over whatever is
+//                        left, which replaces a suggestion. Text the notice hasn't shown yet is
+//                        never cleared: that tap shows it instead (draft.ts).
 //   sending              spinner
 // The draft is kept per terminal while the app runs. A send shows as a "Sending"/"Queued" row
 // in the feed until the transcript has the message.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, TextInput, View } from "react-native";
 
 import type { Gate } from "@/client/protocol";
@@ -19,11 +20,12 @@ import { useConnection } from "@/state/connect";
 import { getSession } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
-import { Icon, Icons, Text } from "@/ui";
+import { Button, Icon, Icons, Text } from "@/ui";
 import { BOTTOM_WIDTH } from "./layout";
 import { addPending, setDraft, updatePending, useDraft } from "./chatStore";
 import { useChatKey } from "./useChatKey";
 import { countUserText } from "./feed";
+import { deliver, gateDraft, quoteDraft, sendStep } from "./draft";
 
 const MAX_LINES = 6;
 
@@ -38,37 +40,51 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set by a send the bridge refused for text in the box that no meta had reported yet: the
+  // notice shows it at once. Cleared by the next gate.
+  const [refusedOver, setRefusedOver] = useState<string | null>(null);
+  useEffect(() => setRefusedOver(null), [gate]);
+  // A tap must not start a second send before React re-renders with `sending`.
+  const inflight = useRef(false);
 
   // Text in Claude's input box (a grey suggestion or typed text) when that is all that's in the way.
-  const draft = gate && !gate.ok && gate.draft ? gate.draft : null;
+  const draft = gateDraft(gate) ?? refusedOver;
   const closed = gate && !gate.ok && !draft ? gate.reason : null;
   const working = !!gate?.ok && gate.working;
   const offline = !connection || !gate;
   const canSend = !!text.trim() && !closed && !offline && !sending;
+  // The text the notice shows, as of the last commit (what the person can have seen).
+  const shown = useRef<string | null>(null);
+  useEffect(() => {
+    shown.current = draft;
+  }, [draft]);
 
   const send = async () => {
-    if (!connection || !canSend) return;
+    if (!connection || !canSend || inflight.current) return;
+    const latest = getSession(terminal);
+    const step = sendStep(latest.metaFresh ? gateDraft(latest.meta?.input ?? null) : draft, shown.current);
+    if (step === "show-draft") {
+      haptic("warning"); // the notice is rendering now; the next tap sends
+      return;
+    }
+    inflight.current = true;
     const body = text.trim();
     const id = `s${++sendSeq}`;
-    addPending(key, { id, text: body, state: "sending", baseline: countUserText(getSession(terminal).blocks, body) });
+    addPending(key, { id, text: body, state: "sending", baseline: countUserText(latest.blocks, body) });
     setDraft(key, "");
     setSending(true);
     setError(null);
     try {
-      if (draft) {
-        // Clear first, so typed text is not joined to the message; a suggestion survives the
-        // clear and the send over it replaces it.
-        const c = await connection.clearDraft(terminal);
-        if (!c.ok) throw new Error(c.reason);
-      }
-      const g = await connection.send(terminal, body, draft ? { overDraft: true } : undefined);
+      const g = await deliver(connection, terminal, body, step === "send-over-draft");
       if (g.ok) {
         updatePending(key, id, { state: g.working ? "queued" : "sent" });
         haptic("success");
       } else {
         updatePending(key, id, null);
         setDraft(key, body);
-        setError(g.reason);
+        // Text appeared in the box after the tap: show it, don't report it as an error.
+        if (g.draft) setRefusedOver(g.draft);
+        else setError(g.reason);
         haptic("warning");
       }
     } catch (e) {
@@ -77,6 +93,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
       setError(e instanceof Error ? e.message : String(e));
       haptic("error");
     } finally {
+      inflight.current = false;
       setSending(false);
     }
   };
@@ -110,12 +127,13 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     ]);
   };
 
-  const note = error ?? closed ?? (draft ? `Claude's input box shows “${oneLine(draft)}” (its suggestion, or typed text). Sending replaces it.` : null);
+  const note = error ?? closed;
   const lineHeight = type.body.line;
 
   return (
     <View className="border-t border-border bg-screen px-3 pb-2 pt-2">
       <View className="w-full gap-2 self-center" style={{ maxWidth: BOTTOM_WIDTH }}>
+        {!!draft && !closed && <DraftNotice terminal={terminal} draft={draft} gate={gate} />}
         {!!note && (
           <View className="min-h-8 flex-row items-center gap-2 px-1">
             <Icon icon={error ? Icons.AlertCircle : Icons.Info} size={14} tone={error ? "error-text" : "fg-muted"} />
@@ -207,8 +225,68 @@ function SendButton({ working, sending, enabled, onPress }: { working: boolean; 
   );
 }
 
-/** The input box's text on one line, cut to fit a note. */
-function oneLine(text: string, max = 80): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+/** Quotes the text in Claude's input box, says a send clears it first, and offers to clear it now. */
+function DraftNotice({ terminal, draft, gate }: { terminal: string; draft: string; gate: Gate | null }) {
+  const connection = useConnection();
+  const [clearing, setClearing] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  // A clear that succeeded but left the text: it is Claude's grey suggestion, which an empty box
+  // shows. Known once a gate newer than the clear still has it.
+  const [cleared, setCleared] = useState<{ text: string; gate: Gate | null } | null>(null);
+  const latestGate = useRef(gate);
+  latestGate.current = gate;
+  const inflight = useRef(false);
+  const suggestion = !!cleared && cleared.text === draft && cleared.gate !== gate;
+
+  const clear = async () => {
+    if (!connection || inflight.current) return;
+    inflight.current = true;
+    setClearing(true);
+    setFailed(null);
+    try {
+      const r = await connection.clearDraft(terminal);
+      if (r.ok) {
+        haptic("success");
+        setCleared({ text: draft, gate: latestGate.current });
+      } else {
+        setFailed(r.reason);
+        haptic("warning");
+      }
+    } catch (e) {
+      setFailed(e instanceof Error ? e.message : String(e));
+      haptic("error");
+    } finally {
+      inflight.current = false;
+      setClearing(false);
+    }
+  };
+
+  return (
+    <View className="gap-2 rounded-lg border border-border bg-surface px-3 py-2.5" accessibilityLiveRegion="polite">
+      <View className="flex-row items-start gap-2">
+        <View className="pt-0.5">
+          <Icon icon={Icons.Info} size={14} tone="fg-muted" />
+        </View>
+        <Text variant="label" tone="muted" className="flex-1">
+          {suggestion ? "That's Claude's grey suggestion: it stays in the box, and sending replaces it." : "Claude's input box has this text. Sending clears it first."}
+        </Text>
+      </View>
+      <View className="rounded-sm bg-surface-2 px-2.5 py-1.5">
+        <Text variant="label" mono numberOfLines={2} accessibilityLabel={`Text in Claude's input box: ${draft}`}>
+          {quoteDraft(draft)}
+        </Text>
+      </View>
+      {!!failed && (
+        <View className="flex-row items-start gap-2">
+          <View className="pt-0.5">
+            <Icon icon={Icons.AlertCircle} size={14} tone="error-text" />
+          </View>
+          <Text variant="label" tone="error" className="flex-1">
+            {failed}
+          </Text>
+        </View>
+      )}
+      {!suggestion && <Button label="Clear it" size="sm" variant="secondary" icon={Icons.X} loading={clearing} disabled={!connection} onPress={clear} />}
+    </View>
+  );
 }
