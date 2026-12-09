@@ -60,8 +60,14 @@ export interface AgentSummary {
 
 // ------------------------------------------------------------------ a session (the chat)
 
-/** Whether a message can be typed into the terminal now. Same rules as the desktop view. */
-export type Gate = { ok: true; working: boolean } | { ok: false; reason: string };
+/**
+ * Whether a message can be typed into the terminal now. Same rules as the desktop view.
+ * `draft`: set (the input box's text, trimmed, at most 500 characters) only when text in Claude's
+ * input box is the ONLY obstacle. herdr can't tell Claude's grey prompt suggestion from typed
+ * text, so it may be either. When it is set, the app may send anyway (SendBody.overDraft) or
+ * clear it (POST /m/t/:id/clear-draft).
+ */
+export type Gate = { ok: true; working: boolean } | { ok: false; reason: string; draft?: string };
 
 /** A blocked agent's dialog, read off the terminal screen, as buttons. */
 export interface Prompt {
@@ -130,6 +136,9 @@ export type ServerFrame =
 // GET  /m/t/:id/screen                        -> Screen       (any live terminal; keys too)
 // POST /m/t/:id/send       SendBody           -> Gate        (409 when not ok)
 //      Claude Code: refused while it shows a dialog or its input box holds text (the screen is read).
+//      With `overDraft: true`, text in the box doesn't refuse it: a grey suggestion is replaced by
+//      the message; typed text is kept and the message is appended right after it, with no space
+//      or newline between, and both are submitted together.
 //      Any other live terminal (codex, other agents, a shell): herdr's own guards only. The text
 //      waits for the person's unsent draft there (up to 60 s), and a program that reports itself
 //      blocked is refused. `working` comes from herdr's status, false when the program reports none.
@@ -137,6 +146,10 @@ export type ServerFrame =
 // POST /m/t/:id/answer     AnswerBody         -> ActionResult
 // POST /m/t/:id/keys       KeysBody           -> ActionResult
 // POST /m/t/:id/seen                          -> ActionResult
+// POST /m/t/:id/clear-draft                   -> ActionResult  (Claude Code only; 409 when refused)
+//      Empties Claude's input box. Only when the gate reports a `draft` and Claude isn't working
+//      (Esc would interrupt it). Grey suggestion only: nothing to clear, ok. Typed text: cleared
+//      and checked on the screen; a menu that opened instead is closed again and reported.
 // Errors: a JSON `{ ok: false, reason }` body with a 4xx/5xx status.
 
 export interface Health {
@@ -156,6 +169,8 @@ export interface Screen {
 
 export interface SendBody {
   text: string;
+  /** Send even though Claude's input box shows text (Gate.draft). Every other check stays. */
+  overDraft?: boolean;
 }
 
 export interface AnswerBody {

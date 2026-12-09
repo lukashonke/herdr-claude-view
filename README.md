@@ -74,7 +74,7 @@ Sending is off, with the reason shown under the field, when:
 - Claude waits for you: a permission prompt, a question or a menu is on the screen (agent status
   `blocked`, or no input box on the screen). Typed text would pick an option.
 - Claude's input box in the terminal already has text. The view never adds to your draft or clears
-  it. The terminal shows Claude Code's grey prompt suggestion as plain text too, so a suggestion
+  it (the phone app can, when you ask it to). The terminal shows Claude Code's grey prompt suggestion as plain text too, so a suggestion
   also turns sending off. Setting `"promptSuggestionEnabled": false` in Claude Code's settings
   avoids that.
 - The state can't be read, or the terminal isn't running Claude.
@@ -141,6 +141,17 @@ the machine's name.
   agents, a shell) relies on herdr's own guards: `hc send` waits for the person's unsent draft
   there (up to 60 s) and refuses a program that reports itself blocked. Keys are limited to a
   fixed list (`KeyName`). Interrupt works only while the agent is working.
+- **Text in Claude's input box is the person's call.** herdr can't tell Claude's grey prompt
+  suggestion from typed text, so either refuses a send, and the gate then carries the box's text
+  as `draft`. The app may send anyway (`overDraft`): a suggestion is replaced by the message;
+  typed text stays, and the message is appended right after it, with no space, and both are
+  submitted. Or it may clear the box (`clear-draft`), only while Claude isn't working, since Esc
+  would interrupt it. Clearing types one `x` first: if the box then shows only `x`, nothing was
+  typed (a suggestion vanishes under typing and returns when the box is empty), and backspace
+  restores it. Otherwise `esc esc` clears the text, several lines and any cursor position too,
+  and the same `x` test proves the box is empty. It never presses `esc esc` on an empty box,
+  which opens Claude's Rewind menu, or `ctrl+c`, which arms "ctrl+c again to exit"; a menu that
+  opens anyway is closed with one `esc` and reported. It takes about a second.
 - **One answer per dialog.** An option id is the option's number and 64 bits of SHA-256 over the
   dialog (its kind, question, the command or plan, every option) and the blocked state it was
   read in (herdr's `status_ms` and `turn`). An answer re-reads the screen and presses the digit

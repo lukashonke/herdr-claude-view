@@ -110,7 +110,7 @@ describe("inputBox", () => {
   });
 
   test("finds the person's draft, over several lines", () => {
-    expect(inputBox(screen(rule, "❯ first line", "  second line", rule))).toEqual({ draft: "first line\n  second line" });
+    expect(inputBox(screen(rule, "❯ first line", "  second line", rule))).toEqual({ draft: "first line\nsecond line" });
   });
 
   test("reads the box under a rule that carries the session name, also cut short", () => {

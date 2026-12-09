@@ -8,7 +8,7 @@ import { hostname } from "os";
 import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hcError, hcOn, isLocal, json } from "./hc.ts";
-import { MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
+import { clearDraft, MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
 import type { ActionResult, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
@@ -156,13 +156,21 @@ export class Mobile {
       },
       "/m/t/:id/send": {
         POST: write("send", async (t, req) => {
-          const text = ((await req.json().catch(() => null)) as { text?: unknown } | null)?.text;
+          const body = (await req.json().catch(() => null)) as { text?: unknown; overDraft?: unknown } | null;
+          const text = body?.text;
           if (typeof text !== "string" || !text.trim()) return fail(400, "empty message");
           if (text.length > MAX_MESSAGE) return fail(413, `longer than ${MAX_MESSAGE} characters`);
           // Claude Code: its input box is read first (src/input.ts). Anything else: herdr's guards only.
-          const g = t.status?.app === "claude-code" ? await sendMessage(t.address, text) : await sendPlain(t, text);
+          const g = t.status?.app === "claude-code" ? await sendMessage(t.address, text, body?.overDraft === true) : await sendPlain(t, text);
           return Response.json(g, { status: g.ok ? 200 : 409 });
         }, true),
+      },
+      "/m/t/:id/clear-draft": {
+        POST: write("clear-draft", async (t) => {
+          if (t.status?.app !== "claude-code") return action(409, "Only Claude Code's input box can be cleared from here");
+          const r = await clearDraft(t.address);
+          return Response.json(r, { status: r.ok ? 200 : 409 });
+        }),
       },
       "/m/t/:id/interrupt": {
         POST: write("interrupt", async (t) => {

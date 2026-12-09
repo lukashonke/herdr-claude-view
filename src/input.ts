@@ -3,11 +3,14 @@
 // person's unsent draft, and never when the state can't be read for sure.
 
 import { hcOn, json, type HcResult } from "./hc.ts";
+import type { ActionResult, Gate } from "./protocol.ts";
 
-export type Gate = { ok: true; working: boolean } | { ok: false; reason: string };
+export type { Gate };
 
 export const WAITING = "Claude is waiting for you in the terminal";
 export const MAX_MESSAGE = 20_000;
+const MAX_DRAFT = 500; // characters of the box's text the gate reports
+export const DRAFT = "There's text in Claude's input box in the terminal (a draft, or Claude's grey suggestion)";
 
 const no = (reason: string): Gate => ({ ok: false, reason });
 
@@ -19,6 +22,14 @@ const no = (reason: string): Gate => ({ ok: false, reason });
  * cursor is indented, and their frame is a rule below anything that looks like a box).
  */
 export function inputBox(screen: string): { draft: string } | null {
+  const draft = inputBoxRaw(screen);
+  if (draft === null) return null;
+  // The empty box shows a suggestion such as: Try "fix lint errors". Plain text can't tell it from typing.
+  return { draft: /^Try ".*"$/.test(draft) ? "" : draft };
+}
+
+/** The input box's text, trimmed, whatever it is; null when there is no box. */
+export function inputBoxRaw(screen: string): string | null {
   const lines = screen.split("\n");
   const rule = (l: string | undefined) => /^─{20,}/.test(l ?? "");
   for (let i = lines.length - 1; i > 0; i--) {
@@ -26,27 +37,26 @@ export function inputBox(screen: string): { draft: string } | null {
     if (!m || !rule(lines[i - 1])) continue;
     const body = [m[1]!];
     let k = i + 1;
-    for (; k < lines.length && !rule(lines[k]); k++) body.push(lines[k]!);
+    for (; k < lines.length && !rule(lines[k]); k++) body.push(lines[k]!.replace(/^  /, "")); // the box's own indent
     if (k === lines.length || lines.slice(k + 1).some(rule)) return null; // not the bottom-most box
-    const draft = body.join("\n").trim();
-    // The empty box shows a suggestion such as: Try "fix lint errors". Plain text can't tell it from typing.
-    return { draft: /^Try ".*"$/.test(draft) ? "" : draft };
+    return body.join("\n").trim();
   }
   return null;
 }
 
-/** Whether a message can be typed into the terminal now, and if not, why (for the page). */
-export async function gate(terminal: string): Promise<Gate> {
+/** Whether a message can be typed into the terminal now, and if not, why (for the page).
+ *  `overDraft`: text in the input box doesn't close it. */
+export async function gate(terminal: string, overDraft = false): Promise<Gate> {
   const t = json((await hcOn("get", terminal)).out);
   if (!t) return no("Can't reach this terminal");
   // Only read the screen when the state alone doesn't decide.
   const early = gateOf(t, null);
   if (early) return early;
-  return gateOf(t, json((await hcOn("read", terminal)).out)?.text) ?? no("Can't read the terminal's screen");
+  return gateOf(t, json((await hcOn("read", terminal)).out)?.text, overDraft) ?? no("Can't read the terminal's screen");
 }
 
 /** The gate from `hc get`'s terminal and `hc read`'s screen text. With no screen, null means "read the screen". */
-export function gateOf(t: any, screen: unknown): Gate | null {
+export function gateOf(t: any, screen: unknown, overDraft = false): Gate | null {
   if (!t) return no("Can't reach this terminal");
   if (t.state !== "live" || t.status?.app !== "claude-code") return no("Claude isn't running in this terminal");
   const state = t.status?.state;
@@ -56,18 +66,24 @@ export function gateOf(t: any, screen: unknown): Gate | null {
   if (typeof screen !== "string") return no("Can't read the terminal's screen");
   const box = inputBox(screen);
   if (!box) return no(WAITING);
-  // Claude Code's grey prompt suggestion reads the same as typed text on screen, so it blocks too.
-  if (box.draft) return no("There's text in Claude's input box in the terminal (a draft, or Claude's grey suggestion)");
+  // Claude Code's grey prompt suggestion reads the same as typed text on screen, so it blocks too,
+  // and says what it is: the only obstacle, which the person may choose to send over or clear.
+  if (box.draft && !overDraft) return { ok: false, reason: DRAFT, draft: box.draft.slice(0, MAX_DRAFT) };
   return { ok: true, working: state === "working" };
 }
 
-/** Checks again, then pastes the text and presses Enter. Claude Code queues it while it works. */
-export async function sendMessage(terminal: string, text: string): Promise<Gate> {
-  const g = await gate(terminal);
+/**
+ * Checks again, then pastes the text and presses Enter. Claude Code queues it while it works.
+ * `overDraft`: send although the input box shows text. A grey suggestion is replaced; typed text
+ * stays, and the message is appended right after it (no space) and submitted with it.
+ */
+export async function sendMessage(terminal: string, text: string, overDraft = false): Promise<Gate> {
+  const g = await gate(terminal, overDraft);
   if (!g.ok) return g;
   // hc pastes the text as one bracketed paste, so newlines don't submit early, and refuses
-  // (exit 9) if a dialog opened since the check.
-  const r = await hcOn("send", terminal, [text], 15_000);
+  // (exit 9) if a dialog opened since the check. It also holds the text while the person is
+  // typing in the terminal (up to 60 s), which an overDraft send can meet.
+  const r = await hcOn("send", terminal, [text], overDraft ? SEND_WAIT : 15_000);
   if (r.code === 0) return g;
   if (r.code === 9) return no(WAITING);
   return no(json(r.err)?.error?.message ?? (r.code === 143 || r.code === null ? "Timed out typing into the terminal" : "Couldn't type into the terminal"));
@@ -101,4 +117,108 @@ export async function sendPlain(t: { address: string; state?: string; status?: {
   const g = plainGate(t);
   if (!g.ok) return g;
   return plainSendResult(await hcOn("send", t.address, [text], SEND_WAIT), g);
+}
+
+// ---------------------------------------------------------------- clearing the input box
+//
+// Observed in Claude Code 2.1 (the input box, with herdr's hc keys):
+//   - A grey prompt suggestion shows whenever the box is empty. backspace, esc, ctrl+u and ctrl+c
+//     leave it; typing a character replaces it, and it comes back once the box is empty again.
+//   - esc esc on typed text clears all of it, several lines too. On an empty box (also with a
+//     suggestion) it opens the Rewind menu instead; one esc closes that again.
+//   - esc while Claude works interrupts it, and the text stays.
+//   - ctrl+u clears only the line the cursor is on, up to the cursor. ctrl+c clears the text but
+//     arms "ctrl+c again to exit".
+// So: type one "x" first. If the box then shows exactly "x", nothing was typed there (at most a
+// suggestion): backspace restores it. Otherwise the text is typed, wherever the cursor was:
+// esc esc clears it, and the same "x" test proves the box is empty.
+
+/** What clear-draft does next, after a key press, from the input box's text now (null: no box). */
+export type ClearStep = { press: string[]; then: ClearPhase } | { done: ActionResult };
+/** The key press just made: the "x" test, backspace after it, esc esc, the "x" test after that,
+ *  backspace after a failed one, esc to close a menu. */
+export type ClearPhase = "probed" | "restored" | "cleared" | "verified" | "undone" | "recovered";
+
+const PROBE = "x";
+
+/** clear-draft's decisions, one per screen read after a key press. Pure, for tests. */
+export function clearStep(phase: ClearPhase, box: string | null): ClearStep {
+  if (phase === "recovered")
+    return { done: { ok: false, reason: box === null ? "Claude's input box isn't on the screen; look at the terminal" : "Claude showed a menu instead of clearing; it was closed again. Look at the terminal" } };
+  if (box === null) return { press: ["esc"], then: "recovered" }; // a menu or dialog took the screen
+  switch (phase) {
+    case "probed": // "x" typed: alone in the box means nothing was typed there (at most a suggestion)
+      return box === PROBE ? { press: ["backspace"], then: "restored" } : { press: ["esc", "esc"], then: "cleared" };
+    case "cleared":
+      return { press: [PROBE], then: "verified" };
+    case "verified": // the box empty: "x" alone. Else esc esc changed nothing: both test x's come back out
+      return box === PROBE ? { press: ["backspace"], then: "restored" } : { press: ["backspace", "backspace"], then: "undone" };
+    case "restored":
+      return { done: box === PROBE ? { ok: false, reason: "Couldn't type into Claude's input box" } : { ok: true } };
+    case "undone":
+      return { done: { ok: false, reason: "The text in Claude's input box couldn't be cleared; look at the terminal" } };
+  }
+}
+
+/** The input box's text as typed, the suggestion placeholder included; null when there is no box. */
+const boxText = (screen: unknown) => (typeof screen === "string" ? (inputBoxRaw(screen) ?? null) : null);
+
+/**
+ * Empties Claude's input box (see above), only when text in it is all that stops a send and
+ * Claude isn't working. Each step reads the screen again and decides from what it shows.
+ */
+export async function clearDraft(terminal: string): Promise<ActionResult> {
+  const t = json((await hcOn("get", terminal)).out);
+  const screen = json((await hcOn("read", terminal)).out)?.text;
+  const g = gateOf(t, screen ?? undefined)!; // a screen that isn't text: "Can't read the terminal's screen"
+  if (g.ok) return { ok: false, reason: "Claude's input box is empty" };
+  if (g.draft === undefined) return { ok: false, reason: g.reason };
+  if (t.status?.state === "working") return { ok: false, reason: WORKING };
+  return runClear(
+    {
+      press: async (keys) => (await hcOn("keys", terminal, keys, 15_000)).code === 0,
+      box: async () => boxText(json((await hcOn("read", terminal)).out)?.text),
+      idle: async () => ["idle", "done", "error"].includes(json((await hcOn("get", terminal)).out)?.status?.state),
+    },
+    boxText(screen),
+  );
+}
+
+const WORKING = "Claude is working, and Esc would interrupt it: clear the text after this turn, or send anyway";
+
+/** What clearing needs from the terminal. `box`: the input box's text now, null without a box. */
+export interface ClearIO {
+  press(keys: string[]): Promise<boolean>;
+  box(): Promise<string | null>;
+  /** Claude isn't working (Esc wouldn't interrupt it). */
+  idle(): Promise<boolean>;
+}
+
+/** The clearing loop: press, wait for the screen to change, decide (clearStep). */
+export async function runClear(io: ClearIO, start: string | null, settle = 200): Promise<ActionResult> {
+  let before = start;
+  let step: ClearStep = { press: [PROBE], then: "probed" };
+  for (let i = 0; i < 8 && "press" in step; i++) {
+    if (step.then === "cleared" && !(await io.idle())) {
+      // esc esc is the one press that would interrupt Claude, had it started a turn meanwhile.
+      await io.press(["backspace"]); // the test "x" back out
+      return { ok: false, reason: "Claude started working; nothing was cleared" };
+    }
+    if (!(await io.press(step.press))) return { ok: false, reason: "Couldn't press keys in the terminal" };
+    const box = await changed(io, before, settle);
+    step = clearStep(step.then, box);
+    before = box;
+  }
+  return "done" in step ? step.done : { ok: false, reason: "Clearing took too many steps; look at the terminal" };
+}
+
+/** The input box's text once the screen shows a change from `before` (or after 10 reads). */
+async function changed(io: ClearIO, before: string | null, settle: number): Promise<string | null> {
+  let box = before;
+  for (let i = 0; i < 10; i++) {
+    await Bun.sleep(settle);
+    box = await io.box();
+    if (box !== before) return box;
+  }
+  return box;
 }
