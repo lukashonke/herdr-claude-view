@@ -29,6 +29,14 @@ import { BOTTOM_WIDTH, GUTTER, READING_WIDTH } from "./layout";
 import { ContentWidth } from "./Markdown";
 
 const AT_END_SLOP = 48;
+/** How long after a width change the reader's place is re-applied while rows re-measure (text
+ *  re-flows, and after a density change every text mounts again). A touch ends it early. */
+const RESTORE_MS = 1500;
+const RESTORE_RETRIES_MS = [50, 150, 300, 600, 1000, 1400];
+
+/** A row and how far into it the top of the screen is (0 = its top edge, 0.5 = halfway), or the
+ *  very top of the list ("Show earlier" in view). */
+type Place = { key: string; fraction: number } | { key: null; fraction: 0 };
 
 export function ChatScreen({ terminal }: { terminal: string }) {
   useWatch(terminal);
@@ -103,29 +111,62 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
     [cwd, open, index, terminal, animate],
   );
 
-  // The reader's place: the first row on screen when they last let go of the list. A width change
-  // (folding or unfolding the phone, split screen, the wide layout's pane) re-flows every row; the
-  // list holds this row where it was instead of drifting to another part of the conversation.
-  const place = useRef<string | null>(null);
-  const rememberPlace = () => {
+  // The reader's place: the row at the top of the screen, and how far into it, when they last
+  // let go of the list (null while following the end). A width change (folding or unfolding the
+  // phone, split screen, the wide layout's pane) re-flows every row, and the scroll offset then
+  // points somewhere else in the conversation. For a moment after it, the list is scrolled back
+  // to this row each time sizes change, so the same row is at the top in both directions, also
+  // when a fold changes the width twice. The place is read only at rest after a person scrolled,
+  // never from the re-layout's own scroll events.
+  const place = useRef<Place | null>(null);
+  const restore = useRef<(Place & { until: number }) | null>(null);
+  const readPlace = (): Place | null => {
     const list = listRef.current;
-    if (!list) return;
-    place.current = list.getState().isAtEnd ? null : (list.anchorVisibleContent({ hold: false })?.key ?? null);
+    const st = list?.getState();
+    if (!list || !st || st.isAtEnd || st.distanceFromEnd < AT_END_SLOP) return null;
+    if (st.scroll <= 2) return { key: null, fraction: 0 };
+    const a = list.anchorVisibleContent({ hold: false });
+    const i = a ? st.indexByKey(a.key) : undefined;
+    if (!a || i === undefined) return null;
+    const size = st.sizeAtIndex(i);
+    return { key: a.key, fraction: size > 0 ? Math.min(1, Math.max(0, a.offset / size)) : 0 };
+  };
+  const rememberPlace = () => {
+    if (!restore.current) place.current = readPlace();
+  };
+  const applyPlace = () => {
+    const r = restore.current;
+    const list = listRef.current;
+    if (!r || !list) return;
+    const st = list.getState();
+    const i = r.key === null ? -1 : st.indexByKey(r.key);
+    if (Date.now() > r.until || i === undefined) {
+      restore.current = null;
+      return;
+    }
+    if (i === -1) return void list.scrollToOffset({ offset: 0, animated: false });
+    list.scrollToIndex({ index: i, viewOffset: -r.fraction * st.sizeAtIndex(i), viewPosition: 0, animated: false });
   };
   const onLayout = (e: LayoutChangeEvent) => {
     const next = Math.round(e.nativeEvent.layout.width);
     if (next === width) return;
-    const list = listRef.current;
-    const st = list?.getState();
-    if (list && st && width > 0 && !st.isAtEnd) {
-      // The remembered row if it is still on screen (a fold can change width twice in a row),
-      // else whatever row is first on screen now.
-      const at = place.current ? st.indexByKey(place.current) : undefined;
-      const onScreen = at !== undefined && at >= st.start && at <= st.end;
-      list.anchorVisibleContent(onScreen ? { key: place.current! } : undefined);
+    if (width > 0) {
+      // At the end, the list follows the end by itself (maintainScrollAtEnd).
+      const target = restore.current ?? (atEnd ? null : (place.current ?? readPlace()));
+      if (target) {
+        restore.current = { ...target, until: Date.now() + RESTORE_MS };
+        place.current = target;
+      }
     }
     setWidth(next);
   };
+  useEffect(() => {
+    if (!restore.current) return;
+    const timers = RESTORE_RETRIES_MS.map((ms) => setTimeout(applyPlace, ms));
+    requestAnimationFrame(applyPlace);
+    return () => timers.forEach(clearTimeout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [width]);
   const gutter = Math.max(GUTTER, (width - READING_WIDTH) / 2);
   const content = useMemo(() => ({ width: Math.max(0, width - 2 * gutter), gutter }), [width, gutter]);
 
@@ -147,7 +188,12 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   useEffect(() => {
     if (!ready) return;
     const st = listRef.current?.getState();
-    return st?.listen("totalSize", () => requestAnimationFrame(syncEnd));
+    return st?.listen("totalSize", () =>
+      requestAnimationFrame(() => {
+        applyPlace();
+        syncEnd();
+      }),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
@@ -209,6 +255,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 onScroll={onScroll}
+                onScrollBeginDrag={() => (restore.current = null)}
                 onScrollEndDrag={rememberPlace}
                 onMomentumScrollEnd={rememberPlace}
                 scrollEventThrottle={32}
@@ -225,6 +272,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
               accessibilityLabel={fresh ? "New messages. Jump to the latest" : "Jump to the latest"}
               onPress={() => {
                 setFresh(false);
+                place.current = restore.current = null;
                 listRef.current?.scrollToEnd({ animated: true });
               }}
               className="h-10 flex-row items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 shadow-sm active:bg-surface-2"
