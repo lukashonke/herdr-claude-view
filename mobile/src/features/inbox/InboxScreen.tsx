@@ -1,7 +1,8 @@
-// The inbox: every agent on the active computer, grouped by what it needs from you. Two exports
-// with fixed props: InboxScreen is the `/` route (the whole inbox on a phone; the empty detail
-// pane on a wide screen), InboxPane is the wide layout's left pane. Both render InboxView, whose
-// view state (filter, folds, search) lives in stores, so folding the phone keeps it.
+// The inbox: every agent on the active computer, grouped by space like the desktop sidebar (or by
+// what it needs from you, or not at all: List options). Two exports with fixed props: InboxScreen
+// is the `/` route (the whole inbox on a phone; the empty detail pane on a wide screen), InboxPane
+// is the wide layout's left pane. Both render InboxView, whose view state (filter, folds, options,
+// search) lives in stores, so folding the phone keeps it.
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { router, useGlobalSearchParams } from "expo-router";
@@ -15,7 +16,7 @@ import { haptic } from "@/lib/haptics";
 import { useNow } from "@/lib/useNow";
 import { openAgent, routes } from "@/navigation";
 import { getConnection } from "@/state/connect";
-import { useAgents, useConnectionStatus } from "@/state/hooks";
+import { useAgents, useConnectionStatus, useSidebar } from "@/state/hooks";
 import { useMachines } from "@/state/machines";
 import { agentsStore, patchAgent } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
@@ -25,10 +26,15 @@ import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { AgentActionsSheet, type AgentActions } from "./AgentActionsSheet";
 import { AgentRow, HelpersToggle, ROW } from "./AgentRow";
 import { DemoControls } from "./DemoControls";
+import { HibernatedSheet } from "./HibernatedSheet";
+import { ListOptionsSheet } from "./ListOptionsSheet";
 import { MachineSwitcher, useCanSwitchMachine } from "./MachineSwitcher";
-import { buildInbox, FILTER_LABEL, needsYou, parentsWithHelpers, placeLine, summaryLine, type InboxFilter, type InboxItem } from "./model";
-import { useInboxPrefs, useInboxSearch } from "./prefs";
+import { agentsInWorkspace, buildInbox, FILTER_LABEL, needsYou, parentsWithHelpers, placeLine, summaryLine, workspaceCounts, type InboxFilter, type InboxItem, type SectionId } from "./model";
+import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
+import { HibernatedRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
+import { hasWorkspaces, WORKSPACE_LABEL, type WorkspaceChoice } from "./spaces";
 import { SwipeRow, type SwipeAction } from "./SwipeRow";
+import { WorkspaceSwitch } from "./WorkspaceSwitch";
 
 /** The `/` route. Narrow: the inbox. Wide: the detail pane with nothing selected. */
 export function InboxScreen() {
@@ -44,7 +50,7 @@ export function InboxPane() {
 
 function NothingSelected() {
   const { list, received } = useAgents();
-  const waiting = list.filter(needsYou).length;
+  const waiting = useShownAgents(list).filter(needsYou).length;
   return (
     <View className="flex-1 bg-screen">
       <EmptyState
@@ -63,6 +69,10 @@ function InboxView() {
   const wide = useIsWide();
   const insets = useSafeAreaInsets();
   const { list, byTerminal, received } = useAgents();
+  const sidebar = useSidebar();
+  const options = useListOptions();
+  const sidebarChanged = useInboxPrefs((s) => s.sidebarChanged);
+  const pickWorkspace = useInboxPrefs((s) => s.pickWorkspace);
   const status = useConnectionStatus();
   const filter = useInboxPrefs((s) => s.filter);
   const collapsedList = useInboxPrefs((s) => s.collapsed);
@@ -75,9 +85,18 @@ function InboxView() {
   const now = useNow();
   const [elevated, setElevated] = useState(false);
   const [sheetFor, setSheetFor] = useState<string | null>(null);
+  const [hibernatedOpen, setHibernatedOpen] = useState(false);
 
   const collapsed = useMemo(() => new Set(collapsedList), [collapsedList]);
-  const inbox = useMemo(() => buildInbox(list, { filter, query: searchOpen ? query : "", collapsed }), [list, filter, query, searchOpen, collapsed]);
+  const inbox = useMemo(
+    () => buildInbox(list, { filter, query: searchOpen ? query : "", collapsed, sidebar, list: options }),
+    [list, filter, query, searchOpen, collapsed, sidebar, options],
+  );
+  const counts = useMemo(() => workspaceCounts(list, sidebar), [list, sidebar]);
+  const bySpace = options.groupBy === "space";
+
+  // A workspace picked on the phone holds until the desktop switches.
+  useEffect(() => sidebarChanged(sidebar), [sidebar, sidebarChanged]);
 
   useEffect(() => {
     if (received) pruneCollapsed(parentsWithHelpers(list));
@@ -113,31 +132,65 @@ function InboxView() {
 
   const renderItem = useCallback(
     ({ item, index }: LegendListRenderItemProps<InboxItem>) => {
-      if (item.type === "header") return <SectionHeader title={item.title} count={item.count} urgent={item.section === "needs"} />;
-      if (item.type === "helpers")
-        return <HelpersToggle total={item.total} hidden={item.hidden} collapsed={item.collapsed} onPress={() => { haptic("select"); toggleCollapsed(item.parent); }} />;
+      if (item.type === "section") return <SectionHeader section={item.section} title={item.title} count={item.count} />;
+      if (item.type === "space") return <SpaceHeader space={item.space} look={item.look} label={item.label} worktree={item.worktree} avatars={options.show.avatars} git={options.show.git} />;
+      if (item.type === "hibernated") return <HibernatedRow count={item.count} onPress={() => setHibernatedOpen(true)} />;
+      if (item.type === "helpers") {
+        const fold = () => {
+          haptic("select");
+          toggleCollapsed(item.parent);
+        };
+        return bySpace ? (
+          <SpaceHelpersToggle total={item.total} hidden={item.hidden} collapsed={item.collapsed} avatars={options.show.avatars} dim={item.look.dim} onPress={fold} />
+        ) : (
+          <HelpersToggle total={item.total} hidden={item.hidden} collapsed={item.collapsed} onPress={fold} />
+        );
+      }
       const a = item.agent;
       const parent = item.depth === 1 && a.parent ? byTerminal[a.parent] : undefined;
       const left: SwipeAction | null = a.unread ? { icon: Icons.CheckCheck, label: "Read", tone: "accent", onTrigger: () => markRead(a) } : null;
       const right: SwipeAction = { icon: Icons.Ellipsis, label: "More", tone: "neutral", onTrigger: () => setSheetFor(a.terminal) };
+      const hasHelpers = inbox.items[index + 1]?.type === "helpers";
       return (
         <SwipeRow left={left} right={right}>
-          <AgentRow
-            agent={a}
-            depth={item.depth}
-            hasHelpers={inbox.items[index + 1]?.type === "helpers"}
-            lastHelper={item.lastHelper}
-            hidePlace={!!parent && placeLine(parent) === placeLine(a)}
-            match={item.match}
-            selected={selected === a.terminal}
-            now={now}
-            onPress={onPress}
-            onLongPress={onLongPress}
-          />
+          {bySpace ? (
+            <SpaceAgentRow
+              agent={a}
+              look={item.look}
+              depth={item.depth}
+              hasHelpers={hasHelpers}
+              lastHelper={item.lastHelper}
+              match={item.match}
+              selected={selected === a.terminal}
+              now={now}
+              avatars={options.show.avatars}
+              preview={options.show.preview}
+              density={options.density}
+              onPress={onPress}
+              onLongPress={onLongPress}
+            />
+          ) : (
+            <AgentRow
+              agent={a}
+              depth={item.depth}
+              hasHelpers={hasHelpers}
+              lastHelper={item.lastHelper}
+              hidePlace={!!parent && placeLine(parent) === placeLine(a)}
+              match={item.match}
+              selected={selected === a.terminal}
+              now={now}
+              space={options.show.avatars ? item.space : null}
+              look={item.look}
+              preview={options.show.preview}
+              density={options.density}
+              onPress={onPress}
+              onLongPress={onLongPress}
+            />
+          )}
         </SwipeRow>
       );
     },
-    [byTerminal, inbox.items, markRead, now, onLongPress, onPress, selected, toggleCollapsed],
+    [byTerminal, bySpace, inbox.items, markRead, now, onLongPress, onPress, options, selected, toggleCollapsed],
   );
 
   const body = (() => {
@@ -145,7 +198,7 @@ function InboxView() {
       return (
         <View className="flex-1">
           <ConnectionBanner className="mx-4 mb-2 mt-1" />
-          {status.kind !== "denied" && <SkeletonList />}
+          {status.kind !== "denied" && (bySpace ? <SpaceSkeletonList avatars={options.show.avatars} /> : <SkeletonList />)}
         </View>
       );
     if (list.length === 0)
@@ -163,15 +216,17 @@ function InboxView() {
         data={inbox.items}
         renderItem={renderItem}
         keyExtractor={(i) => i.key}
-        getItemType={(i) => i.type}
-        estimatedItemSize={72}
+        getItemType={(i) => (i.type === "agent" || i.type === "helpers" ? `${i.type}:${options.groupBy}` : i.type)}
+        // Low rather than high: Legend List pools containers from it, and short space headers and
+        // two-line rows would otherwise run the pool dry.
+        estimatedItemSize={bySpace ? 40 : 64}
         showImmediately
         stickyHeaderIndices={inbox.stickyIndices}
         extraData={inbox}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         ListHeaderComponent={<ListTop />}
-        ListEmptyComponent={<NoMatches filter={filter} query={searchOpen ? query : ""} />}
+        ListEmptyComponent={<NoMatches filter={filter} query={searchOpen ? query : ""} workspace={inbox.workspace} hidden={inbox.hiddenByOptions} />}
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         refreshControl={<Refresher />}
         onScroll={(e) => {
@@ -186,9 +241,12 @@ function InboxView() {
   return (
     <View className="flex-1 bg-screen">
       <InboxHeader elevated={elevated && !searchOpen} />
+      {/* Search looks at every workspace, so the switch steps aside while it is open. */}
+      {received && hasWorkspaces(sidebar) && !searchOpen && <WorkspaceSwitch shown={inbox.workspace} counts={counts} onPick={(w) => pickWorkspace(sidebar, w)} />}
       {searchOpen && <SearchField />}
       {body}
       <AgentActionsSheet terminal={sheetFor} onClose={() => setSheetFor(null)} actions={actions} />
+      <HibernatedSheet open={hibernatedOpen} spaces={inbox.hibernated} onClose={() => setHibernatedOpen(false)} />
     </View>
   );
 }
@@ -200,18 +258,20 @@ function InboxHeader({ elevated }: { elevated: boolean }) {
   const machines = useMachines((s) => s.machines);
   const status = useConnectionStatus();
   const { list, received } = useAgents();
+  const shownAgents = useShownAgents(list);
   const canSwitch = useCanSwitchMachine();
   const searchOpen = useInboxSearch((s) => s.open);
   const setSearchOpen = useInboxSearch((s) => s.setOpen);
   const [switcher, setSwitcher] = useState(false);
   const [demoControls, setDemoControls] = useState(false);
+  const [listOptions, setListOptions] = useState(false);
 
   const demo = active?.kind === "demo";
   const name = demo ? DEMO_MACHINE : (machines.find((m) => active?.kind === "machine" && m.id === active.id)?.name ?? "No computer");
   const line =
     status.kind === "online"
       ? received
-        ? summaryLine(list)
+        ? summaryLine(shownAgents)
         : "Loading agents…"
       : status.kind === "connecting"
         ? status.attempt > 0
@@ -273,14 +333,25 @@ function InboxHeader({ elevated }: { elevated: boolean }) {
         right={
           <>
             <IconButton icon={searchOpen ? Icons.X : Icons.Search} label={searchOpen ? "Close search" : "Search agents"} onPress={() => setSearchOpen(!searchOpen)} />
+            <IconButton icon={Icons.SlidersHorizontal} label="List options" onPress={() => setListOptions(true)} />
             <IconButton icon={Icons.Settings} label="Settings" onPress={() => router.push(routes.settings)} />
           </>
         }
       />
       {canSwitch && <MachineSwitcher open={switcher} onClose={() => setSwitcher(false)} />}
       {demo && <DemoControls open={demoControls} onClose={() => setDemoControls(false)} />}
+      <ListOptionsSheet open={listOptions} onClose={() => setListOptions(false)} />
     </>
   );
+}
+
+/** The agents of the workspace on screen, for the summary line and the chip counts. */
+function useShownAgents(list: readonly AgentSummary[]): AgentSummary[] {
+  const sidebar = useSidebar();
+  const matchMac = useInboxPrefs((s) => s.matchMac);
+  const workspace = useInboxPrefs((s) => s.workspace);
+  const base = useInboxPrefs((s) => s.base);
+  return useMemo(() => agentsInWorkspace(list, sidebar, { matchMac, workspace, base }), [list, sidebar, matchMac, workspace, base]);
 }
 
 // ------------------------------------------------------------------ search, filters, refresh
@@ -344,7 +415,11 @@ function SearchField() {
 function ListTop() {
   const filter = useInboxPrefs((s) => s.filter);
   const setFilter = useInboxPrefs((s) => s.setFilter);
-  const { list } = useAgents();
+  const all = useAgents().list;
+  const shown = useShownAgents(all);
+  // A search looks at both workspaces, and so do the counts beside it.
+  const searching = useInboxSearch((s) => s.open && s.query.trim() !== "");
+  const list = searching ? all : shown;
   const counts: Record<InboxFilter, number> = {
     all: list.length,
     needs: list.filter(needsYou).length,
@@ -362,8 +437,11 @@ function ListTop() {
   );
 }
 
-function NoMatches({ filter, query }: { filter: InboxFilter; query: string }) {
+function NoMatches({ filter, query, workspace, hidden }: { filter: InboxFilter; query: string; workspace: WorkspaceChoice; hidden: number }) {
   const setFilter = useInboxPrefs((s) => s.setFilter);
+  const setShow = useInboxPrefs((s) => s.setShow);
+  const pickWorkspace = useInboxPrefs((s) => s.pickWorkspace);
+  const sidebar = useSidebar();
   if (query.trim())
     return (
       <EmptyState
@@ -372,6 +450,32 @@ function NoMatches({ filter, query }: { filter: InboxFilter; query: string }) {
         title={`Nothing matches “${query.trim()}”`}
         message={filter === "all" ? "Search looks at titles, spaces, tabs and folders." : `Only ${FILTER_LABEL[filter].toLowerCase()} agents are searched.`}
         action={filter === "all" ? undefined : { label: "Search all agents", onPress: () => setFilter("all") }}
+      />
+    );
+  if (filter === "all" && hidden > 0)
+    return (
+      <EmptyState
+        className="py-16"
+        icon={Icons.EyeOff}
+        title={`${hidden} ${hidden === 1 ? "agent is" : "agents are"} hidden`}
+        message="List options hide idle agents or low-priority spaces."
+        action={{
+          label: "Show them",
+          onPress: () => {
+            setShow("idle", true);
+            setShow("lowPriority", true);
+          },
+        }}
+      />
+    );
+  if (filter === "all" && workspace !== "both")
+    return (
+      <EmptyState
+        className="py-16"
+        icon={Icons.Inbox}
+        title={`No agents in ${WORKSPACE_LABEL[workspace]}`}
+        message="Agents in the other workspace are a tap away."
+        action={{ label: `Show ${WORKSPACE_LABEL[workspace === "default" ? "personal" : "default"]}`, onPress: () => pickWorkspace(sidebar, workspace === "default" ? "personal" : "default") }}
       />
     );
   return (
@@ -416,16 +520,50 @@ function Refresher(props: object) {
 
 // ------------------------------------------------------------------ section header, skeleton
 
-function SectionHeader({ title, count, urgent }: { title: string; count: number; urgent: boolean }) {
+const SECTION_TONE = { needs: "blocked", done: "done", working: "working", idle: "muted" } as const satisfies Record<SectionId, string>;
+
+function SectionHeader({ section, title, count }: { section: SectionId; title: string; count: number }) {
   return (
     <View accessibilityRole="header" className="min-h-9 flex-row items-center gap-2 bg-screen px-4 pb-1 pt-3">
-      <Text variant="label" weight="semibold" tone={urgent ? "blocked" : "muted"}>
+      <Text variant="label" weight="semibold" tone={SECTION_TONE[section]}>
         {title}
       </Text>
       <Text variant="label" tone="subtle" className="tabular-nums">
         {count}
       </Text>
       <View className="h-px flex-1 bg-separator" />
+    </View>
+  );
+}
+
+/** Loading rows in the shape of the space view: a header, then two-line rows under it. */
+function SpaceSkeletonList({ avatars }: { avatars: boolean }) {
+  return (
+    <View accessibilityLabel="Loading agents" className="pt-1">
+      <View className="flex-row gap-2 px-4 pb-1 pt-1.5">
+        {[44, 96, 78].map((w, i) => (
+          <Skeleton key={i} width={w} height={32} radius={16} />
+        ))}
+      </View>
+      {[3, 2, 2].map((rows, g) => (
+        <View key={g}>
+          <View className="flex-row items-center pb-1 pt-3" style={{ paddingLeft: SPACE_ROW.gutter, gap: SPACE_ROW.gap }}>
+            {avatars && <Skeleton width={SPACE_ROW.avatar} height={SPACE_ROW.avatar} radius={7} />}
+            <Skeleton width={64 + ((g * 23) % 40)} height={13} />
+          </View>
+          {Array.from({ length: rows }, (_, i) => (
+            <View key={i} className="flex-row py-1.5 pr-4" style={{ paddingLeft: textLeft(avatars) }}>
+              <View className="flex-1 gap-2 pt-1.5">
+                <View className="flex-row justify-between">
+                  <Skeleton width={`${48 + (((g + 1) * (i + 2) * 13) % 30)}%`} height={13} />
+                  <Skeleton width={22} height={10} />
+                </View>
+                <Skeleton width={`${60 + (((g + 2) * (i + 1) * 11) % 25)}%`} height={10} />
+              </View>
+            </View>
+          ))}
+        </View>
+      ))}
     </View>
   );
 }
