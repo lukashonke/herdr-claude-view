@@ -4,6 +4,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useState } from "react";
+import { useWindowDimensions } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -12,6 +13,7 @@ import { useConnectionLifecycle } from "@/state/connect";
 import { loadMachines, useMachines } from "@/state/machines";
 import { useSettings } from "@/state/settings";
 import { useApplyAppearance, useAppearance, useColors } from "@/theme/appearance";
+import { WIDE_BREAKPOINT } from "@/theme/tokens";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -37,6 +39,9 @@ export default function RootLayout() {
 
   const appearance = useAppearance();
   const colors = useColors();
+  // Wide: Pair and Settings float as a centered panel over the app (WidePanel draws it).
+  const wide = useWindowDimensions().width >= WIDE_BREAKPOINT;
+  const panel = wide ? ({ presentation: "transparentModal", animation: "fade", contentStyle: { backgroundColor: "transparent" } } as const) : {};
   const navTheme = useMemo(() => {
     const base = appearance === "dark" ? DarkTheme : DefaultTheme;
     return {
@@ -56,8 +61,8 @@ export default function RootLayout() {
             <StatusBar style={appearance === "dark" ? "light" : "dark"} />
             <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.screen } }}>
               <Stack.Screen name="(main)" />
-              <Stack.Screen name="pair" />
-              <Stack.Screen name="settings" />
+              <Stack.Screen name="pair" options={panel} />
+              <Stack.Screen name="settings" options={panel} />
             </Stack>
           </ThemeProvider>
         </KeyboardProvider>
