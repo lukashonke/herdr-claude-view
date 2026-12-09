@@ -5,7 +5,7 @@ import { memo } from "react";
 import { Pressable, View } from "react-native";
 
 import type { AgentSummary } from "@/client/protocol";
-import { relativeTime } from "@/lib/time";
+import { relativeTime, spokenTime } from "@/lib/time";
 import { useColors } from "@/theme/appearance";
 import { Icon, Icons, StatusDot, Text, type IconComponent } from "@/ui";
 import { placeLine, statusLine, type Range, type SearchMatch } from "./model";
@@ -78,7 +78,7 @@ export const AgentRow = memo(function AgentRow({ agent, depth, hasHelpers, lastH
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[agent.title, agent.unread ? "unread" : null, status.lead, status.text, place, time && `${time} ago`].filter(Boolean).join(", ")}
+      accessibilityLabel={[agent.title, agent.unread ? "unread" : null, status.lead, status.text, place, spokenTime(agent.since, now)].filter(Boolean).join(", ")}
       accessibilityHint={agent.chat ? "Opens the chat" : "Opens the terminal screen"}
       accessibilityState={{ selected }}
       accessibilityActions={[{ name: "longpress", label: "More actions" }]}

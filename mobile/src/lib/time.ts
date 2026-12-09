@@ -17,3 +17,15 @@ export function untilText(at: number, now = Date.now()): string {
   const s = Math.ceil((at - now) / 1000);
   return s <= 0 ? "now" : `in ${s}s`;
 }
+
+/** relativeTime for screen readers: "just now", "4 minutes ago", "on Dec 1". */
+export function spokenTime(ms: number, now = Date.now()): string {
+  const short = relativeTime(ms, now);
+  if (!short) return "";
+  if (short === "now") return "just now";
+  const m = /^(\d+)([mhd])$/.exec(short);
+  if (!m) return `on ${short}`;
+  const n = Number(m[1]);
+  const unit = { m: "minute", h: "hour", d: "day" }[m[2] as "m" | "h" | "d"];
+  return `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+}
