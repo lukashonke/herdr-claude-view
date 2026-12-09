@@ -9,7 +9,9 @@
 // family that sits in the section of its most urgent member, so a blocked helper pulls its family
 // into "Needs you" instead of hiding in "Working" under a busy parent. A helper whose parent is
 // not in the list (gone, or filtered out) stands alone.
-import type { AgentState, AgentSummary, BlockKind } from "@/client/protocol";
+import type { AgentState, AgentSummary, BlockKind, HibernatedSpace, Sidebar, Workspace } from "@/client/protocol";
+import { DEFAULT_LIST_OPTIONS, type ListOptions, type ShowOptions } from "./options";
+import { inWorkspace, NO_SPACE, shownWorkspace, SpaceIndex, type SpaceInfo, type WorkspaceChoice } from "./spaces";
 
 export type SectionId = "needs" | "done" | "working" | "idle";
 
@@ -56,11 +58,12 @@ export interface StatusLine {
   text: string | null;
 }
 
-/** What the row's third line says: for blocked the reason and herdr's message, for working the
- *  message, otherwise the start of the last reply. */
-export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "preview">): StatusLine {
+/** What the row's status line says: for blocked the reason and herdr's message, for working the
+ *  message, otherwise the start of the last reply (or, with `preview` off, just the state). */
+export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "preview">, opts: { preview?: boolean } = {}): StatusLine {
   const msg = a.msg?.trim() || null;
-  const preview = a.preview?.trim() || null;
+  const preview = opts.preview === false ? null : a.preview?.trim() || null;
+  if (opts.preview === false && (a.state === "done" || a.state === "idle")) return { lead: null, leadTone: null, text: a.state === "done" ? "Finished" : "Idle" };
   if (a.state === "blocked") return { lead: a.kind ? KIND_LABEL[a.kind] : "Needs you", leadTone: "blocked", text: msg };
   if (a.state === "error") return { lead: "Error", leadTone: "error", text: msg ?? preview };
   if (a.state === "working") return { lead: null, leadTone: null, text: msg ?? "Working…" };
@@ -139,7 +142,26 @@ export function matchAgent(a: AgentSummary, tokens: readonly string[]): SearchMa
   return { title: findRanges(a.title, tokens), place: findRanges(place, tokens), cwd: findRanges(cwd, tokens) };
 }
 
+
 // ------------------------------------------------------------------ the list
+//
+// Three views (ListOptions.groupBy):
+// - "space": a header per space and its agents under it, like the desktop sidebar. With "Match my
+//   Mac's sidebar" on, spaces keep the desktop's order (a lowered space stays where it is, dimmed,
+//   as on the desktop); off, the space with the most urgent agent comes first, then the one with
+//   the newest activity. Spaces the sidebar doesn't know follow the known ones in that same
+//   urgency order; agents in no space are always the last group.
+// - "state": today's sections (Needs you, Done, Working, Idle).
+// - "none": one flat list.
+//
+// Sort inside a group (ListOptions.sort), the same rule in every view:
+// - "priority": pinned first, then the most urgent (Needs you, Done, Working, Idle), then (with
+//   Match on) the higher space priority, then the newest. Inside a space all agents share its
+//   priority and inside a section its urgency, so those steps only matter in the other views.
+// - "recent": pinned first, then the newest activity of anyone in the family.
+//
+// Search looks at every workspace and ignores the idle and low-priority toggles: a search is
+// for finding a thing that is hidden. The filter chips still apply.
 
 export type InboxFilter = "all" | "needs" | "unread";
 
@@ -151,9 +173,26 @@ export function passesFilter(a: AgentSummary, filter: InboxFilter): boolean {
   return true;
 }
 
+/** How a space's group looks, from the desktop's priority (only with Match on). */
+export interface PriorityLook {
+  /** Priority 1: the space's name in the error-text tint. */
+  high: boolean;
+  /** Priority below 0: the group at half opacity. */
+  dim: boolean;
+  /** Priority -2: an outlined grey avatar instead of the colored one. */
+  outlined: boolean;
+}
+
+const PLAIN: PriorityLook = { high: false, dim: false, outlined: false };
+
+export function priorityLook(space: SpaceInfo, matchMac: boolean): PriorityLook {
+  if (!matchMac || !space.known) return PLAIN;
+  return { high: space.priority > 0, dim: space.priority < 0, outlined: space.priority <= -2 };
+}
+
 export type InboxItem =
   | {
-      type: "header";
+      type: "section";
       key: string;
       section: SectionId;
       title: string;
@@ -161,9 +200,23 @@ export type InboxItem =
       count: number;
     }
   | {
+      type: "space";
+      key: string;
+      space: SpaceInfo;
+      look: PriorityLook;
+      /** "3 agents", "high priority" or "low priority". */
+      label: string;
+      count: number;
+      /** A worktree's space right under its checkout's (Match on): drawn indented, with a branch
+       *  glyph instead of the avatar, like on the desktop. */
+      worktree: boolean;
+    }
+  | {
       type: "agent";
       key: string;
       agent: AgentSummary;
+      space: SpaceInfo;
+      look: PriorityLook;
       /** 1 for a helper shown under its parent. */
       depth: 0 | 1;
       /** Shown although its parent's helpers are collapsed, because it needs you. */
@@ -176,19 +229,27 @@ export type InboxItem =
       type: "helpers";
       key: string;
       parent: string;
+      look: PriorityLook;
       /** All helpers of the parent that are in the list. */
       total: number;
       /** Helpers not shown right now (collapsed and not surfaced). */
       hidden: number;
       collapsed: boolean;
-    };
+    }
+  | { type: "hibernated"; key: string; count: number };
 
 export interface Inbox {
   items: InboxItem[];
   /** Indexes of the header items, for sticky headers. */
   stickyIndices: number[];
-  /** Agents in the list after the filter and the search. */
+  /** Agents in the list after every filter and the search. */
   shown: number;
+  /** Agents of the shown workspace left out by the idle and low-priority toggles. */
+  hiddenByOptions: number;
+  /** The workspace on screen ("both": everything). */
+  workspace: WorkspaceChoice;
+  /** Hibernated spaces of the shown workspace, newest first. */
+  hibernated: HibernatedSpace[];
 }
 
 export interface InboxOptions {
@@ -196,39 +257,101 @@ export interface InboxOptions {
   query?: string;
   /** Parents whose helpers are folded away. */
   collapsed?: ReadonlySet<string>;
+  sidebar?: Sidebar | null;
+  list?: Partial<Omit<ListOptions, "show">> & { show?: Partial<ShowOptions> };
 }
 
 interface Family {
   head: AgentSummary;
   helpers: AgentSummary[];
+  space: SpaceInfo;
   section: SectionId;
-  /** `since` of the member that put the family in its section. */
-  since: number;
+  /** The member that put the family in its section. */
+  lead: AgentSummary;
+  /** Newest `since` of any member. */
+  newest: number;
 }
 
 const byUrgency = (a: AgentSummary, b: AgentSummary) => RANK[sectionOf(a)] - RANK[sectionOf(b)] || b.since - a.since;
+const byNewest = (a: AgentSummary, b: AgentSummary) => b.since - a.since;
+
+function resolveOptions(o: InboxOptions["list"]): ListOptions {
+  return { ...DEFAULT_LIST_OPTIONS, ...o, show: { ...DEFAULT_LIST_OPTIONS.show, ...o?.show } };
+}
+
+/** Agents of the workspace the list shows (the header's summary and the chips count these). */
+export function agentsInWorkspace(agents: readonly AgentSummary[], sidebar: Sidebar | null, list: Pick<ListOptions, "matchMac" | "workspace" | "base">): AgentSummary[] {
+  const shown = shownWorkspace(sidebar, list);
+  if (shown === "both") return [...agents];
+  const index = new SpaceIndex(sidebar);
+  return agents.filter((a) => inWorkspace(index.of(a), shown));
+}
+
+export interface WorkspaceCount {
+  agents: number;
+  /** Agents there that are blocked or in error. */
+  needs: number;
+}
+
+/** Per workspace, for the switch. Agents in spaces the sidebar doesn't know count in both. */
+export function workspaceCounts(agents: readonly AgentSummary[], sidebar: Sidebar | null): Record<Workspace, WorkspaceCount> {
+  const index = new SpaceIndex(sidebar);
+  const out: Record<Workspace, WorkspaceCount> = { default: { agents: 0, needs: 0 }, personal: { agents: 0, needs: 0 } };
+  for (const a of agents) {
+    const ws = index.of(a).workspace;
+    for (const w of ["default", "personal"] as const) {
+      if (ws !== null && ws !== w) continue;
+      out[w].agents++;
+      if (needsYou(a)) out[w].needs++;
+    }
+  }
+  return out;
+}
 
 export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions = {}): Inbox {
   const filter = opts.filter ?? "all";
   const tokens = searchTokens(opts.query ?? "");
+  const searching = tokens.length > 0;
   const collapsed = opts.collapsed ?? new Set<string>();
+  const sidebar = opts.sidebar ?? null;
+  const o = resolveOptions(opts.list);
+  const index = new SpaceIndex(sidebar);
+  const workspace = shownWorkspace(sidebar, o);
+  const spaceOf = new Map<string, SpaceInfo>();
 
+  // 1. Who is in the list.
   const matches = new Map<string, SearchMatch | null>();
-  const visible: AgentSummary[] = [];
+  let visible: AgentSummary[] = [];
+  let hiddenByOptions = 0;
   for (const a of agents) {
+    const space = index.of(a);
+    spaceOf.set(a.terminal, space);
+    if (!searching && !inWorkspace(space, workspace)) continue;
     if (!passesFilter(a, filter)) continue;
-    if (tokens.length) {
+    if (searching) {
       const m = matchAgent(a, tokens);
       if (!m) continue;
       matches.set(a.terminal, m);
+    } else if (!o.show.lowPriority && space.known && space.priority < 0) {
+      hiddenByOptions++;
+      continue;
     }
     visible.push(a);
   }
+  // Idle agents go, except a parent whose helpers stay (they nest under it).
+  if (!o.show.idle && !searching) {
+    const busyParents = new Set(visible.filter((a) => a.parent && sectionOf(a) !== "idle").map((a) => a.parent!));
+    const keep = visible.filter((a) => sectionOf(a) !== "idle" || (o.show.helpers && busyParents.has(a.terminal)));
+    hiddenByOptions += visible.length - keep.length;
+    visible = keep;
+  }
+  const space = (a: AgentSummary) => spaceOf.get(a.terminal)!;
 
-  // Families: a helper joins its parent when the parent is shown, else stands alone. Helpers of
-  // helpers flatten into the top parent's family (herdr nests one level in practice).
+  // 2. Families: a helper joins its parent when the parent is shown, else stands alone. Helpers
+  // of helpers flatten into the top parent's family (herdr nests one level in practice).
   const byTerminal = new Map(visible.map((a) => [a.terminal, a]));
   const rootOf = (a: AgentSummary): AgentSummary => {
+    if (!o.show.helpers) return a;
     const seen = new Set<string>([a.terminal]);
     let cur = a;
     while (cur.parent && byTerminal.has(cur.parent) && !seen.has(cur.parent)) {
@@ -237,64 +360,104 @@ export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions =
     }
     return cur;
   };
-  const families = new Map<string, Family>();
+  const familyOf = new Map<string, Family>();
   for (const a of visible) {
     const root = rootOf(a);
-    let fam = families.get(root.terminal);
+    let fam = familyOf.get(root.terminal);
     if (!fam) {
-      fam = { head: root, helpers: [], section: "idle", since: 0 };
-      families.set(root.terminal, fam);
+      fam = { head: root, helpers: [], space: space(root), section: "idle", lead: root, newest: 0 };
+      familyOf.set(root.terminal, fam);
     }
     if (a !== root) fam.helpers.push(a);
   }
-  for (const fam of families.values()) {
-    fam.helpers.sort(byUrgency);
-    const lead = [fam.head, ...fam.helpers].sort(byUrgency)[0]!;
-    fam.section = sectionOf(lead);
-    fam.since = lead.since;
+  const families = [...familyOf.values()];
+  for (const fam of families) {
+    const members = [fam.head, ...fam.helpers];
+    fam.helpers.sort(o.sort === "recent" ? byNewest : byUrgency);
+    fam.lead = [...members].sort(byUrgency)[0]!;
+    fam.section = sectionOf(fam.lead);
+    fam.newest = Math.max(...members.map((m) => m.since));
   }
 
+  const famOrder = (a: Family, b: Family): number => {
+    const pinned = Number(b.head.pinned) - Number(a.head.pinned);
+    if (pinned) return pinned;
+    if (o.sort === "recent") return b.newest - a.newest || a.head.terminal.localeCompare(b.head.terminal);
+    return (
+      RANK[a.section] - RANK[b.section] ||
+      (o.matchMac ? b.space.priority - a.space.priority : 0) ||
+      b.lead.since - a.lead.since ||
+      a.head.terminal.localeCompare(b.head.terminal)
+    );
+  };
+
+  // 3. Rows.
   const items: InboxItem[] = [];
   const stickyIndices: number[] = [];
-  for (const section of ORDER) {
-    const fams = [...families.values()]
-      .filter((f) => f.section === section)
-      .sort((a, b) => Number(b.head.pinned) - Number(a.head.pinned) || b.since - a.since || a.head.terminal.localeCompare(b.head.terminal));
-    if (fams.length === 0) continue;
-    // Agents that are in this section by their own state: a working parent pulled into "Needs
-    // you" by its blocked helper doesn't count as needing you.
-    const count = fams.reduce((n, f) => n + [f.head, ...f.helpers].filter((a) => sectionOf(a) === section).length, 0);
-    stickyIndices.push(items.length);
-    items.push({ type: "header", key: `h:${section}`, section, title: SECTION_TITLE[section], count });
-    for (const fam of fams) {
-      const head = fam.head;
-      items.push({ type: "agent", key: head.terminal, agent: head, depth: 0, surfaced: false, lastHelper: false, match: matches.get(head.terminal) ?? null });
-      if (fam.helpers.length === 0) continue;
-      // A search shows every matching helper; folding would hide what was searched for.
-      const folded = collapsed.has(head.terminal) && tokens.length === 0;
-      const shownHelpers = folded ? fam.helpers.filter(needsYou) : fam.helpers;
-      items.push({
-        type: "helpers",
-        key: `x:${head.terminal}`,
-        parent: head.terminal,
-        total: fam.helpers.length,
-        hidden: fam.helpers.length - shownHelpers.length,
-        collapsed: folded,
-      });
-      shownHelpers.forEach((h, i) =>
-        items.push({
-          type: "agent",
-          key: h.terminal,
-          agent: h,
-          depth: 1,
-          surfaced: folded,
-          lastHelper: i === shownHelpers.length - 1,
-          match: matches.get(h.terminal) ?? null,
-        }),
-      );
+  const pushFamily = (fam: Family, look: (a: AgentSummary) => PriorityLook) => {
+    const head = fam.head;
+    items.push({ type: "agent", key: head.terminal, agent: head, space: space(head), look: look(head), depth: 0, surfaced: false, lastHelper: false, match: matches.get(head.terminal) ?? null });
+    if (fam.helpers.length === 0) return;
+    // A search shows every matching helper; folding would hide what was searched for.
+    const folded = collapsed.has(head.terminal) && !searching;
+    const shownHelpers = folded ? fam.helpers.filter(needsYou) : fam.helpers;
+    items.push({ type: "helpers", key: `x:${head.terminal}`, parent: head.terminal, look: look(head), total: fam.helpers.length, hidden: fam.helpers.length - shownHelpers.length, collapsed: folded });
+    shownHelpers.forEach((h, i) =>
+      items.push({ type: "agent", key: h.terminal, agent: h, space: space(h), look: look(head), depth: 1, surfaced: folded, lastHelper: i === shownHelpers.length - 1, match: matches.get(h.terminal) ?? null }),
+    );
+  };
+  const rowLook = (a: AgentSummary) => priorityLook(space(a), o.matchMac);
+
+  if (o.groupBy === "space") {
+    const groups = new Map<string, { space: SpaceInfo; fams: Family[] }>();
+    for (const fam of families) {
+      let g = groups.get(fam.space.key);
+      if (!g) groups.set(fam.space.key, (g = { space: fam.space, fams: [] }));
+      g.fams.push(fam);
     }
+    const urgency = (g: { fams: Family[] }) => Math.min(...g.fams.map((f) => RANK[f.section]));
+    const newest = (g: { fams: Family[] }) => Math.max(...g.fams.map((f) => f.newest));
+    const ordered = [...groups.values()].sort((a, b) => {
+      const last = Number(a.space === NO_SPACE) - Number(b.space === NO_SPACE);
+      if (last) return last;
+      if (o.matchMac) {
+        const known = Number(b.space.known) - Number(a.space.known);
+        if (known) return known;
+        if (a.space.known) return a.space.order - b.space.order;
+      }
+      return urgency(a) - urgency(b) || newest(b) - newest(a) || a.space.name.localeCompare(b.space.name);
+    });
+    // The checkout whose worktrees may follow: the last space shown that isn't a worktree.
+    let checkout: string | null = null;
+    for (const g of ordered) {
+      const look = priorityLook(g.space, o.matchMac);
+      const count = g.fams.reduce((n, f) => n + 1 + f.helpers.length, 0);
+      const label = look.high ? "high priority" : look.dim ? "low priority" : `${count} ${count === 1 ? "agent" : "agents"}`;
+      const worktree = o.matchMac && g.space.worktreeOf !== null && g.space.worktreeOf === checkout;
+      if (!worktree) checkout = g.space.worktreeOf === null ? g.space.key : null;
+      stickyIndices.push(items.length);
+      items.push({ type: "space", key: `s:${g.space.key}`, space: g.space, look, label, count, worktree });
+      for (const fam of g.fams.sort(famOrder)) pushFamily(fam, () => look);
+    }
+  } else if (o.groupBy === "state") {
+    for (const section of ORDER) {
+      const fams = families.filter((f) => f.section === section).sort(famOrder);
+      if (fams.length === 0) continue;
+      // Agents that are in this section by their own state: a working parent pulled into "Needs
+      // you" by its blocked helper doesn't count as needing you.
+      const count = fams.reduce((n, f) => n + [f.head, ...f.helpers].filter((a) => sectionOf(a) === section).length, 0);
+      stickyIndices.push(items.length);
+      items.push({ type: "section", key: `h:${section}`, section, title: SECTION_TITLE[section], count });
+      for (const fam of fams) pushFamily(fam, rowLook);
+    }
+  } else {
+    for (const fam of families.sort(famOrder)) pushFamily(fam, rowLook);
   }
-  return { items, stickyIndices, shown: visible.length };
+
+  const hibernated = (sidebar?.hibernated ?? []).filter((h) => workspace === "both" || h.workspace === workspace);
+  if (o.show.hibernated && !searching && filter === "all" && hibernated.length > 0) items.push({ type: "hibernated", key: "hibernated", count: hibernated.length });
+
+  return { items, stickyIndices, shown: visible.length, hiddenByOptions, workspace, hibernated };
 }
 
 /** Parents in `agents` that have at least one helper (to prune remembered fold state). */
