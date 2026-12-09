@@ -13,6 +13,8 @@ import { safely } from "./safe.ts";
 import { Tail } from "./tail.ts";
 
 const TICK = 400; // how often the transcript is checked for new lines
+const SLICE = 4 * 1024 * 1024; // bytes of transcript read at once
+const SLICE_MS = 40; // reading slices stops after this long in one tick; the next tick goes on
 const META_TICK = 2000; // how often the gate and the dialog are read off the screen while watched
 const LINGER = 120_000; // keep a session in memory this long after the last watcher, for paging
 export const DEFAULT_TURNS = 20;
@@ -37,6 +39,12 @@ interface Watcher {
   turns: number;
 }
 
+/** For tests: which transcript a terminal shows, and the slice size. */
+export interface FeedOptions {
+  pick?: typeof pickSession;
+  slice?: number;
+}
+
 export class SessionFeed {
   private session: Session | null = null;
   private tail: Tail | null = null;
@@ -57,6 +65,7 @@ export class SessionFeed {
     readonly terminal: string,
     private inbox: Inbox,
     private onGone: () => void,
+    private o: FeedOptions = {},
   ) {}
 
   /** Sends the latest turns, then live changes, until the returned function is called. */
@@ -75,7 +84,7 @@ export class SessionFeed {
 
   /** A page of history. `before` is a cursor from an earlier page or `ops` frame; null: the latest turns. */
   async history(before: string | null, turns: number): Promise<OpsPage | { error: string }> {
-    if (!this.timers.length) await this.load(); // nobody watches: catch up now
+    if (!this.timers.length || !this.loaded) await this.load(); // nobody watches, or still reading: catch up now
     if (!this.session) return { error: this.unavailable ?? "No Claude session in this terminal" };
     let end = this.ops.length;
     if (before !== null) {
@@ -88,10 +97,14 @@ export class SessionFeed {
     return { ops: p.ops, earlier: this.cursor(p.start) };
   }
 
-  /** Reads the transcript once (for history without a watcher). */
+  /** Reads the transcript to its end (for history without a watcher), yielding between slices. */
   async load() {
     await this.inbox.ready();
-    this.tick();
+    for (let i = 0; i < 100_000; i++) {
+      this.tick();
+      if (this.loaded && !this.tail?.behind) break;
+      await Bun.sleep(0);
+    }
     this.linger();
   }
 
@@ -127,6 +140,17 @@ export class SessionFeed {
     this.linger();
   }
 
+  /** Nobody watches it: it only lingers to keep a quick re-watch cheap. */
+  get idle() {
+    return !this.watchers.size;
+  }
+
+  /** Stops it at once (it must be idle). */
+  drop() {
+    if (this.lingerTimer) clearTimeout(this.lingerTimer), (this.lingerTimer = null);
+    this.onGone();
+  }
+
   private linger() {
     if (this.watchers.size) return;
     if (this.lingerTimer) clearTimeout(this.lingerTimer);
@@ -143,7 +167,7 @@ export class SessionFeed {
     if (!t || t.state !== "live" || t.status?.app !== "claude-code") {
       return this.setUnavailable(t?.status?.app ? `No chat view for ${t.status.app}: use the screen` : "Claude isn't running in this terminal");
     }
-    const next = pickSession(this.terminal, infoOf(t), this.session);
+    const next = (this.o.pick ?? pickSession)(this.terminal, infoOf(t), this.session);
     if (!next) return this.setUnavailable("No Claude session found for this terminal");
     if (next.path !== this.session?.path) {
       this.session = next;
@@ -151,7 +175,18 @@ export class SessionFeed {
       this.restart();
       this.unavailable = null;
     }
-    const lines = this.tail!.read();
+    // A long transcript (hundreds of MB) is read in slices, a few per tick, so the server keeps
+    // answering meanwhile; watchers are greeted once it has been read to its end.
+    const started = performance.now();
+    do this.step();
+    while (this.tail?.behind && performance.now() - started < SLICE_MS);
+    if (this.meta && this.tr.title && this.meta.title !== this.tr.title) this.setMeta({ ...this.meta, title: this.tr.title });
+  }
+
+  /** Reads one slice of the transcript. */
+  private step() {
+    if (!this.session || !this.tail) return;
+    const lines = this.tail.read(this.o.slice ?? SLICE);
     if (lines === null) {
       // Not written yet (a new session has no file until its first message) or rewritten: start over.
       if (!this.loaded || this.ops.length) {
@@ -164,16 +199,18 @@ export class SessionFeed {
     }
     if (!lines.length && this.loaded) return;
     const r = this.tr.push(lines);
-    if (!this.loaded || r.reset) {
-      if (r.reset) this.gen = ++generations;
-      this.ops = r.reset ? r.ops : [...this.ops, ...r.ops];
+    if (r.reset) this.ops = r.ops;
+    else for (const op of r.ops) this.ops.push(op);
+    if (!this.loaded) {
+      if (this.tail.behind) return; // more to read before anyone sees it
       this.loaded = true;
       for (const w of this.watchers) this.greet(w);
+    } else if (r.reset) {
+      this.gen = ++generations;
+      for (const w of this.watchers) this.greet(w);
     } else if (r.ops.length) {
-      this.ops.push(...r.ops);
       this.broadcast({ type: "ops", terminal: this.terminal, reset: false, ops: r.ops });
     }
-    if (this.meta && this.tr.title && this.meta.title !== this.tr.title) this.setMeta({ ...this.meta, title: this.tr.title });
   }
 
   private restart() {
@@ -230,14 +267,24 @@ export function metaOf(t: any, screen: unknown, title: string): SessionMeta {
 }
 
 /** Every watched (or recently paged) session, one per terminal. */
+/** The feeds the bridge follows at once, all phones together: each one reads a transcript and polls hc. */
+export const MAX_FEEDS = 32;
+
 export class Sessions {
   private feeds = new Map<string, SessionFeed>();
-  constructor(private inbox: Inbox) {}
+  constructor(
+    private inbox: Inbox,
+    private o: FeedOptions & { max?: number } = {},
+  ) {}
 
-  get(terminal: string): SessionFeed {
+  /** The terminal's feed; null when the bridge already follows as many as it may. */
+  get(terminal: string): SessionFeed | null {
     let f = this.feeds.get(terminal);
     if (!f) {
-      f = new SessionFeed(terminal, this.inbox, () => this.feeds.delete(terminal));
+      const max = this.o.max ?? MAX_FEEDS;
+      if (this.feeds.size >= max) [...this.feeds.values()].find((x) => x.idle)?.drop(); // a lingering one makes room
+      if (this.feeds.size >= max) return null;
+      f = new SessionFeed(terminal, this.inbox, () => this.feeds.delete(terminal), this.o);
       this.feeds.set(terminal, f);
     }
     return f;

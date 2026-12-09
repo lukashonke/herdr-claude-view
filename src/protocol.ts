@@ -4,7 +4,11 @@
 //
 // Transport
 //   HTTP   every /m/ request carries `Authorization: Bearer <pairing token>`.
-//   WS     GET /m/ws, then the first client frame must be `auth` within 5 s.
+//   WS     GET /m/ws, then the first client frame must be `auth` within 5 s. Client frames are
+//          at most 64 KiB. A refused socket gets a `denied` frame, then closes with a code:
+//          4001 refused (wrong token, not paired, bad first frame): don't retry until re-paired;
+//          4002 no auth frame in time: retry (a slow connection);
+//          4003 too many connections on the bridge: retry later, with backoff.
 //   Host   must be an address the bridge listens on, with its port (`100.76.1.2:7841`,
 //          `127.0.0.1:7841`, `localhost:7841`): a DNS-rebinding page's Host is a domain name.
 //          The Android emulator reaches a dev bridge through `adb reverse tcp:<port> tcp:<port>`

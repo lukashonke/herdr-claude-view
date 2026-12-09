@@ -12,6 +12,7 @@ import { MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
 import type { ActionResult, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
+import { safely } from "./safe.ts";
 import { blockedState, Sessions } from "./session.ts";
 
 export const PROTOCOL = 1 as const;
@@ -19,13 +20,21 @@ export const SERVER = "herdr-claude-view";
 export const MACHINE = hostname().replace(/\.local$/, "");
 const AUTH_WAIT = 5000;
 const MAX_WATCHES = 8;
-const MAX_FRAME = 64 * 1024;
+/** The largest frame a client may send: Bun closes a socket that sends more, before buffering it all.
+ *  Use it as the server's websocket maxPayloadLength (it applies to received frames only). */
+export const MAX_FRAME = 64 * 1024;
+const MAX_PENDING = 16; // sockets not authenticated yet: the oldest is closed for a new one
+const MAX_PHONES = 16; // authenticated sockets
+/** Close codes. 4001: refused (wrong token, not paired, bad first frame): pairing must change
+ *  before a retry helps. 4002: no auth frame in time: retry. 4003: too many connections: retry later. */
+export const CLOSE = { denied: 4001, timeout: 4002, busy: 4003 } as const;
 const KEYS = new Set<KeyName>(["enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "space", "backspace", "ctrl+c", "1", "2", "3", "4", "5", "6", "7", "8", "9", "y", "n"]);
 
 export interface MobileSocketData {
   kind: "mobile";
   token: string | null; // the token it authenticated with; null until then
   stops: Map<string, () => void>; // watched terminals
+  asked?: Map<string, number>; // the latest watch/unwatch per terminal, while a watch is being checked
   stopInbox?: () => void;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -39,6 +48,9 @@ export interface MobileOptions {
   writeAllow?: string[];
   inbox?: Inbox;
   log?: (line: string) => void;
+  /** For tests: how long a socket may stay unauthenticated, and how often the token is re-read. */
+  authWait?: number;
+  rotationCheck?: number;
 }
 
 export const parseAllow = (s = process.env.HERDR_CLAUDE_VIEW_WRITE_ALLOW ?? "") =>
@@ -53,6 +65,9 @@ export class Mobile {
   private allow: string[];
   private log: (line: string) => void;
   private sockets = new Set<Socket>();
+  private pending = new Set<Socket>(); // in the order they opened
+  private authWait: number;
+  private rotationCheck: number;
   private hosts: Set<string>;
   private rotationTimer: ReturnType<typeof setInterval> | null = null;
   /** Per terminal: the blocked state last answered in, and the option ids pressed in it. */
@@ -65,6 +80,8 @@ export class Mobile {
     this.inbox = o.inbox ?? new Inbox();
     this.sessions = new Sessions(this.inbox);
     this.log = o.log ?? ((l) => console.log(l));
+    this.authWait = o.authWait ?? AUTH_WAIT;
+    this.rotationCheck = o.rotationCheck ?? 5000;
   }
 
   private token = () => readToken(this.stateDir);
@@ -121,7 +138,9 @@ export class Mobile {
           const t = await this.agent(req.params.id as string);
           if (!t) return fail(404, "not a live agent terminal on this machine");
           const url = new URL(req.url);
-          const page = await this.sessions.get(t.address).history(url.searchParams.get("before"), Number(url.searchParams.get("turns") ?? 0));
+          const feed = this.sessions.get(t.address);
+          if (!feed) return fail(503, "Too many sessions are open on this computer; try again soon");
+          const page = await feed.history(url.searchParams.get("before"), Number(url.searchParams.get("turns") ?? 0));
           return "error" in page ? fail(409, page.error) : Response.json(page);
         }),
       },
@@ -236,12 +255,19 @@ export class Mobile {
 
   open(ws: Socket) {
     this.sockets.add(ws);
-    ws.data.timer = setTimeout(() => this.deny(ws, "no auth frame in time"), AUTH_WAIT);
-    this.rotationTimer ??= setInterval(() => this.checkRotation(), 5000);
+    this.pending.add(ws);
+    if (this.pending.size > MAX_PENDING) {
+      const oldest = this.pending.values().next().value!;
+      this.pending.delete(oldest);
+      this.deny(oldest, "too many connections waiting to authenticate", CLOSE.busy);
+    }
+    ws.data.timer = setTimeout(() => this.deny(ws, "no auth frame in time", CLOSE.timeout), this.authWait);
+    this.rotationTimer ??= setInterval(() => this.checkRotation(), this.rotationCheck);
   }
 
   close(ws: Socket) {
     this.sockets.delete(ws);
+    this.pending.delete(ws);
     clearTimeout(ws.data.timer);
     ws.data.stopInbox?.();
     for (const stop of ws.data.stops.values()) stop();
@@ -259,6 +285,8 @@ export class Mobile {
       if (!token) return this.deny(ws, "not paired yet: run `herdr-claude-view pair` on the computer");
       if (!sameToken(f.token, token)) return this.deny(ws, "wrong token");
       clearTimeout(ws.data.timer);
+      this.pending.delete(ws);
+      if (this.sockets.size - this.pending.size > MAX_PHONES) return this.deny(ws, `at most ${MAX_PHONES} connections at once`, CLOSE.busy);
       ws.data.token = token;
       this.send(ws, { type: "hello", protocol: PROTOCOL, machine: MACHINE, server: SERVER });
       ws.data.stopInbox = this.inbox.subscribe((agents) => this.send(ws, { type: "agents", agents }));
@@ -269,27 +297,50 @@ export class Mobile {
         return this.send(ws, { type: "pong" });
       case "watch": {
         if (typeof f.terminal !== "string" || !validTerminal(f.terminal)) return;
-        ws.data.stops.get(f.terminal)?.();
-        if (ws.data.stops.size >= MAX_WATCHES && !ws.data.stops.has(f.terminal))
-          return this.send(ws, { type: "unavailable", terminal: f.terminal, reason: `at most ${MAX_WATCHES} sessions at once` });
         const turns = typeof f.turns === "number" ? f.turns : undefined;
-        ws.data.stops.set(f.terminal, this.sessions.get(f.terminal).watch((frame) => this.send(ws, frame), turns));
+        if (this.inbox.terminal(f.terminal)) return this.watch(ws, f.terminal, turns);
+        // Not an agent in the inbox (a shell, or the inbox is still loading): only a live local
+        // terminal by its address, so a client can't make the bridge follow made-up names.
+        const asked = (ws.data.asked ??= new Map());
+        const n = (asked.get(f.terminal) ?? 0) + 1;
+        asked.set(f.terminal, n);
+        void this.live(f.terminal).then(
+          safely("watch", (t: HerdrTerminal | null) => {
+            if (asked.get(f.terminal) !== n || ws.readyState !== 1) return; // unwatched or watched again meanwhile
+            asked.delete(f.terminal);
+            if (t?.address !== f.terminal) return this.send(ws, { type: "unavailable", terminal: f.terminal, reason: "Not a live terminal on this machine" });
+            this.watch(ws, f.terminal, turns);
+          }),
+        );
         return;
       }
       case "unwatch":
+        if (typeof f.terminal !== "string") return;
+        if (ws.data.asked?.has(f.terminal)) ws.data.asked.set(f.terminal, ws.data.asked.get(f.terminal)! + 1);
         ws.data.stops.get(f.terminal)?.();
         ws.data.stops.delete(f.terminal);
         return;
     }
   }
 
+  private watch(ws: Socket, terminal: string, turns?: number) {
+    ws.data.stops.get(terminal)?.();
+    ws.data.stops.delete(terminal);
+    const refuse = (reason: string) => this.send(ws, { type: "unavailable", terminal, reason });
+    if (ws.data.stops.size >= MAX_WATCHES) return refuse(`At most ${MAX_WATCHES} sessions at once`);
+    const feed = this.sessions.get(terminal);
+    if (!feed) return refuse("Too many sessions are open on this computer; close some");
+    ws.data.stops.set(terminal, feed.watch((frame) => this.send(ws, frame), turns));
+  }
+
   private send(ws: Socket, frame: ServerFrame) {
     if (ws.readyState === 1) ws.send(JSON.stringify(frame));
   }
 
-  private deny(ws: Socket, reason: string) {
+  private deny(ws: Socket, reason: string, code: number = CLOSE.denied) {
+    clearTimeout(ws.data.timer);
     this.send(ws, { type: "denied", reason });
-    ws.close(4001, "denied");
+    ws.close(code, code === CLOSE.denied ? "denied" : code === CLOSE.timeout ? "auth timeout" : "busy");
   }
 
   /** After `pair --rotate`, sockets opened with the old token are closed. */

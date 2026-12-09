@@ -3,7 +3,7 @@ import { timingSafeEqual } from "crypto";
 import index from "../web/index.html";
 import { listenAddresses } from "./auth.ts";
 import { gate, MAX_MESSAGE, sendMessage } from "./input.ts";
-import { Mobile, type MobileSocketData } from "./mobile.ts";
+import { MAX_FRAME, Mobile, type MobileSocketData } from "./mobile.ts";
 import { keepServing } from "./safe.ts";
 import { Transcript } from "./parse.ts";
 import { listTerminals, pickSession, terminalInfo, validTerminal, type Session, type TerminalInfo } from "./resolve.ts";
@@ -40,6 +40,19 @@ function unauthorized(req: Request): Response | null {
   return null;
 }
 
+/** A listener with the phone's /m/ API and nothing else: any other path is 404. */
+export function phoneOnly(mobile: Mobile, hostname: string, port: number, websocket: Bun.WebSocketHandler<any>) {
+  return Bun.serve<any>({
+    port,
+    hostname,
+    development: false,
+    maxRequestBodySize: 1024 * 1024,
+    websocket,
+    routes: mobile.routes() as any,
+    fetch: () => new Response("not found", { status: 404 }),
+  });
+}
+
 /** The desktop page and its API on 127.0.0.1; the phone's /m/ API there and on every extra address
  *  in $HERDR_CLAUDE_VIEW_LISTEN (src/auth.ts). Returns the addresses it listens on. */
 export function serve(): string[] {
@@ -49,7 +62,9 @@ export function serve(): string[] {
   for (const p of problems) console.error(`not listening: ${p}`);
   mobile.listenOn(addresses, PORT);
   const websocket = {
-    maxPayloadLength: 64 * 1024 * 1024,
+    // Received frames only: the desktop page sends nothing, the phone small JSON. Bun closes a
+    // socket that sends more instead of buffering it (also before it has authenticated).
+    maxPayloadLength: MAX_FRAME,
     open(ws: Socket) {
       if (ws.data.kind === "mobile") return mobile.open(ws as ServerWebSocket<MobileSocketData>);
       const desktop = ws.data;
@@ -111,7 +126,7 @@ export function serve(): string[] {
   const listening = [addresses[0]!];
   for (const hostname of addresses.slice(1)) {
     try {
-      Bun.serve({ ...options, hostname, routes: mobile.routes() });
+      phoneOnly(mobile, hostname, PORT, websocket);
       listening.push(hostname);
     } catch (err) {
       console.error(`not listening on ${hostname}:`, err instanceof Error ? err.message : err);
