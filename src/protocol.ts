@@ -41,6 +41,9 @@ export interface AgentSummary {
   /** Best name for a row: session title, else tab name, else the folder name. Never empty. */
   title: string;
   space: string | null;
+  /** Herdr's id of that space (the terminal's `herdr.space` label): the key into `Sidebar.spaces`.
+   *  Null when the terminal is in no space of the app. */
+  spaceId: string | null;
   tab: string | null;
   cwd: string | null;
   state: AgentState;
@@ -56,6 +59,48 @@ export interface AgentSummary {
   pinned: boolean;
   /** The start of the agent's last reply, plain text, at most 160 characters. Null when unknown. */
   preview: string | null;
+}
+
+// ------------------------------------------------------------------ the desktop sidebar
+
+/** The desktop sidebar shows one of two workspaces at a time; every space is in exactly one. */
+export type Workspace = "default" | "personal";
+
+/** A space of the Herdr app on the bridge's machine, as the desktop sidebar arranges it. */
+export interface SpaceSummary {
+  /** Herdr's space id; `AgentSummary.spaceId` points here. */
+  id: string;
+  name: string;
+  workspace: Workspace;
+  /** Its avatar color, always "#rrggbb" (the bridge resolves the desktop's color names). */
+  color: string;
+  /** -2 lowered for good (grey avatar), -1 low for today, 0 normal, 1 high for today. Expired ones are 0. */
+  priority: -2 | -1 | 0 | 1;
+  /** The repo its first terminal is in. Null when it is no repo or git could not answer. */
+  git: { branch: string; ahead: number; behind: number } | null;
+}
+
+/** A space put away on the desktop: no terminals run, it can be woken there. Read-only here. */
+export interface HibernatedSpace {
+  id: string;
+  name: string;
+  workspace: Workspace;
+  color: string;
+  /** Why it was put away, "" when no reason was given. */
+  reason: string;
+  /** When, ms since the epoch. */
+  at: number;
+}
+
+export interface Sidebar {
+  /** Every open space, in the desktop's order (also spaces without agents). */
+  spaces: SpaceSummary[];
+  /** Newest first. */
+  hibernated: HibernatedSpace[];
+  /** The workspace the desktop shows now. */
+  current: Workspace;
+  /** False when the desktop has no Personal workspace in use (stock Herdr): the app hides the switch. */
+  workspaces: boolean;
 }
 
 // ------------------------------------------------------------------ a session (the chat)
@@ -120,6 +165,10 @@ export type ServerFrame =
   | { type: "denied"; reason: string }
   /** The whole inbox. Sent after `hello` and again whenever anything in it changes. */
   | { type: "agents"; agents: AgentSummary[] }
+  /** The desktop sidebar's arrangement. Sent after the first `agents` and again whenever it
+   *  changes. `null`: the Herdr app's state can't be read on the bridge's machine (the app then
+   *  groups by the `space` names it has). An app that doesn't know this frame ignores it. */
+  | { type: "sidebar"; sidebar: Sidebar | null }
   /** A watched terminal's session was found or changed (/clear, resume). The app drops what it has. */
   | { type: "session"; terminal: string; sessionId: string; cwd: string; guess: boolean }
   /** Blocks to add at the end. `reset`: drop what the app has for this terminal first; then
