@@ -243,8 +243,9 @@ export function crowdAgents(now: number, n: number): AgentSummary[] {
 
 export const CHECKOUT_PROMPT: Prompt = {
   kind: "permission",
-  title: "Run this command?",
-  detail: "npm test -- src/checkout\n\nRun the checkout unit tests",
+  title: "Do you want to proceed?",
+  // The shape the bridge reads off Claude Code's dialog: heading, description, blank line, command.
+  detail: "Bash command\nRun the checkout unit tests\n\nnpm test -- src/checkout",
   options: [
     { id: "yes", label: "Yes", selected: true },
     { id: "always", label: "Yes, and don't ask again for npm test in this folder", selected: false },

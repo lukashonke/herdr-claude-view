@@ -5,23 +5,33 @@ import type { Prompt } from "@/client/protocol";
 export const PLAN_TITLE = "Would you like to proceed?";
 
 export interface DetailParts {
-  /** Shown in a monospace box: the command or path being asked about. */
-  code: string | null;
-  /** Shown as prose: the plan, the question's context, or the description after a command. */
+  /** The dialog's own heading ("Bash command", "Create file", "Edit file"), shown small. */
+  label: string | null;
+  /** Prose: Claude's description of the command, the file's path, a plan, a question's context. */
   note: string | null;
+  /** Shown in a monospace box: the command, the file's content or the diff. */
+  code: string | null;
 }
 
+const NONE: DetailParts = { label: null, note: null, code: null };
+
 /**
- * A permission prompt's detail is the command, then a blank line, then Claude's description of
- * it ("npm test -- src/checkout\n\nRun the checkout unit tests"). Only the part before the first
- * blank line is code; everything else, and every other kind of prompt, reads as prose.
+ * A permission dialog's detail, as the bridge reads it off Claude Code's screen, is its heading
+ * and a description or path, then a blank line, then the framed body:
+ * "Bash command\nRun the unit tests\n\nnpm test -- --watch=false", or
+ * "Create file\nnotes.md\n\n 1 hello there". The body (everything after the first blank line,
+ * indentation kept) is code; the part before it is a heading line and prose. Plans and questions
+ * are prose throughout.
  */
 export function detailParts(p: Pick<Prompt, "kind" | "title" | "detail">): DetailParts {
-  const detail = p.detail.trim();
-  if (!detail) return { code: null, note: null };
-  if (p.kind !== "permission" || p.title === PLAN_TITLE) return { code: null, note: detail };
+  const detail = p.detail.replace(/^\s*\n/, "").trimEnd();
+  if (!detail.trim()) return NONE;
+  if (p.kind !== "permission" || p.title === PLAN_TITLE) return { ...NONE, note: detail.trim() };
   const gap = /\n[ \t]*\n/.exec(detail);
-  if (!gap) return { code: detail, note: null };
-  const note = detail.slice(gap.index + gap[0].length).trim();
-  return { code: detail.slice(0, gap.index).trimEnd(), note: note || null };
+  const head = (gap ? detail.slice(0, gap.index) : detail).trim();
+  const body = gap ? detail.slice(gap.index + gap[0].length).replace(/^(\s*\n)+/, "") : "";
+  const [first, ...rest] = head.split("\n");
+  const label = rest.length ? first!.trim() : null;
+  const note = (rest.length ? rest.join("\n") : head).trim();
+  return { label, note: note || null, code: body.trim() ? body : null };
 }

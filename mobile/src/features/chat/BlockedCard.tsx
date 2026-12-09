@@ -53,7 +53,7 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
   }, [p.title, p.detail]);
 
   const busy = !!answering && answering.meta === meta;
-  const { code, note } = detailParts(p);
+  const { label, code, note } = detailParts(p);
   // The longer part collapses; a short command above a long plan stays whole.
   const isLong = (s: string | null) => !!s && (s.split("\n").length > LONG_DETAIL_LINES || s.length > LONG_DETAIL_CHARS);
   const long = isLong(code) || isLong(note);
@@ -91,17 +91,26 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
         <Text weight="semibold">{p.title}</Text>
         {(!!code || !!note) && (
           <View className="gap-1.5">
+            {(!!label || !!note) && (
+              <View className="gap-0.5">
+                {!!label && (
+                  <Text variant="caption" weight="semibold" tone="subtle">
+                    {label}
+                  </Text>
+                )}
+                {!!note && (
+                  <Text selectable variant="label" tone="muted" numberOfLines={clamp(note)}>
+                    {note}
+                  </Text>
+                )}
+              </View>
+            )}
             {!!code && (
               <View className="rounded-md bg-code-bg px-3 py-2">
                 <Text selectable variant="code" tone="muted" numberOfLines={clamp(code)}>
                   {code}
                 </Text>
               </View>
-            )}
-            {!!note && (
-              <Text selectable variant="label" tone="muted" numberOfLines={clamp(note)}>
-                {note}
-              </Text>
             )}
             {long && (
               <Pressable accessibilityRole="button" hitSlop={6} onPress={() => setExpanded((x) => !x)} className="min-h-8 justify-center self-start">
