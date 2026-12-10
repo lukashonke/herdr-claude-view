@@ -12,9 +12,11 @@ import { useListOptions } from "@/features/inbox/prefs";
 import { besideCandidate, spaceTabs, type SpaceTab, type SpaceTabs } from "@/features/inbox/spaceTabs";
 import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows";
 import { haptic } from "@/lib/haptics";
-import { useAgents, useSidebar } from "@/state/hooks";
-import { Icon, IconButton, Icons, STATE_LABEL, StatusDot, Text } from "@/ui";
+import type { SpaceInfo } from "@/features/inbox/spaces";
+import { useAgents, useFeature, useSidebar } from "@/state/hooks";
+import { Icon, IconButton, Icons, STATE_LABEL, Text } from "@/ui";
 import { PaneLead, useSecondShown } from "./paneLead";
+import { useNewTerminal } from "./newTerminalStore";
 import { openBeside, useCanOpenBeside, usePane } from "./pane";
 
 /** The open agent's space and its tabs, or null for the plain header. Follows live changes. */
@@ -60,7 +62,7 @@ export function SpaceBar({ terminal, space, right, elevated }: { terminal: strin
           </View>
         )}
       </View>
-      <TabStrip terminal={terminal} tabs={space.tabs} />
+      <TabStrip terminal={terminal} space={space.space} tabs={space.tabs} />
       {/* The hairline under the bar: always there (the tabs need a floor), stronger once the
           content scrolls under it. */}
       <View className={elevated ? "h-px bg-border-strong" : "h-px bg-border"} />
@@ -68,8 +70,11 @@ export function SpaceBar({ terminal, space, right, elevated }: { terminal: strin
   );
 }
 
-function TabStrip({ terminal, tabs }: { terminal: string; tabs: SpaceTab[] }) {
+function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInfo; tabs: SpaceTab[] }) {
   const pane = usePane();
+  // A new terminal opens in this pane, in place of the open tab, as a tab switch does.
+  const canStart = useFeature("terminals") && space.known;
+  const newTerminal = () => useNewTerminal.getState().open({ space, go: (t) => pane.openTab(terminal, t) });
   const canBeside = useCanOpenBeside();
   const scroll = useRef<ScrollViewInstance>(null);
   const spots = useRef(new Map<string, { x: number; width: number }>());
@@ -128,6 +133,11 @@ function TabStrip({ terminal, tabs }: { terminal: string; tabs: SpaceTab[] }) {
           onLayout={onTabLayout(tab.agent.terminal)}
         />
       ))}
+      {canStart && (
+        <View className="h-11 justify-center">
+          <IconButton icon={Icons.Plus} size={18} label={`New terminal in ${space.name}`} tone="fg-muted" onPress={newTerminal} />
+        </View>
+      )}
     </ScrollView>
   );
 }

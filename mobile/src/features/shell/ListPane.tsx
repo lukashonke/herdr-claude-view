@@ -22,6 +22,7 @@ import { useIsWide } from "@/ui";
 import { ChatScreen } from "../chat/ChatScreen";
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { clampListWidth, collapseProgress, dragListWidth, listWidthRange, releaseListWidth, stepListWidth } from "./listWidth";
+import { NewTerminalSheet } from "./NewTerminalSheet";
 import { SecondPaneProvider, useFirstTerminal } from "./pane";
 import { useListHidden, useSecondShown } from "./paneLead";
 import { usePanes } from "./paneStore";
@@ -78,6 +79,7 @@ export function ListPaneFrame({ children }: { children: ReactNode }) {
         {two && second && <SecondPane terminal={second.terminal} screen={second.screen} window={window} listWidth={width} listShown={shown} />}
       </View>
       {wide && !hidden && <ListHandle width={width} progress={progress} room={room} agentOpen={agentOpen} />}
+      <NewTerminalSheet />
     </View>
   );
 }

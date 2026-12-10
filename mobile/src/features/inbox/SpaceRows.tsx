@@ -102,15 +102,37 @@ export function spaceLabel(space: SpaceInfo, git: boolean, ...extra: (string | n
   return [space.name, tail?.where, tail?.ahead ? `${tail.ahead} ahead` : null, tail?.behind ? `${tail.behind} behind` : null, ...extra].filter(Boolean).join(", ");
 }
 
-/** A space's header in the list. A tap opens the space on the agent that most needs the person. */
-export function SpaceHeader({ space, look, label, worktree, avatars, git, onPress }: { space: SpaceInfo; look: PriorityLook; label: string; worktree: boolean; avatars: boolean; git: boolean; onPress?: (space: SpaceInfo) => void }) {
+/** A space's header in the list. A tap opens the space on the agent that most needs the person; a
+ *  long press starts a new terminal in it, when the bridge can. */
+export function SpaceHeader({
+  space,
+  look,
+  label,
+  worktree,
+  avatars,
+  git,
+  onPress,
+  onNewTerminal,
+}: {
+  space: SpaceInfo;
+  look: PriorityLook;
+  label: string;
+  worktree: boolean;
+  avatars: boolean;
+  git: boolean;
+  onPress?: (space: SpaceInfo) => void;
+  onNewTerminal?: (space: SpaceInfo) => void;
+}) {
   return (
     <Pressable
       accessibilityRole={onPress ? "button" : "header"}
       accessibilityLabel={spaceLabel(space, git, worktree && "worktree", label)}
       accessibilityHint={onPress ? "Opens the space" : undefined}
-      disabled={!onPress}
+      accessibilityActions={onNewTerminal ? [{ name: "longpress", label: "New terminal" }] : undefined}
+      onAccessibilityAction={onNewTerminal && ((e) => e.nativeEvent.actionName === "longpress" && onNewTerminal(space))}
+      disabled={!onPress && !onNewTerminal}
       onPress={onPress && (() => onPress(space))}
+      onLongPress={onNewTerminal && (() => onNewTerminal(space))}
       className="min-h-10 flex-row items-center bg-screen pb-1 pt-3 active:bg-surface-2"
       style={{ paddingLeft: SPACE_ROW.gutter + (worktree ? SPACE_ROW.worktreeIndent : 0), paddingRight: SPACE_ROW.gutter, gap: SPACE_ROW.gap }}
     >

@@ -16,7 +16,7 @@ import { haptic } from "@/lib/haptics";
 import { useNow } from "@/lib/useNow";
 import { openAgent, routes } from "@/navigation";
 import { getConnection } from "@/state/connect";
-import { useAgents, useConnectionStatus, useSidebar } from "@/state/hooks";
+import { useAgents, useConnectionStatus, useFeature, useSidebar } from "@/state/hooks";
 import { useMachines } from "@/state/machines";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
@@ -32,6 +32,7 @@ import { agentsInWorkspace, buildInbox, FILTER_LABEL, needsYou, parentsWithHelpe
 import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
 import { markRead } from "./markRead";
 import { HibernatedRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
+import { useNewTerminal } from "../shell/newTerminalStore";
 import { useSecondShown } from "../shell/paneLead";
 import { usePanes } from "../shell/paneStore";
 import { spaceEntry } from "./spaceTabs";
@@ -123,6 +124,16 @@ function InboxView() {
   );
 
   const actions = useMemo<AgentActions>(() => ({ open, markRead }), [open]);
+
+  // A new terminal from the list opens in the first pane, as an agent tapped here does.
+  const canStart = useFeature("terminals");
+  const newTerminal = useCallback(
+    (space: SpaceInfo) => {
+      haptic("select");
+      useNewTerminal.getState().open({ space, go: (t) => openAgent(t, { wide, chat: true, replace: wide && !!selectedParam }) });
+    },
+    [wide, selectedParam],
+  );
   const onPress = useCallback((a: AgentSummary) => open(a), [open]);
   // Every agent of the space counts, also those the filter, search or options hide.
   const openSpace = useCallback(
@@ -140,7 +151,19 @@ function InboxView() {
   const renderItem = useCallback(
     ({ item, index }: LegendListRenderItemProps<InboxItem>) => {
       if (item.type === "section") return <SectionHeader section={item.section} title={item.title} count={item.count} />;
-      if (item.type === "space") return <SpaceHeader space={item.space} look={item.look} label={item.label} worktree={item.worktree} avatars={options.show.avatars} git={options.show.git} onPress={openSpace} />;
+      if (item.type === "space")
+        return (
+          <SpaceHeader
+            space={item.space}
+            look={item.look}
+            label={item.label}
+            worktree={item.worktree}
+            avatars={options.show.avatars}
+            git={options.show.git}
+            onPress={openSpace}
+            onNewTerminal={canStart && item.space.known ? newTerminal : undefined}
+          />
+        );
       if (item.type === "hibernated") return <HibernatedRow count={item.count} onPress={() => setHibernatedOpen(true)} />;
       if (item.type === "helpers") {
         const fold = () => {
@@ -198,7 +221,7 @@ function InboxView() {
         </SwipeRow>
       );
     },
-    [beside, byTerminal, bySpace, inbox.items, now, onLongPress, onPress, openSpace, options, selected, toggleCollapsed],
+    [beside, byTerminal, bySpace, canStart, inbox.items, newTerminal, now, onLongPress, onPress, openSpace, options, selected, toggleCollapsed],
   );
 
   const body = (() => {
