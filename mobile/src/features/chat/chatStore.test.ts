@@ -6,7 +6,7 @@ const a3 = chatKey("mA", "t3");
 const b3 = chatKey("mB", "t3");
 
 describe("chatStore", () => {
-  beforeEach(() => chatUi.setState({ drafts: {}, pending: {}, open: {} }));
+  beforeEach(() => chatUi.setState({ drafts: {}, pictures: {}, pending: {}, open: {} }));
 
   it("keeps drafts, pending sends and open rows per computer, though terminal ids repeat", () => {
     setDraft(a3, "for A");
@@ -50,6 +50,13 @@ describe("tab switches", () => {
     expect(takeTabSwitch("b", 1200)).toBe(false);
     switchingTab("c", 1000);
     expect(takeTabSwitch("c", 3500)).toBe(false);
+  });
+
+  it("lets both chats of a pane swap resume", () => {
+    switchingTab(["a", "b"], 1000);
+    expect(takeTabSwitch("b", 1100)).toBe(true);
+    expect(takeTabSwitch("a", 1100)).toBe(true);
+    expect(takeTabSwitch("a", 1100)).toBe(false);
   });
 
   it("starts a chat opened any other way at the end", () => {

@@ -26,7 +26,9 @@ describe("deliver", () => {
       calls,
       conn: {
         clearDraft: async () => (calls.push("clear"), clear),
-        send: async (_t: string, text: string, opts?: { overDraft?: boolean }): Promise<Gate> => (calls.push(`send ${text}${opts?.overDraft ? " over" : ""}`), { ok: true, working: false }),
+        send: async (_t: string, text: string, opts?: { overDraft?: boolean; attachments?: string[] }): Promise<Gate> => (
+          calls.push(`send ${text}${opts?.overDraft ? " over" : ""}${opts?.attachments ? ` +${opts.attachments.join(",")}` : ""}`), { ok: true, working: false }
+        ),
       },
     };
   };
@@ -41,6 +43,13 @@ describe("deliver", () => {
     const f = fake({ ok: false, reason: "Esc would interrupt it" });
     expect(await deliver(f.conn, "t1", "hi", true)).toEqual({ ok: false, reason: "Esc would interrupt it" });
     expect(f.calls).toEqual(["clear"]);
+  });
+
+  it("carries the pictures, over the input box's text or not", async () => {
+    const f = fake({ ok: true });
+    await deliver(f.conn, "t1", "", false, ["a1", "a2"]);
+    await deliver(f.conn, "t1", "look", true, ["a3"]);
+    expect(f.calls).toEqual(["send  +a1,a2", "clear", "send look over +a3"]);
   });
 
   it("never clears when the person saw no text in the box", async () => {

@@ -22,11 +22,18 @@ export function sendStep(current: string | null, shown: string | null): "send" |
  * Send, clearing the input box first when the person saw text there: typed text would otherwise
  * be joined to the message. A grey suggestion survives the clear, and the send over it replaces it.
  */
-export async function deliver(connection: Pick<Connection, "send" | "clearDraft">, terminal: string, body: string, overDraft: boolean): Promise<Gate> {
-  if (!overDraft) return connection.send(terminal, body);
+export async function deliver(
+  connection: Pick<Connection, "send" | "clearDraft">,
+  terminal: string,
+  body: string,
+  overDraft: boolean,
+  attachments: readonly string[] = [],
+): Promise<Gate> {
+  const pictures = attachments.length ? { attachments: [...attachments] } : {};
+  if (!overDraft) return attachments.length ? connection.send(terminal, body, pictures) : connection.send(terminal, body);
   const c = await connection.clearDraft(terminal);
   if (!c.ok) return { ok: false, reason: c.reason };
-  return connection.send(terminal, body, { overDraft: true });
+  return connection.send(terminal, body, { overDraft: true, ...pictures });
 }
 
 /** The input box's text for the notice: whitespace runs as one space, cut to `max` characters. */
