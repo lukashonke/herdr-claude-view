@@ -22,6 +22,7 @@ import { AppBar, Banner, Icon, IconButton, Icons, Skeleton, StatusChip, Text } f
 import { ChatIcons } from "../chat/chatIcons";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { PaneLead } from "../shell/ListPane";
+import { usePane } from "../shell/pane";
 import { SpaceBar, useSpaceTabs } from "../shell/SpaceBar";
 
 const REFRESH_MS = 1000;
@@ -60,6 +61,7 @@ const DIALOG_KEYS: Key[] = [...KEYS.slice(0, 2), ...KEYS.filter((k) => /^[123yn]
  */
 export function TerminalScreen({ terminal, primary, note }: { terminal: string; primary?: boolean; note?: string | null }) {
   const connection = useConnection();
+  const pane = usePane();
   const agent = useAgent(terminal);
   const gone = useAgentGone(terminal);
   const session = useSession(terminal);
@@ -151,7 +153,8 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
         <SpaceBar terminal={terminal} space={space} right={zoomButtons} />
       ) : (
         <AppBar
-          back
+          // Opened from a chat: back to it (the first pane's stack, or the second pane's chat).
+          back={pane.closeScreen}
           lead={primary ? <PaneLead terminal={terminal} /> : undefined}
           subtitle={
             <View className="min-w-0">

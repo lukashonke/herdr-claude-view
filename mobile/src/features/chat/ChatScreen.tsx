@@ -4,7 +4,7 @@
 // card and the composer, which ride the keyboard. Renders full-screen on a phone and inside the
 // detail pane of the wide layout, so it sizes from its own layout, never the window.
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import { router, useFocusEffect, useIsFocused } from "expo-router";
+import { useFocusEffect, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -12,7 +12,6 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { AgentState } from "@/client/protocol";
-import { routes } from "@/navigation";
 import { useActive } from "@/lib/useActive";
 import { useConnection } from "@/state/connect";
 import { useAgent, useSession, useWatch } from "@/state/hooks";
@@ -21,6 +20,7 @@ import { AppBar, Banner, Button, Icon, IconButton, Icons, Skeleton, StatusChip, 
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { PaneLead } from "../shell/ListPane";
+import { usePane } from "../shell/pane";
 import { SpaceBar, useSpaceTabs } from "../shell/SpaceBar";
 import { BlockedCard } from "./BlockedCard";
 import { clearPending, prunePending, savedPlace, savePlace, takeTabSwitch, toggleRow, useOpenRows, usePending, type Place } from "./chatStore";
@@ -235,7 +235,9 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
-  const showScreen = () => router.push(routes.screen(terminal));
+  // The first pane pushes the Screen page; the second pane swaps its chat for the screen.
+  const pane = usePane();
+  const showScreen = () => pane.showScreen(terminal);
   const kb = useReanimatedKeyboardAnimation();
   const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }));
   // Never offer a dialog's options from a meta older than this watch: it may have been answered.
