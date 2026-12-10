@@ -8,7 +8,9 @@
 //                        left, which replaces a suggestion. Text the notice hasn't shown yet is
 //                        never cleared: that tap shows it instead (draft.ts).
 //   sending              spinner
-// The draft is kept per terminal while the app runs. A send shows as a "Sending"/"Queued" row
+// Pictures (photos or the camera, at most 4) sit above the field while they upload; Send waits
+// for all of them and says why, and a message may be pictures alone. Attaching follows the gate.
+// The draft, text and pictures, is kept per terminal while the app runs. A send shows as a "Sending"/"Queued" row
 // in the feed until the transcript has the message.
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, TextInput, View } from "react-native";
@@ -16,13 +18,17 @@ import { ActivityIndicator, Alert, Pressable, TextInput, View } from "react-nati
 import type { Gate } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
+import { pickFromPhotos, preparePicture, takePhoto } from "@/lib/pictureIo";
 import { useConnection } from "@/state/connect";
 import { getSession } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
 import { Button, Icon, Icons, Text } from "@/ui";
 import { BOTTOM_WIDTH } from "./layout";
-import { addPending, setDraft, updatePending, useDraft } from "./chatStore";
+import { addPending, getPictures, removePicture, restorePictures, setDraft, takePictures, updatePending, useDraft, usePictures } from "./chatStore";
+import { AttachButton, AttachSheet, PictureStrip, type PictureSourceKind } from "./ComposerPictures";
+import { attachmentIds, hasMessage, MAX_PICTURES, pictureHold, roomFor } from "./pictures";
+import { attachPictures, retryPicture } from "./uploads";
 import { useChatKey } from "./useChatKey";
 import { countUserText } from "./feed";
 import { deliver, gateDraft, quoteDraft, sendStep } from "./draft";
@@ -37,6 +43,8 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const type = useTypeScale();
   const key = useChatKey(terminal);
   const text = useDraft(key);
+  const pictures = usePictures(key);
+  const [sheet, setSheet] = useState(false);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +60,9 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const closed = gate && !gate.ok && !draft ? gate.reason : null;
   const working = !!gate?.ok && gate.working;
   const offline = !connection || !gate;
-  const canSend = !!text.trim() && !closed && !offline && !sending;
+  const hold = pictureHold(pictures);
+  const canSend = hasMessage(text, pictures) && !closed && !offline && !sending;
+  const canAttach = !closed && !offline && roomFor(pictures) > 0;
   // The text the notice shows, as of the last commit (what the person can have seen).
   const shown = useRef<string | null>(null);
   useEffect(() => {
@@ -70,32 +80,50 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     inflight.current = true;
     const body = text.trim();
     const id = `s${++sendSeq}`;
-    addPending(key, { id, text: body, state: "sending", baseline: countUserText(latest.blocks, body) });
+    const sent = takePictures(key);
+    const pending = { id, text: body, state: "sending" as const, baseline: countUserText(latest.blocks, body) };
+    addPending(key, sent.length ? { ...pending, pictures: sent.map((p) => ({ uri: p.uri })) } : pending);
     setDraft(key, "");
     setSending(true);
     setError(null);
+    const putBack = () => {
+      updatePending(key, id, null);
+      setDraft(key, body);
+      restorePictures(key, sent);
+    };
     try {
-      const g = await deliver(connection, terminal, body, step === "send-over-draft");
+      const g = await deliver(connection, terminal, body, step === "send-over-draft", attachmentIds(sent));
       if (g.ok) {
         updatePending(key, id, { state: g.working ? "queued" : "sent" });
         haptic("success");
       } else {
-        updatePending(key, id, null);
-        setDraft(key, body);
+        putBack();
         // Text appeared in the box after the tap: show it, don't report it as an error.
         if (g.draft) setRefusedOver(g.draft);
         else setError(g.reason);
         haptic("warning");
       }
     } catch (e) {
-      updatePending(key, id, null);
-      setDraft(key, body);
+      putBack();
       setError(e instanceof Error ? e.message : String(e));
       haptic("error");
     } finally {
       inflight.current = false;
       setSending(false);
     }
+  };
+
+  const pick = async (from: PictureSourceKind) => {
+    setSheet(false);
+    setError(null);
+    const r = from === "photos" ? await pickFromPhotos(roomFor(getPictures(key))) : await takePhoto();
+    if (!r.ok) {
+      if (r.reason) setError(r.reason);
+      return;
+    }
+    if (!connection) return;
+    const added = attachPictures(connection, key, terminal, r.pictures, preparePicture);
+    if (added < r.pictures.length) setError(`A message takes at most ${MAX_PICTURES} pictures`);
   };
 
   const stop = () => {
@@ -127,7 +155,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     ]);
   };
 
-  const note = error ?? closed;
+  const note = error ?? closed ?? hold;
   const lineHeight = type.body.line;
 
   return (
@@ -136,7 +164,11 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
         {!!draft && !closed && <DraftNotice terminal={terminal} draft={draft} />}
         {!!note && (
           <View className="min-h-8 flex-row items-center gap-2 px-1">
-            <Icon icon={error ? Icons.AlertCircle : Icons.Info} size={14} tone={error ? "error-text" : "fg-muted"} />
+            {!error && !closed && hold && pictures.some((p) => p.state.kind !== "failed") ? (
+              <ActivityIndicator size={12} color={colors["fg-muted"]} />
+            ) : (
+              <Icon icon={error ? Icons.AlertCircle : Icons.Info} size={14} tone={error ? "error-text" : "fg-muted"} />
+            )}
             <Text variant="label" tone={error ? "error" : "muted"} className="flex-1" numberOfLines={3}>
               {note}
             </Text>
@@ -148,34 +180,45 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
           </View>
         )}
         <View className="flex-row items-end gap-2">
-          <View className={cn("min-h-11 flex-1 flex-row items-end rounded-[22px] border border-border bg-surface-2 pl-4 pr-1", closed && "opacity-60")}>
-            <TextInput
-              value={text}
-              onChangeText={(t) => {
-                setDraft(key, t);
-                if (error) setError(null);
-              }}
-              editable={!closed && !offline}
-              multiline
-              placeholder={closed ? "Can't send right now" : offline ? "Connecting…" : working ? "Queue a message for Claude" : "Message Claude"}
-              placeholderTextColor={colors["fg-subtle"]}
-              selectionColor={colors.accent}
-              cursorColor={colors.accent}
-              accessibilityLabel="Message"
-              textAlignVertical="center"
-              maxFontSizeMultiplier={1.6}
-              style={{
-                flex: 1,
-                color: colors.fg,
-                fontFamily: fonts.regular,
-                fontSize: type.body.size,
-                lineHeight,
-                paddingTop: 10,
-                paddingBottom: 10,
-                maxHeight: lineHeight * MAX_LINES + 20,
-              }}
-            />
-            <SendButton working={working} sending={sending} enabled={canSend} onPress={send} />
+          <View className={cn("min-h-11 flex-1 rounded-[22px] border border-border bg-surface-2", closed && "opacity-60")}>
+            {pictures.length > 0 && (
+              <PictureStrip
+                pictures={pictures}
+                onRemove={(k) => removePicture(key, k)}
+                onRetry={(k) => connection && retryPicture(connection, key, terminal, k, preparePicture)}
+              />
+            )}
+            <View className="min-h-11 flex-row items-end pl-1 pr-1">
+              <AttachButton disabled={!canAttach} full={roomFor(pictures) === 0} onPress={() => setSheet(true)} />
+              <TextInput
+                value={text}
+                onChangeText={(t) => {
+                  setDraft(key, t);
+                  if (error) setError(null);
+                }}
+                editable={!closed && !offline}
+                multiline
+                placeholder={closed ? "Can't send right now" : offline ? "Connecting…" : pictures.length ? "Add a message" : working ? "Queue a message for Claude" : "Message Claude"}
+                placeholderTextColor={colors["fg-subtle"]}
+                selectionColor={colors.accent}
+                cursorColor={colors.accent}
+                accessibilityLabel="Message"
+                textAlignVertical="center"
+                maxFontSizeMultiplier={1.6}
+                style={{
+                  flex: 1,
+                  color: colors.fg,
+                  fontFamily: fonts.regular,
+                  fontSize: type.body.size,
+                  lineHeight,
+                  paddingTop: 10,
+                  paddingBottom: 10,
+                  paddingLeft: 4,
+                  maxHeight: lineHeight * MAX_LINES + 20,
+                }}
+              />
+              <SendButton working={working} sending={sending} enabled={canSend} onPress={send} />
+            </View>
           </View>
           {working && (
             <Pressable
@@ -190,6 +233,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
           )}
         </View>
       </View>
+      <AttachSheet open={sheet} onClose={() => setSheet(false)} onPick={pick} />
     </View>
   );
 }

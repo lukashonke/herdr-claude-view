@@ -6,6 +6,7 @@ import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "
 import { Pressable, View } from "react-native";
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from "react-native-reanimated";
 
+import { userPictures } from "@/client/userPictures";
 import { cn } from "@/lib/cn";
 import { withAlpha } from "@/lib/color";
 import { useColors } from "@/theme/appearance";
@@ -13,6 +14,7 @@ import { Icon, Icons, Text } from "@/ui";
 import { KIND_ICON } from "./chatIcons";
 import type { FeedEntry } from "./feed";
 import { Markdown } from "./Markdown";
+import { MessagePictures } from "./MessagePictures";
 import { FeedContext } from "./feedContext";
 import { AgentDetail, Output, ToolDetail } from "./ToolDetail";
 import { describeTool, editStats, kindOf } from "./tools";
@@ -61,6 +63,7 @@ function UserRow({ entry }: { entry: Of<"user"> }) {
   const long = b.text.length > 900 || b.text.split("\n").length > LONG_PROMPT_LINES;
   const moreId = `more:${entry.id}`;
   const all = isOpen(moreId);
+  const pictures = userPictures(b);
   return (
     <View className="items-end gap-1 pb-2 pt-5">
       {!!b.from && (
@@ -68,16 +71,14 @@ function UserRow({ entry }: { entry: Of<"user"> }) {
           From {b.from}
         </Text>
       )}
-      <View className="max-w-[88%] gap-1.5 rounded-xl bg-bubble px-3.5 py-2.5">
-        <Text selectable className="text-bubble-fg" numberOfLines={long && !all ? LONG_PROMPT_LINES : undefined}>
-          {b.text}
-        </Text>
-        {b.images > 0 && (
-          <Text variant="caption" tone="muted">
-            {b.images === 1 ? "1 image" : `${b.images} images`}
+      <MessagePictures ids={pictures.ids} pasted={pictures.pasted} />
+      {!!b.text.trim() && (
+        <View className="max-w-[88%] rounded-xl bg-bubble px-3.5 py-2.5">
+          <Text selectable className="text-bubble-fg" numberOfLines={long && !all ? LONG_PROMPT_LINES : undefined}>
+            {b.text}
           </Text>
-        )}
-      </View>
+        </View>
+      )}
       {long && (
         <Pressable accessibilityRole="button" hitSlop={8} onPress={() => toggle(moreId)} className="min-h-8 justify-center px-1">
           <Text variant="label" tone="accent" weight="medium">
@@ -112,11 +113,14 @@ function PendingRow({ entry }: { entry: Of<"pending"> }) {
   const label = s.state === "sending" ? "Sending…" : s.state === "queued" ? "Queued · Claude reads it after the current step" : "Sent";
   return (
     <View className="items-end gap-1 pb-2 pt-5">
-      <View className="max-w-[88%] rounded-xl bg-bubble px-3.5 py-2.5 opacity-70">
-        <Text className="text-bubble-fg" numberOfLines={LONG_PROMPT_LINES}>
-          {s.text}
-        </Text>
-      </View>
+      {!!s.pictures?.length && <MessagePictures local={s.pictures} dim />}
+      {!!s.text && (
+        <View className="max-w-[88%] rounded-xl bg-bubble px-3.5 py-2.5 opacity-70">
+          <Text className="text-bubble-fg" numberOfLines={LONG_PROMPT_LINES}>
+            {s.text}
+          </Text>
+        </View>
+      )}
       <View className="flex-row items-center gap-1.5 pr-1">
         {s.state === "sending" ? <Spinner size={12} /> : <Icon icon={Icons.Check} size={12} tone="fg-subtle" />}
         <Text variant="caption" tone="subtle">

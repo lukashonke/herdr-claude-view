@@ -27,6 +27,8 @@ export interface PendingSend {
   state: "sending" | "queued" | "sent";
   /** How many user blocks with this exact text the session held when it was sent. */
   baseline: number;
+  /** The pictures sent with it, as files on the phone. */
+  pictures?: readonly { uri: string }[];
 }
 
 export type FeedEntry =
