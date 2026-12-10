@@ -13,7 +13,10 @@ import type { NewTerminalBody } from "./protocol.ts";
 import { appSpaces, run } from "./sidebar.ts";
 
 const MAX_RUN = 1000;
-const NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+/** Live terminals started from the phone at once: each is a desktop tab that outlives the bridge,
+ *  so a retry loop in the app or a leaked token can't open tabs without end. */
+export const MAX_PHONE_TERMINALS = 10;
+const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 export type Checked = { ok: true; body: NewTerminalBody } | { ok: false; reason: string };
 
@@ -25,7 +28,7 @@ export function checkBody(b: unknown): Checked {
   if (typeof space !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(space)) return { ok: false, reason: "bad space id" };
   if (run !== undefined && (typeof run !== "string" || run.length > MAX_RUN || /[\x00-\x1f\x7f]/.test(run)))
     return { ok: false, reason: `run must be one line of at most ${MAX_RUN} characters` };
-  if (name !== undefined && (typeof name !== "string" || !NAME.test(name))) return { ok: false, reason: "name must be 1-32 of a-z 0-9 - _ ." };
+  if (name !== undefined && (typeof name !== "string" || !NAME.test(name))) return { ok: false, reason: "name must be 1-32 of a-z 0-9 - _" };
   return { ok: true, body: { space, ...(run?.trim() ? { run } : {}), ...(name ? { name } : {}) } };
 }
 
@@ -37,8 +40,22 @@ export interface StartDeps {
 
 export type Started = { ok: true; terminal: string } | { ok: false; status: number; reason: string };
 
-/** Starts the shell and returns its address; names its tab and types `run` afterwards, in the background. */
-export async function startTerminal(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
+let starting: Promise<unknown> = Promise.resolve();
+
+/** Starts the shell and returns its address; names its tab and types `run` afterwards, in the
+ *  background. One start at a time, so two requests can't both pass the cap. */
+export function startTerminal(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
+  const next = starting.then(() => start(body, deps));
+  starting = next.catch(() => {});
+  return next;
+}
+
+async function start(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
+  const mine = json((await hc(["ls", "--json", "--label", `${PHONE_LABEL}=1`])).out)?.terminals;
+  if (!Array.isArray(mine)) return { ok: false, status: 502, reason: "herdr isn't answering on the computer" };
+  const live = mine.filter((t: { state?: string }) => t?.state === "live").length;
+  if (live >= MAX_PHONE_TERMINALS)
+    return { ok: false, status: 429, reason: `${live} terminals started from the phone are still open; close some on the computer first (at most ${MAX_PHONE_TERMINALS})` };
   const ls = await run([...deps.herdrApp, "ls"]);
   const spaces = ls?.code === 0 ? appSpaces(json(ls.out)) : null;
   if (!spaces) return { ok: false, status: 502, reason: "The Herdr app isn't answering on the computer" };

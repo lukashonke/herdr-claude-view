@@ -245,7 +245,8 @@ export type ServerFrame =
 //      is in the next `agents` frame as a "shell" row (see AgentSummary) until it ends. With
 //      `run`: that line is typed into the shell once it is ready (the response doesn't wait).
 //      400 bad body, 404 no such open space, 409 `name` taken, 403 refused by the write
-//      allowlist, 502 herdr couldn't start it.
+//      allowlist, 429 already 10 live terminals started from the phone (close some at the
+//      computer), 502 herdr couldn't start it. Every `reason` can be shown as is.
 //
 // The app's own update (0.4.0, Android):
 // GET  /m/app                                  -> AppBuild, or 404 `{ ok: false, reason }` when
@@ -303,7 +304,7 @@ export interface NewTerminalBody {
   space: string;
   /** One line typed into the shell once it is ready, at most 1000 characters, no line breaks. */
   run?: string;
-  /** herdr name for the terminal: 1-32 of a-z 0-9 - _ . starting with a letter or digit, not
+  /** herdr name for the terminal: 1-32 of a-z 0-9 - _, starting with a letter or digit, not
    *  shaped like an address (t7), unique among live terminals. The desktop
    *  tab gets it as its name too (best effort). Without it the desktop numbers the tab. */
   name?: string;

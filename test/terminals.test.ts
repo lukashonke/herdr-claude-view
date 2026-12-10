@@ -13,7 +13,7 @@ describe("checkBody", () => {
     expect(checkBody({ space: "sp1" })).toEqual({ ok: true, body: { space: "sp1" } });
     expect(checkBody({ space: "sp1", run: "npm test", name: "hcv-test-a" })).toEqual({ ok: true, body: { space: "sp1", run: "npm test", name: "hcv-test-a" } });
     expect(checkBody({ space: "sp1", run: "   " })).toEqual({ ok: true, body: { space: "sp1" } });
-    for (const bad of [null, "sp1", {}, { space: "" }, { space: "../x" }, { space: 7 }, { space: "sp1", run: "ls\nrm -rf ~" }, { space: "sp1", run: "a\x1b[A" }, { space: "sp1", run: "x".repeat(1001) }, { space: "sp1", name: "Bad Name" }, { space: "sp1", name: "-x" }, { space: "sp1", name: "x".repeat(33) }])
+    for (const bad of [null, "sp1", {}, { space: "" }, { space: "../x" }, { space: 7 }, { space: "sp1", run: "ls\nrm -rf ~" }, { space: "sp1", run: "a\x1b[A" }, { space: "sp1", run: "x".repeat(1001) }, { space: "sp1", name: "Bad Name" }, { space: "sp1", name: "-x" }, { space: "sp1", name: "a.b" }, { space: "sp1", name: "x".repeat(33) }])
       expect(checkBody(bad).ok).toBe(false);
   });
 });
@@ -67,8 +67,11 @@ if [ "$1" = ls ]; then echo '${JSON.stringify({ spaces: [{ id: "sp1", name: "Dem
     for (let i = 0; i < 100 && !f(); i++) await Bun.sleep(20);
   };
 
+  const phoneShells = (n: number) => hc.set("ls", { terminals: Array.from({ length: n }, (_, i) => ({ address: `t${i}`, state: "live" })) });
+
   test("starts a shell with the space's labels, in its folder, with no parent", async () => {
     hc.clear();
+    phoneShells(9);
     hc.set("run", { address: "t9", state: "live" });
     hc.set("read", { text: "" }); // the shell is still loading
     expect(await m.post("/m/terminals", { space: "sp1", name: "hcv-test-sh", run: "echo secret-words" })).toEqual([200, { terminal: "t9" }]);
@@ -91,6 +94,7 @@ if [ "$1" = ls ]; then echo '${JSON.stringify({ spaces: [{ id: "sp1", name: "Dem
 
   test("refused: not allowlisted, unknown or remote space, bad body, taken name", async () => {
     hc.clear();
+    phoneShells(0);
     expect(await open.post("/m/terminals", { space: "sp1" })).toEqual([403, { ok: false, reason: expect.any(String) }]);
     expect(open.log.at(-1)).toMatch(/new terminal in space sp1: refused: not in the write allowlist$/);
     expect((await m.post("/m/terminals", { space: "sp9" }))[0]).toBe(403);
@@ -101,6 +105,14 @@ if [ "$1" = ls ]; then echo '${JSON.stringify({ spaces: [{ id: "sp1", name: "Dem
     expect(runs()).toEqual([]);
     hc.set("run", { error: { kind: "name_taken", message: "a live terminal is already named \"x\"" } });
     expect(await anywhere.post("/m/terminals", { space: "sp1", name: "x" })).toEqual([409, { ok: false, reason: "A terminal with that name is already running" }]);
+    // At most 10 open at once, counted by herdr by the phone label.
+    hc.clear();
+    phoneShells(10);
+    const [status, body] = await anywhere.post("/m/terminals", { space: "sp1" });
+    expect([status, body.reason]).toEqual([429, "10 terminals started from the phone are still open; close some on the computer first (at most 10)"]);
+    expect(hc.calls()).toEqual([["ls", "--json", "--label", "hcv.phone=1"]]);
+    hc.set("ls", {});
+    expect((await anywhere.post("/m/terminals", { space: "sp1" }))[0]).toBe(502);
     const r = await fetch(`http://${anywhere.base}/m/terminals`, { method: "POST", body: JSON.stringify({ space: "sp1" }) });
     expect(r.status).toBe(401);
     anywhere.stop();

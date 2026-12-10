@@ -246,6 +246,8 @@ no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
   normal agent (`program: "claude-code"`); like any new Claude session, `chat` turns true once the
   first message has made a transcript.
 - `run` is typed once the shell shows its prompt (about a second after the response).
+- At most 10 terminals started from the phone may be open at once: the 11th gets 429 with a reason
+  to show as is ("… close some on the computer first").
 - A dev bridge with `HERDR_CLAUDE_VIEW_WRITE_ALLOW` set refuses new terminals (403) except in
   spaces listed as `space:<id>`; name the test terminal (`hcv-test-…`) and list that name too, so
   `send` and `keys` reach it.

@@ -218,8 +218,9 @@ the machine's name.
   outlives the bridge. A `name` also names the tab (`herdr-app do tab.rename`, the only command
   the bridge sends the app). A `run` line (one line, no control characters) is typed once the
   shell shows its prompt. The terminal carries the `hcv.phone` label, which keeps it in the inbox
-  as a `shell` row while no agent runs in it. Every start is logged with its space, never the
-  `run` text.
+  as a `shell` row while no agent runs in it. At most 10 of them may be open at once (counted by
+  that label, one start at a time); more get 429 until some are closed. Every start is logged
+  with its space, never the `run` text.
 - **The app's update.** `GET /m/app` describes `mobile/dist/herdr-chat.apk` (next to the bridge's
   code; `HERDR_CLAUDE_VIEW_APP_DIR` overrides the folder) from its sidecar `herdr-chat.json`, and
   `GET /m/app/apk` serves the file. A build is offered only while the APK's size, SHA-256 and MD5
