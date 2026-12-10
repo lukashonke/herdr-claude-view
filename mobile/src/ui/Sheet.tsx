@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { BackHandler, Modal, Pressable, View, useWindowDimensions } from "react-native";
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from "react-native-gesture-handler";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 
@@ -11,6 +12,7 @@ import { Text } from "./Text";
 
 /**
  * A bottom sheet over a dimmed backdrop. Closes on backdrop tap, the back button, or a drag down.
+ * It rides above the keyboard while one of its fields is focused.
  * On wide screens it floats centered with a max width instead of spanning the screen.
  */
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
@@ -53,7 +55,10 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
     },
   });
 
-  const panel = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
+  // Above the keyboard when a field in the sheet has focus: the Modal's window doesn't resize for
+  // it. The panel's own bottom space already covers the navigation bar under the keyboard.
+  const kb = useReanimatedKeyboardAnimation();
+  const panel = useAnimatedStyle(() => ({ transform: [{ translateY: y.value - Math.max(0, -kb.height.value - insets.bottom) }] }));
   const backdrop = useAnimatedStyle(() => ({ opacity: fade.value }));
   const wide = width >= 700;
 
