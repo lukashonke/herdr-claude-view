@@ -27,6 +27,12 @@ interface Node {
   ops: Op[];
 }
 
+export interface TranscriptOptions {
+  /** The attachment id of a picture file the phone sent; null for any other file. Without it,
+   *  user blocks never carry `attachments`. */
+  attachmentOf?: (path: string) => string | null;
+}
+
 export class Transcript {
   private nodes: Node[] = [];
   private byId = new Map<string, Node>();
@@ -36,13 +42,20 @@ export class Transcript {
   firstPrompt = "";
   badLines = 0;
 
+  constructor(private o: TranscriptOptions = {}) {}
+
   get title() {
     return this.customTitle || this.aiTitle || this.firstPrompt;
   }
 
-  /** Feed complete lines; get the ops to send. `reset` means the page must drop what it has first. */
-  push(lines: string[]): { reset: boolean; ops: Op[] } {
+  /**
+   * Feed complete lines; get the ops to send. `reset` means the page must drop what it has first.
+   * `again`: blocks sent before that changed since (a prompt whose pictures became known): send
+   * them too, but don't store them again; the stored op holds the same, now updated, block.
+   */
+  push(lines: string[]): { reset: boolean; ops: Op[]; again: Op[] } {
     const added = new Set<Node>();
+    const changed = new Set<Node>();
     for (const line of lines) {
       if (!line.trim()) continue;
       let e: any;
@@ -55,6 +68,8 @@ export class Transcript {
       if (e?.type === "custom-title" && typeof e.customTitle === "string") this.customTitle = e.customTitle;
       if (e?.type === "ai-title" && typeof e.aiTitle === "string") this.aiTitle = e.aiTitle;
       if (typeof e?.uuid !== "string" || e.isSidechain || this.byId.has(e.uuid)) continue;
+      const owner = this.picturesOf(e);
+      if (owner) changed.add(owner);
       const node: Node = {
         uuid: e.uuid,
         parent: e.parentUuid ?? e.logicalParentUuid ?? null,
@@ -80,7 +95,29 @@ export class Transcript {
       this.shown.add(n.uuid);
       ops.push(...n.ops);
     }
-    return { reset, ops };
+    const again = reset ? [] : [...changed].filter((n) => !added.has(n) && this.shown.has(n.uuid)).flatMap((n) => n.ops.filter(isUser));
+    return { reset, ops, again };
+  }
+
+  /**
+   * Claude Code writes, right after a prompt with pictures pasted as file paths, a meta line that
+   * names those files ("[Image: source: <path>]"), in the prompt's order. The prompt's user block
+   * gets the phone's ones as `attachments`; the node whose block changed is returned.
+   */
+  private picturesOf(e: any): Node | null {
+    if (!this.o.attachmentOf || e.type !== "user" || !e.isMeta || !Array.isArray(e.message?.content)) return null;
+    const ids: string[] = [];
+    for (const b of e.message.content) {
+      const path = b?.type === "text" ? String(b.text ?? "").match(/^\[Image: source: (.+)\]$/)?.[1] : undefined;
+      if (path === undefined) return null;
+      const id = this.o.attachmentOf(path);
+      if (id) ids.push(id);
+    }
+    const owner = typeof e.parentUuid === "string" ? this.byId.get(e.parentUuid) : undefined;
+    const user = owner?.ops.find(isUser);
+    if (!ids.length || user?.op !== "block" || user.block.kind !== "user" || !user.block.images) return null;
+    user.block.attachments = ids.slice(0, user.block.images);
+    return owner!;
   }
 
   /**
@@ -118,6 +155,7 @@ export function entryOps(e: any): Op[] {
 }
 
 const block = (b: Block): Op => ({ op: "block", block: b });
+const isUser = (o: Op) => o.op === "block" && o.block.kind === "user";
 const notice = (id: string, text: string, tone: Tone = "info"): Op => block({ kind: "notice", id, text, tone });
 const unrecognized = (id: string, what: string) => notice(id, `Unrecognized transcript content: ${what}`, "error");
 
@@ -164,7 +202,9 @@ function userOps(e: any): Op[] {
     else if (b?.type === "image") images++;
     else ops.push(unrecognized(e.uuid, `user block "${b?.type}"`));
   }
-  if (texts.length || images) ops.push(...userTextOps(e.uuid, texts.join("\n"), images, e.timestamp));
+  // Claude Code marks where each picture was pasted with "[Image #N]"; the block counts them instead.
+  const text = images ? texts.join("\n").replace(/\[Image #\d+\] ?/g, "") : texts.join("\n");
+  if (texts.length || images) ops.push(...userTextOps(e.uuid, text, images, e.timestamp));
   return ops;
 }
 

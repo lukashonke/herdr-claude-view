@@ -43,12 +43,14 @@ interface Watcher {
 export interface FeedOptions {
   pick?: typeof pickSession;
   slice?: number;
+  /** Which picture files are the phone's attachments (see TranscriptOptions). */
+  attachmentOf?: (path: string) => string | null;
 }
 
 export class SessionFeed {
   private session: Session | null = null;
   private tail: Tail | null = null;
-  private tr = new Transcript();
+  private tr: Transcript;
   private ops: Op[] = [];
   private gen = ++generations;
   private loaded = false; // the transcript has been read at least once (it may not exist yet)
@@ -66,7 +68,11 @@ export class SessionFeed {
     private inbox: Inbox,
     private onGone: () => void,
     private o: FeedOptions = {},
-  ) {}
+  ) {
+    this.tr = this.transcript();
+  }
+
+  private transcript = () => new Transcript({ attachmentOf: this.o.attachmentOf });
 
   /** Sends the latest turns, then live changes, until the returned function is called. */
   watch(send: Send, turns = DEFAULT_TURNS): () => void {
@@ -208,13 +214,13 @@ export class SessionFeed {
     } else if (r.reset) {
       this.gen = ++generations;
       for (const w of this.watchers) this.greet(w);
-    } else if (r.ops.length) {
-      this.broadcast({ type: "ops", terminal: this.terminal, reset: false, ops: r.ops });
+    } else if (r.ops.length || r.again.length) {
+      this.broadcast({ type: "ops", terminal: this.terminal, reset: false, ops: [...r.again, ...r.ops] });
     }
   }
 
   private restart() {
-    this.tr = new Transcript();
+    this.tr = this.transcript();
     this.ops = [];
     this.gen = ++generations;
     this.loaded = false;

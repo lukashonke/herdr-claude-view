@@ -77,7 +77,7 @@ export function socket(base: string, frames: (string | object)[], until: (got: S
 
 /**
  * A fake `hc` first on PATH. A command prints the JSON in `<dir>/<cmd>.<terminal>.json`, else
- * `<dir>/<cmd>.json`, else `{}`; every call's argv is recorded. Returns helpers and a restore.
+ * `<dir>/<cmd>.json`, else `{}`; every call's argv is recorded (arguments may hold line breaks). Returns helpers and a restore.
  */
 export function fakeHc() {
   const dir = tmp();
@@ -87,7 +87,7 @@ export function fakeHc() {
     bin,
     `#!/bin/sh
 for a in "$@"; do printf '%s\\037' "$a"; done >> ${JSON.stringify(join(dir, "calls"))}
-echo >> ${JSON.stringify(join(dir, "calls"))}
+printf '\\036' >> ${JSON.stringify(join(dir, "calls"))}
 cmd="$1"; t=""
 for a in "$@"; do if [ "$prev" = "--" ]; then t="$a"; fi; prev="$a"; done
 if [ -f ${JSON.stringify(dir)}/"$cmd.$t.json" ]; then cat ${JSON.stringify(dir)}/"$cmd.$t.json"; exit 0; fi
@@ -102,7 +102,7 @@ echo '{}'
     set: (name: string, value: unknown) => writeFileSync(join(dir, `${name}.json`), JSON.stringify(value)),
     calls: (): string[][] => {
       try {
-        return readFileSync(join(dir, "calls"), "utf8").split("\n").filter(Boolean).map((l) => l.split("\x1f").slice(0, -1));
+        return readFileSync(join(dir, "calls"), "utf8").split("\x1e").filter(Boolean).map((l) => l.split("\x1f").slice(0, -1));
       } catch {
         return [];
       }

@@ -5,12 +5,13 @@
 
 import type { ServerWebSocket } from "bun";
 import { hostname } from "os";
+import { Attachments, MAX_ATTACHMENT, MAX_ATTACHMENTS_PER_SEND, pasteText, readCapped } from "./attachments.ts";
 import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hcError, hcOn, isLocal, json } from "./hc.ts";
 import { clearDraft, MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
-import type { ActionResult, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
+import type { ActionResult, Attachment, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 import { safely } from "./safe.ts";
 import { SidebarSource } from "./sidebar.ts";
@@ -66,6 +67,8 @@ export class Mobile {
   readonly inbox: Inbox;
   private sidebar: Pick<SidebarSource, "subscribe">;
   private sessions: Sessions;
+  readonly attachments: Attachments;
+  private sweeper: ReturnType<typeof setInterval>;
   private stateDir: string;
   private allow: string[];
   private log: (line: string) => void;
@@ -84,7 +87,11 @@ export class Mobile {
     this.allow = o.writeAllow ?? parseAllow();
     this.inbox = o.inbox ?? new Inbox();
     this.sidebar = o.sidebar ?? new SidebarSource(this.inbox);
-    this.sessions = new Sessions(this.inbox);
+    this.attachments = new Attachments(this.stateDir);
+    this.sessions = new Sessions(this.inbox, { attachmentOf: (path) => this.attachments.idOf(path) });
+    this.attachments.sweep();
+    this.sweeper = setInterval(safely("attachments", () => this.attachments.sweep()), 3600_000);
+    this.sweeper.unref?.();
     this.log = o.log ?? ((l) => console.log(l));
     this.authWait = o.authWait ?? AUTH_WAIT;
     this.rotationCheck = o.rotationCheck ?? 5000;
@@ -115,8 +122,10 @@ export class Mobile {
           return fail(500, "internal error");
         }
       };
-    // `anyLive`: also terminals without a coding agent (a shell in the Screen view).
-    const write = (action: string, h: (t: HerdrTerminal, req: Bun.BunRequest<any>) => Promise<Response>, anyLive = false) =>
+    // `anyLive`: also terminals without a coding agent (a shell in the Screen view). A handler can
+    // add a note to the log line (a size, a count; never content).
+    type Handled = Response | [Response, string];
+    const write = (action: string, h: (t: HerdrTerminal, req: Bun.BunRequest<any>) => Promise<Handled>, anyLive = false) =>
       guard(async (req) => {
         const id = req.params.id as string;
         const t = anyLive ? await this.live(id) : await this.agent(id);
@@ -125,8 +134,9 @@ export class Mobile {
           this.logWrite(id, action, `refused: ${refused}`);
           return fail(t ? 403 : 404, refused);
         }
-        const res = await h(t!, req);
-        this.logWrite(t!.address, action, res.ok ? "ok" : `refused (${res.status})`);
+        const out = await h(t!, req);
+        const [res, note] = Array.isArray(out) ? out : [out, ""];
+        this.logWrite(t!.address, note ? `${action} (${note})` : action, res.ok ? "ok" : `refused (${res.status})`);
         return res;
       });
 
@@ -162,14 +172,52 @@ export class Mobile {
       },
       "/m/t/:id/send": {
         POST: write("send", async (t, req) => {
-          const body = (await req.json().catch(() => null)) as { text?: unknown; overDraft?: unknown } | null;
+          const body = (await req.json().catch(() => null)) as { text?: unknown; overDraft?: unknown; attachments?: unknown } | null;
           const text = body?.text;
-          if (typeof text !== "string" || !text.trim()) return fail(400, "empty message");
+          const ids = body?.attachments ?? [];
+          if (!Array.isArray(ids) || ids.length > MAX_ATTACHMENTS_PER_SEND || !ids.every((x) => typeof x === "string"))
+            return fail(400, `attachments must be at most ${MAX_ATTACHMENTS_PER_SEND} ids`);
+          if (typeof text !== "string" || (!text.trim() && !ids.length)) return fail(400, "empty message");
           if (text.length > MAX_MESSAGE) return fail(413, `longer than ${MAX_MESSAGE} characters`);
-          // Claude Code: its input box is read first (src/input.ts). Anything else: herdr's guards only.
-          const g = t.status?.app === "claude-code" ? await sendMessage(t.address, text, body?.overDraft === true) : await sendPlain(t, text);
-          return Response.json(g, { status: g.ok ? 200 : 409 });
+          const claude = t.status?.app === "claude-code";
+          if (!ids.length) {
+            // Claude Code: its input box is read first (src/input.ts). Anything else: herdr's guards only.
+            const g = claude ? await sendMessage(t.address, text, body?.overDraft === true) : await sendPlain(t, text);
+            return Response.json(g, { status: g.ok ? 200 : 409 });
+          }
+          if (!claude) return fail(409, "Only Claude Code can take pictures");
+          const paths: string[] = [];
+          for (const id of ids as string[]) {
+            const found = this.attachments.find(id);
+            if (!found) return fail(404, "A picture is no longer on the computer; attach it again");
+            paths.push(found.path);
+          }
+          // Claude Code splits the pasted line at spaces.
+          if (paths.some((p) => /\s/.test(p))) return fail(500, "The bridge's state folder has a space in its path, so pictures can't be pasted");
+          const g = await sendMessage(t.address, pasteText(paths, text), body?.overDraft === true);
+          return [Response.json(g, { status: g.ok ? 200 : 409 }), `${ids.length} picture${ids.length > 1 ? "s" : ""}`];
         }, true),
+      },
+      "/m/t/:id/attach": {
+        POST: write("attach", async (t, req) => {
+          if (t.status?.app !== "claude-code") return fail(409, "Only Claude Code can take pictures");
+          const bytes = await readCapped(req, MAX_ATTACHMENT);
+          if (!bytes) return fail(413, `A picture can be at most ${MAX_ATTACHMENT / 1024 / 1024} MB`);
+          if (!bytes.length) return fail(400, "No picture in the request");
+          const saved = this.attachments.save(bytes);
+          if (!saved.ok) return [fail(saved.status, saved.reason), `${bytes.length} bytes`];
+          const { id, type } = saved;
+          return [Response.json({ id, bytes: saved.bytes, type } satisfies Attachment), `${saved.bytes} bytes ${type}`];
+        }),
+      },
+      "/m/attachments/:aid": {
+        GET: guard((req) => {
+          const found = this.attachments.find(String(req.params.aid));
+          if (!found) return fail(404, "No such picture on this computer (pictures are kept 7 days)");
+          return new Response(Bun.file(found.path), {
+            headers: { "Content-Type": found.type, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+          });
+        }),
       },
       "/m/t/:id/clear-draft": {
         POST: write("clear-draft", async (t) => {
