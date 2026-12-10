@@ -12,7 +12,7 @@ import { useAgent } from "@/state/hooks";
 import { Banner, Button, Icon, Icons, ListRow, Sheet, StatusChip, Text } from "@/ui";
 import { openBeside, useCanOpenBeside, useFirstTerminal } from "../shell/pane";
 import { usePanes } from "../shell/paneStore";
-import { placeLine } from "./model";
+import { isShell, placeLine } from "./model";
 
 export interface AgentActions {
   open(agent: AgentSummary, view: "chat" | "screen"): void;
@@ -78,7 +78,7 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
               {a.title}
             </Text>
             <View className="flex-row items-center gap-2">
-              <StatusChip state={a.state} size="sm" />
+              <StatusChip state={a.state} size="sm" label={isShell(a) ? "No agent" : undefined} />
               {!!placeLine(a) && (
                 <Text variant="label" tone="muted" numberOfLines={1} className="shrink">
                   {placeLine(a)}
