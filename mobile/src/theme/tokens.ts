@@ -51,6 +51,8 @@ export interface Palette {
   blocked: string;
   "blocked-soft": string;
   "blocked-text": string;
+  /** Text on a solid `blocked` fill (the hidden list's count badge). */
+  "blocked-fg": string;
   error: string;
   "error-soft": string;
   "error-text": string;
@@ -119,6 +121,7 @@ const light: Palette = {
   blocked: "#D97706",
   "blocked-soft": "#FCF1E1",
   "blocked-text": "#9A4508",
+  "blocked-fg": "#1B1B20",
   error: "#DC2626",
   "error-soft": "#FCEBEB",
   "error-text": "#B91C1C",
@@ -181,6 +184,7 @@ const dark: Palette = {
   blocked: "#FBBF24",
   "blocked-soft": "#2A2010",
   "blocked-text": "#FCD27A",
+  "blocked-fg": "#0B0B0D",
   error: "#F87171",
   "error-soft": "#2C1515",
   "error-text": "#F9A3A3",

@@ -48,6 +48,7 @@ describe("contrast", () => {
     ["working-text", "working-soft", 4.5],
     ["done-text", "done-soft", 4.5],
     ["blocked-text", "blocked-soft", 4.5],
+    ["blocked-fg", "blocked", 4.5],
     ["error-text", "error-soft", 4.5],
     ["idle-text", "idle-soft", 4.5],
     ["bubble-fg", "bubble", 7],

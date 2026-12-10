@@ -13,6 +13,8 @@ export interface AppBarProps {
   subtitle?: ReactNode;
   /** Show a back button. `true` goes back in the stack; a function replaces that. */
   back?: boolean | (() => void);
+  /** An icon button in the back button's place (the wide layout's list toggle). Wins over `back`. */
+  lead?: ReactNode;
   /** Icon buttons on the right. */
   right?: ReactNode;
   /** A hairline under the bar (set when content scrolls under it). */
@@ -22,12 +24,13 @@ export interface AppBarProps {
 }
 
 /** The top bar: 56 dp under the status bar. Title left-aligned, actions right. */
-export function AppBar({ title, subtitle, back, right, elevated, topInset = true }: AppBarProps) {
+export function AppBar({ title, subtitle, back, lead, right, elevated, topInset = true }: AppBarProps) {
   const insets = useSafeAreaInsets();
   return (
     <View style={{ paddingTop: topInset ? insets.top : 0 }} className={cn("bg-screen", elevated ? "border-b border-border" : "border-b border-transparent")}>
-      <View className={cn("h-14 flex-row items-center gap-1", back ? "pl-1" : "pl-4", right ? "pr-1" : "pr-4")}>
-        {back && (
+      <View className={cn("h-14 flex-row items-center gap-1", back || lead ? "pl-1" : "pl-4", right ? "pr-1" : "pr-4")}>
+        {lead}
+        {!lead && back && (
           <IconButton
             icon={Icons.ChevronLeft}
             size={24}

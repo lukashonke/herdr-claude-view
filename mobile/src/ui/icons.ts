@@ -17,6 +17,7 @@ import CircleStop from "lucide-react-native/icons/circle-stop";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import CodeXml from "lucide-react-native/icons/code-xml";
 import Copy from "lucide-react-native/icons/copy";
+import CornerDownRight from "lucide-react-native/icons/corner-down-right";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import FlaskConical from "lucide-react-native/icons/flask-conical";
@@ -26,6 +27,7 @@ import Inbox from "lucide-react-native/icons/inbox";
 import Info from "lucide-react-native/icons/info";
 import Laptop from "lucide-react-native/icons/laptop";
 import Loader from "lucide-react-native/icons/loader-circle";
+import PanelLeft from "lucide-react-native/icons/panel-left";
 import Mail from "lucide-react-native/icons/mail";
 import MailOpen from "lucide-react-native/icons/mail-open";
 import MessageSquare from "lucide-react-native/icons/message-square";
@@ -66,6 +68,7 @@ export const Icons = {
   ClipboardPaste,
   CodeXml,
   Copy,
+  CornerDownRight,
   Ellipsis,
   EyeOff,
   FlaskConical,
@@ -79,6 +82,7 @@ export const Icons = {
   MailOpen,
   MessageSquare,
   Monitor,
+  PanelLeft,
   Pin,
   Plus,
   QrCode,

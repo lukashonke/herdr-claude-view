@@ -14,6 +14,7 @@ export type TextTone =
   | "working"
   | "done"
   | "blocked"
+  | "on-blocked"
   | "error"
   | "idle";
 
@@ -41,6 +42,7 @@ const TONE: Record<TextTone, string> = {
   working: "text-working-text",
   done: "text-done-text",
   blocked: "text-blocked-text",
+  "on-blocked": "text-blocked-fg",
   error: "text-error-text",
   idle: "text-idle-text",
 };

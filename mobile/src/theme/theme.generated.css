@@ -55,6 +55,7 @@
       --color-blocked: #D97706;
       --color-blocked-soft: #FCF1E1;
       --color-blocked-text: #9A4508;
+      --color-blocked-fg: #1B1B20;
       --color-error: #DC2626;
       --color-error-soft: #FCEBEB;
       --color-error-text: #B91C1C;
@@ -109,6 +110,7 @@
       --color-blocked: #FBBF24;
       --color-blocked-soft: #2A2010;
       --color-blocked-text: #FCD27A;
+      --color-blocked-fg: #0B0B0D;
       --color-error: #F87171;
       --color-error-soft: #2C1515;
       --color-error-text: #F9A3A3;
