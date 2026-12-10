@@ -198,15 +198,22 @@ the space on top: avatar, name, branch, and a tab per agent of the space (`space
 fixed order (pinned, then the bridge's order, helpers after their parent) so they never jump
 when states change, and they ignore the list's search, chips and options. A tab switches the
 agent in place (`router.setParams`): no animation, nothing pushed, so Back returns to the list.
-Each chat keeps its draft and where you were reading (`savePlace` in `chatStore.ts`). Agents in
-no known space keep the plain header.
+If that agent's page is already lower in the stack (a notification opened another page on top),
+the tab goes back to it instead (`pagesAbove` in `src/features/shell/stack.ts`), so one agent
+never has two pages. Each chat keeps its draft, and a chat reached by a tab resumes where you
+were reading (`savePlace` and `switchingTab` in `chatStore.ts`); opened from the list, a
+notification or a link it starts at the end. An agent without a chat gets the same page on every
+path: a link to its screen (`/t/x/screen`) redirects to it. Agents in no known space keep the
+plain header.
 
 ## The wide layout
 
 On 700 dp and wider (an unfolded Fold) the list sits left of the open agent
 (`src/features/shell/ListPane.tsx`, pure rules in `listWidth.ts`):
 
-- **Resize**: drag the line between the panes. The list is 280 dp at least and leaves the agent
+- **Resize**: drag the line between the panes. A drag starts on the line or up to 22 dp into
+  the agent's side, never on the list's side, so a row's swipe that starts at its right edge
+  stays a swipe. The list is 280 dp at least and leaves the agent
   360 dp; a saved width is clamped to the window, so folding or rotating never breaks the
   layout. A double tap restores the default 380 dp. Letting go under 200 dp hides the list.
   TalkBack can adjust it too ("List width", with Wider, Narrower, Restore and Hide actions).
