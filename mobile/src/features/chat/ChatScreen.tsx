@@ -23,7 +23,7 @@ import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { PaneLead } from "../shell/ListPane";
 import { SpaceBar, useSpaceTabs } from "../shell/SpaceBar";
 import { BlockedCard } from "./BlockedCard";
-import { clearPending, prunePending, savedPlace, savePlace, toggleRow, useOpenRows, usePending, type Place } from "./chatStore";
+import { clearPending, prunePending, savedPlace, savePlace, takeTabSwitch, toggleRow, useOpenRows, usePending, type Place } from "./chatStore";
 import { useChatKey } from "./useChatKey";
 import { Composer } from "./Composer";
 import { feed, unmatchedSends, type FeedEntry } from "./feed";
@@ -200,13 +200,14 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   };
   const ready = session.loaded && width > 0;
 
-  // Back in a chat left earlier (a space's tabs switch chats in place): at the reader's old place.
-  // Leaving it saves the place; at the end there is none and the chat opens at the end as always.
+  // Back in a chat left earlier through a space's tab: at the reader's old place. Leaving it saves
+  // the place; at the end there is none. Opened any other way, a chat starts at the end.
+  const [viaTab] = useState(() => takeTabSwitch(terminal));
   const resumed = useRef(false);
   useEffect(() => {
     if (!ready || resumed.current) return;
     resumed.current = true;
-    const saved = savedPlace(key);
+    const saved = viaTab ? savedPlace(key) : null;
     if (!saved) return;
     place.current = saved;
     restore.current = { ...saved, until: Date.now() + RESTORE_MS };

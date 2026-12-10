@@ -87,6 +87,23 @@ export function savedPlace(key: ChatKey): Place | null {
   return places.get(key) ?? null;
 }
 
+/** How long a tab's pick waits for its chat to open; later, the pick no longer counts. */
+const TAB_SWITCH_MS = 2000;
+let tabSwitch: { terminal: string; at: number } | null = null;
+
+/** A space's tab is switching to `terminal`: its chat resumes at the reader's place. Any other
+ *  way into a chat (the list, a notification, a link) starts at the end. */
+export function switchingTab(terminal: string, now = Date.now()) {
+  tabSwitch = { terminal, at: now };
+}
+
+/** Whether `terminal`'s chat is opening from a tab. Answers once. */
+export function takeTabSwitch(terminal: string, now = Date.now()): boolean {
+  const hit = tabSwitch !== null && tabSwitch.terminal === terminal && now - tabSwitch.at < TAB_SWITCH_MS;
+  if (hit) tabSwitch = null;
+  return hit;
+}
+
 /** Forget everything kept for one computer (it was removed). */
 export function forgetComputer(computer: string) {
   const prefix = `${computer}:`;

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { addPending, chatKey, chatUi, clearPending, forgetComputer, setDraft, toggleRow, updatePending } from "./chatStore";
+import { addPending, chatKey, chatUi, clearPending, forgetComputer, setDraft, switchingTab, takeTabSwitch, toggleRow, updatePending } from "./chatStore";
 
 const a3 = chatKey("mA", "t3");
 const b3 = chatKey("mB", "t3");
@@ -39,5 +39,20 @@ describe("chatStore", () => {
     const s = chatUi.getState();
     expect(s.drafts[a3]).toBeUndefined();
     expect(s.pending[b3]).toHaveLength(1);
+  });
+});
+
+describe("tab switches", () => {
+  it("lets only the chat a tab switched to resume its place, once, and only right after the pick", () => {
+    switchingTab("b", 1000);
+    expect(takeTabSwitch("a", 1100)).toBe(false);
+    expect(takeTabSwitch("b", 1100)).toBe(true);
+    expect(takeTabSwitch("b", 1200)).toBe(false);
+    switchingTab("c", 1000);
+    expect(takeTabSwitch("c", 3500)).toBe(false);
+  });
+
+  it("starts a chat opened any other way at the end", () => {
+    expect(takeTabSwitch("never-picked")).toBe(false);
   });
 });
