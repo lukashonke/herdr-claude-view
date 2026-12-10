@@ -41,6 +41,9 @@ export const infoOf = (t: HerdrTerminal): TerminalInfo => ({
   agent: t.status?.app,
 });
 
+/** The label on terminals started from the phone (src/terminals.ts): listed while they live. */
+export const PHONE_LABEL = "hcv.phone";
+
 const STATES = new Set(["idle", "working", "done", "blocked", "error"]);
 const KINDS = new Set(["permission", "question", "auth"]);
 
@@ -62,16 +65,18 @@ export function whereOf(t: HerdrTerminal): { space: string | null; tab: string |
 
 /** `spaceId`: the app's own answer (`herdr-app ls`) when known, else Herdr's `herdr.space` label. */
 export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek | null, spaceId?: string): AgentSummary {
-  const program = t.status?.app ?? "";
+  // A terminal started from the phone, running no agent (yet): a plain shell row.
+  const shell = !t.status?.app && !!t.labels?.[PHONE_LABEL];
+  const program = shell ? "shell" : (t.status?.app ?? "");
   const { space, tab } = whereOf(t);
   const cwd = t.foreground?.cwd ?? t.cwd ?? null;
-  const st = t.status?.state ?? "";
+  const st = shell ? "idle" : (t.status?.state ?? "");
   const kind = t.status?.kind ?? null;
   return {
     terminal: t.address,
     program,
     chat: program === "claude-code" && !!session && !!peek,
-    title: peek?.title || t.labels?.["session.name"] || tab || (cwd ? basename(cwd) : "") || t.name || t.address,
+    title: (shell && t.name) || peek?.title || t.labels?.["session.name"] || tab || (cwd ? basename(cwd) : "") || t.name || t.address,
     space,
     spaceId: spaceId ?? t.labels?.["herdr.space"] ?? null,
     tab,
@@ -263,9 +268,9 @@ export class Inbox {
   agents(): AgentSummary[] {
     const out: AgentSummary[] = [];
     for (const t of this.terminals.values()) {
-      if (t.state !== "live" || !t.status?.app || !isLocal(t.address)) continue;
+      if (t.state !== "live" || !(t.status?.app || t.labels?.[PHONE_LABEL]) || !isLocal(t.address)) continue;
       let session: Session | null = null;
-      if (t.status.app === "claude-code") {
+      if (t.status?.app === "claude-code") {
         session = pickSession(t.address, infoOf(t), this.sessions.get(t.address) ?? null);
         this.sessions.set(t.address, session);
       }

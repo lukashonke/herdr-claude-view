@@ -287,7 +287,8 @@ export interface NewTerminalBody {
   space: string;
   /** One line typed into the shell once it is ready, at most 1000 characters, no line breaks. */
   run?: string;
-  /** herdr name for the terminal, 1-32 of a-z 0-9 - _, unique among live terminals. The desktop
+  /** herdr name for the terminal: 1-32 of a-z 0-9 - _ . starting with a letter or digit, not
+   *  shaped like an address (t7), unique among live terminals. The desktop
    *  tab gets it as its name too (best effort). Without it the desktop numbers the tab. */
   name?: string;
 }

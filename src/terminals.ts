@@ -1,0 +1,89 @@
+// New terminals from the phone: a plain shell in a new tab of a Herdr space. herdr-core starts it
+// with the space's and a new tab's labels, and the Herdr app adopts an unknown tab id as a new tab
+// in that space, without switching what the desktop shows (the same as ~/.local/bin/hc-tab).
+// It has no parent, so it outlives the bridge. The `hcv.phone` label keeps it in the inbox while
+// it runs no agent.
+
+import { randomBytes } from "crypto";
+import { existsSync, statSync } from "fs";
+import { homedir } from "os";
+import { PHONE_LABEL } from "./agents.ts";
+import { hc, hcOn, json, type HcResult } from "./hc.ts";
+import type { NewTerminalBody } from "./protocol.ts";
+import { appSpaces, run } from "./sidebar.ts";
+
+const MAX_RUN = 1000;
+const NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+
+export type Checked = { ok: true; body: NewTerminalBody } | { ok: false; reason: string };
+
+/** The request body, checked. */
+export function checkBody(b: unknown): Checked {
+  const o = b as Record<string, unknown> | null;
+  if (!o || typeof o !== "object") return { ok: false, reason: "expected { space, run?, name? }" };
+  const { space, run, name } = o;
+  if (typeof space !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(space)) return { ok: false, reason: "bad space id" };
+  if (run !== undefined && (typeof run !== "string" || run.length > MAX_RUN || /[\x00-\x1f\x7f]/.test(run)))
+    return { ok: false, reason: `run must be one line of at most ${MAX_RUN} characters` };
+  if (name !== undefined && (typeof name !== "string" || !NAME.test(name))) return { ok: false, reason: "name must be 1-32 of a-z 0-9 - _ ." };
+  return { ok: true, body: { space, ...(run?.trim() ? { run } : {}), ...(name ? { name } : {}) } };
+}
+
+export interface StartDeps {
+  /** The Herdr app's CLI. */
+  herdrApp: string[];
+  log: (line: string) => void;
+}
+
+export type Started = { ok: true; terminal: string } | { ok: false; status: number; reason: string };
+
+/** Starts the shell and returns its address; names its tab and types `run` afterwards, in the background. */
+export async function startTerminal(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
+  const ls = await run([...deps.herdrApp, "ls"]);
+  const spaces = ls?.code === 0 ? appSpaces(json(ls.out)) : null;
+  if (!spaces) return { ok: false, status: 502, reason: "The Herdr app isn't answering on the computer" };
+  const space = spaces.find((s) => s.id === body.space);
+  if (!space) return { ok: false, status: 404, reason: "No such open space on the computer" };
+  const folder = space.folder && isDir(space.folder) ? space.folder : homedir();
+  const tab = `tb-phone-${randomBytes(8).toString("hex")}`;
+  const args = ["run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", folder];
+  for (const label of [`herdr.space=${space.id}`, `herdr.tab=${tab}`, `${PHONE_LABEL}=1`]) args.push("--label", label);
+  if (body.name) args.push("--name", body.name);
+  const r = await hc(args, 15_000);
+  const address = json(r.out)?.address;
+  if (r.code !== 0 || typeof address !== "string") return refusal(r);
+  if (body.name) void nameTab(tab, body.name, deps);
+  if (body.run) void typeRun(address, body.run, deps);
+  return { ok: true, terminal: address };
+}
+
+function refusal(r: HcResult): Started {
+  const e = (json(r.err) ?? json(r.out))?.error;
+  if (e?.kind === "name_taken") return { ok: false, status: 409, reason: "A terminal with that name is already running" };
+  if (e?.kind === "invalid_params") return { ok: false, status: 400, reason: String(e.message ?? "herdr refused the name") };
+  return { ok: false, status: 502, reason: e?.message ? `herdr couldn't start it: ${e.message}` : "herdr couldn't start it" };
+}
+
+const isDir = (p: string) => {
+  try {
+    return existsSync(p) && statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+/** The app adopts the tab a moment after the terminal starts; until then a rename fails. */
+async function nameTab(tab: string, name: string, deps: StartDeps) {
+  for (let i = 0; i < 20; i++) {
+    const r = await run([...deps.herdrApp, "do", "tab.rename", "--id", tab, "--name", name]);
+    if (r?.code === 0) return;
+    await Bun.sleep(250);
+  }
+  deps.log(`${new Date().toISOString()} new terminal: couldn't name tab ${tab}`);
+}
+
+/** hc send waits for the shell to be quiet (its prompt drawn) before it types. */
+async function typeRun(address: string, line: string, deps: StartDeps) {
+  const r = await hcOn("send", address, [line], 30_000);
+  deps.log(`${new Date().toISOString()} write ${address} run: ${r.code === 0 ? "ok" : `failed (${r.code})`}`);
+}

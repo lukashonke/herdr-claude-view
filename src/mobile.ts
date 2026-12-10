@@ -11,10 +11,11 @@ import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hcError, hcOn, isLocal, json } from "./hc.ts";
 import { clearDraft, MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
-import type { ActionResult, Attachment, ClientFrame, Health, KeyName, Screen, ServerFrame } from "./protocol.ts";
+import type { ActionResult, Attachment, ClientFrame, Health, KeyName, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 import { safely } from "./safe.ts";
 import { SidebarSource } from "./sidebar.ts";
+import { checkBody, startTerminal } from "./terminals.ts";
 import { blockedState, Sessions } from "./session.ts";
 
 export const PROTOCOL = 1 as const;
@@ -47,8 +48,11 @@ export interface MobileOptions {
   stateDir?: string;
   /** Accepted Host header values (see hostsFor). Set later with listenOn() when not known yet. */
   hosts?: Set<string>;
-  /** Terminal addresses or names that may be written to; empty: any agent terminal. */
+  /** Terminal addresses or names that may be written to, and `space:<id>` for the spaces new
+   *  terminals may be started in; empty: any agent terminal, any space. */
   writeAllow?: string[];
+  /** The Herdr app's CLI (new terminals: its spaces, naming a tab). */
+  herdrApp?: string[];
   inbox?: Inbox;
   /** The desktop sidebar's arrangement; default: read from the Herdr app on this machine. */
   sidebar?: Pick<SidebarSource, "subscribe">;
@@ -71,6 +75,7 @@ export class Mobile {
   private sweeper: ReturnType<typeof setInterval>;
   private stateDir: string;
   private allow: string[];
+  private herdrApp: string[];
   private log: (line: string) => void;
   private sockets = new Set<Socket>();
   private pending = new Set<Socket>(); // in the order they opened
@@ -85,6 +90,7 @@ export class Mobile {
     this.stateDir = o.stateDir ?? STATE_DIR;
     this.hosts = o.hosts ?? new Set();
     this.allow = o.writeAllow ?? parseAllow();
+    this.herdrApp = o.herdrApp ?? ["herdr-app"];
     this.inbox = o.inbox ?? new Inbox();
     this.sidebar = o.sidebar ?? new SidebarSource(this.inbox);
     this.attachments = new Attachments(this.stateDir);
@@ -208,6 +214,21 @@ export class Mobile {
           if (!saved.ok) return [fail(saved.status, saved.reason), `${bytes.length} bytes`];
           const { id, type } = saved;
           return [Response.json({ id, bytes: saved.bytes, type } satisfies Attachment), `${saved.bytes} bytes ${type}`];
+        }),
+      },
+      "/m/terminals": {
+        POST: guard(async (req) => {
+          const checked = checkBody(await req.json().catch(() => null));
+          if (!checked.ok) return fail(400, checked.reason);
+          const { space, run, name } = checked.body;
+          const what = `new terminal in space ${space}${name ? ` named ${name}` : ""}${run ? " with a line to run" : ""}`;
+          if (this.allow.length && !this.allow.includes(`space:${space}`)) {
+            this.logWrite("-", what, "refused: not in the write allowlist");
+            return fail(403, "starting terminals in this space is not allowed here");
+          }
+          const r = await startTerminal(checked.body, { herdrApp: this.herdrApp, log: this.log });
+          this.logWrite(r.ok ? r.terminal : "-", what, r.ok ? "ok" : `refused (${r.status}): ${r.reason}`);
+          return r.ok ? Response.json({ terminal: r.terminal } satisfies NewTerminal) : fail(r.status, r.reason);
         }),
       },
       "/m/attachments/:aid": {
