@@ -161,6 +161,12 @@ function keyOf(active: Active): string | null {
   return active.kind === "demo" ? "demo" : `machine:${active.id}`;
 }
 
+/** Online to a bridge that serves GET /m/app (its hello lists "app"). An older bridge is never
+ *  asked, so the row stays hidden; a plain 404 still reads as unsupported if one slips through. */
+function offersApp(s: ReturnType<typeof connectionStore.getState>): boolean {
+  return s.status.kind === "online" && s.features.includes("app");
+}
+
 async function follow(active: Active): Promise<void> {
   const key = keyOf(active);
   if (key === currentKey) return;
@@ -193,7 +199,7 @@ async function follow(active: Active): Promise<void> {
       if (currentKey === key) useUpdate.setState({ state });
     },
   });
-  if (connectionStore.getState().status.kind === "online") void current.check("connect");
+  if (offersApp(connectionStore.getState())) void current.check("connect");
 }
 
 /** Remove what an earlier run downloaded: after a successful update it is the old build's file. */
@@ -215,10 +221,10 @@ export function useUpdateLifecycle() {
       if (s.active !== prev.active || s.machines !== prev.machines) void follow(s.active);
     });
     const unsubStatus = connectionStore.subscribe((s, prev) => {
-      if (s.status.kind === "online" && prev.status.kind !== "online") void current?.check("connect");
+      if (offersApp(s) && !offersApp(prev)) void current?.check("connect");
     });
     const app = AppState.addEventListener("change", (state) => {
-      if (state === "active" && connectionStore.getState().status.kind === "online") void current?.check("foreground");
+      if (state === "active" && offersApp(connectionStore.getState())) void current?.check("foreground");
     });
     return () => {
       unsubMachines();
