@@ -88,6 +88,9 @@ something from text, such as a row height, use `useTypeScale()` and never a hard
 6. Icons are lucide, imported one file each through `src/ui/icons.ts`. Add new ones there.
    Size 20 in rows and bars, 16 inline.
 7. Copy is plain and short and names the real thing: "Pair a computer", not "Add endpoint".
+8. The list stays quiet: color already says the state and the priority, so no labels or counts
+   repeat it. A space header is avatar, name and git only (the agent count is spoken, not
+   shown), and the All / Needs you / Unread chips are off unless List options turns them on.
 
 ## The agent header
 

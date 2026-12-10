@@ -112,8 +112,8 @@ Screens
 1. **Pair** (first run, and Settings → Machines): scan the QR, or paste the link. Stores URL +
    token per machine in secure storage. Shows connection state and errors plainly.
 2. **Inbox**: by default grouped by space, like the desktop sidebar (`sidebar` frame): a header
-   per space with its colored letter avatar, name, `repo · branch` and ahead/behind, and the agent
-   count (priority shows only as the tint); two-line agent rows under it (state dot, title,
+   per space with its colored letter avatar, name, `repo · branch` and ahead/behind (no count
+   or priority label; priority shows only as the tint); two-line agent rows under it (state dot, title,
    status or preview, time, unread dot). A tap on a space's header opens the space on the agent
    that most needs you. Worktree spaces sit under their checkout. A Default / Personal switch under
    the header follows the desktop's workspace; an amber dot marks the other one when an agent
@@ -121,7 +121,8 @@ Screens
    priority styling, and its workspace) or not; workspace Default / Personal / Both; group by
    Space / *State* (*Needs you* / *Done* / *Working* / *Idle*, the space avatar in place of the
    program icon) / None; sort by Priority or Recent; density; and toggles for avatars, git,
-   previews, nested helpers, idle agents, low-priority spaces and a read-only Hibernated row.
+   previews, nested helpers, idle agents, low-priority spaces, a read-only Hibernated row and
+   the All / Needs you / Unread filter chips (off by default; while off the list shows all).
    Without a sidebar (an older bridge) the list groups by space name with a color from the name.
    Helper agents nest under their parent. Swipe to mark read; pull to refresh; search (across
    both workspaces). A connection banner when offline, with automatic reconnect (backoff, and at

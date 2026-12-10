@@ -181,6 +181,11 @@ saved ones of any older shape. `prefs.ts` persists them.
   until the Mac switches. Search always looks at both.
 - **No sidebar** (older bridge, or Herdr's state unreadable): spaces by name, a color from the
   name, no workspaces.
+- **Space headers** show the avatar, the name and the git state, with no agent count or
+  priority label (screen readers still hear the count).
+- **Filter chips** (All / Needs you / Unread) are off by default and turn on in List options.
+  While they are off the list shows everyone: turning them off, or reading prefs saved with
+  them off, resets the filter to All (`setShowOption`, `readSavedPrefs`).
 - **A tap on a space's header** opens the space on the agent that most needs you (Needs you,
   Done, Working, Idle, then the newest), whatever the list's filter, search or options hide
   (`spaceEntry` in `spaceTabs.ts`).
