@@ -274,9 +274,11 @@ function KeyCap({ k, onPress }: { k: Key; onPress: () => void }) {
   );
 }
 
-/** A one-line message to the terminal (the bridge's send rules apply). */
+/** A one-line message to the terminal (the bridge's send rules apply): the text, then Enter. */
 function MessageField({ terminal }: { terminal: string }) {
   const connection = useConnection();
+  // A shell takes commands: no capital first letter, no autocorrect. An agent takes prose.
+  const shell = useAgent(terminal)?.program === "shell";
   const colors = useColors();
   const type = useTypeScale();
   const [text, setText] = useState("");
@@ -336,6 +338,9 @@ function MessageField({ terminal }: { terminal: string }) {
           selectionColor={colors.accent}
           cursorColor={colors.accent}
           returnKeyType="send"
+          autoCapitalize={shell ? "none" : "sentences"}
+          autoCorrect={!shell}
+          spellCheck={!shell}
           onSubmitEditing={send}
           submitBehavior="submit"
           accessibilityLabel="Message to the terminal"
