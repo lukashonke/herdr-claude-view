@@ -9,7 +9,7 @@ import { useConnection } from "@/state/connect";
 import { useColors } from "@/theme/appearance";
 import { motion } from "@/theme/tokens";
 import { Icon, Icons } from "@/ui";
-import { PictureViewer } from "./PictureViewer";
+import { openPictures } from "./PictureViewer";
 
 /** One picture fills a bigger tile; more than one go in a row (two rows for four). */
 const ONE = 168;
@@ -22,7 +22,6 @@ type Tile = { kind: "picture"; source: PictureSource | null } | { kind: "pasted"
  *  `pasted` ones from the desktop. */
 export function MessagePictures({ ids = [], local = [], pasted = 0, dim }: { ids?: readonly string[]; local?: readonly { uri: string }[]; pasted?: number; dim?: boolean }) {
   const connection = useConnection();
-  const [open, setOpen] = useState<number | null>(null);
   const idKey = ids.join(" ");
   const localKey = local.map((p) => p.uri).join(" ");
   // A new source object makes the image load again: keep them while the pictures are the same.
@@ -42,11 +41,10 @@ export function MessagePictures({ ids = [], local = [], pasted = 0, dim }: { ids
           return t.kind === "pasted" ? (
             <Placeholder key={i} size={size} label={`${label}, pasted at the computer`} pasted />
           ) : (
-            <PictureTile key={i} source={t.source} size={size} label={label} onPress={() => setOpen(i)} />
+            <PictureTile key={i} source={t.source} size={size} label={label} onPress={() => openPictures(sources, i)} />
           );
         })}
       </View>
-      {open !== null && <PictureViewer pictures={sources} index={Math.min(open, sources.length - 1)} onClose={() => setOpen(null)} />}
     </>
   );
 }

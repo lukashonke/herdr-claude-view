@@ -65,6 +65,7 @@ export default function RootLayout() {
               <Stack.Screen name="(main)" />
               <Stack.Screen name="pair" options={panel} />
               <Stack.Screen name="settings" options={panel} />
+              <Stack.Screen name="picture" options={{ presentation: "transparentModal", animation: "fade", contentStyle: { backgroundColor: "transparent" } }} />
             </Stack>
           </ThemeProvider>
         </KeyboardProvider>

@@ -296,19 +296,29 @@ describe("DemoConnection", () => {
     expect(getSession("t7").blocks.at(-1)).toMatchObject({ kind: "user", text: "", images: 2, attachments: ids });
   });
 
+  it("ends an upload with a reason when the connection stops under it", async () => {
+    demo.start();
+    await vi.advanceTimersByTimeAsync(400);
+    const up = demo.attach("t7", { uri: "file:///a.png", type: "image/png", bytes: 10 });
+    await vi.advanceTimersByTimeAsync(300);
+    demo.stop();
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(await up).toEqual({ ok: false, reason: "The connection to the computer was closed" });
+  });
+
   it("refuses pictures the bridge would refuse", async () => {
     demo.start();
     await vi.advanceTimersByTimeAsync(400);
     const big = demo.attach("t7", { uri: "file:///big.jpg", type: "image/jpeg", bytes: 11 * 1024 * 1024 });
     const pdf = demo.attach("t7", { uri: "file:///a.pdf", type: "application/pdf", bytes: 10 });
     const shell = demo.attach("t6", { uri: "file:///a.png", type: "image/png", bytes: 10 });
-    const unknown = demo.send("t7", "look", { attachments: ["nope"] });
+    const unknown = demo.send("t7", "look", { attachments: ["nope"] }).catch((e: unknown) => e);
     const empty = demo.send("t7", "  ");
     await vi.advanceTimersByTimeAsync(5);
     expect(await big).toEqual({ ok: false, reason: "The picture is bigger than 10 MB" });
     expect((await pdf).ok).toBe(false);
     expect(await shell).toEqual({ ok: false, reason: "Pictures can only go to Claude Code" });
-    expect((await unknown).ok).toBe(false);
+    expect(await unknown).toMatchObject({ status: 404 });
     expect((await empty).ok).toBe(false);
   });
 

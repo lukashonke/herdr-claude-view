@@ -2,7 +2,7 @@
 // Pair screen, and how screens are built and screenshotted without a bridge. It behaves like the
 // bridge: watch sends the latest turns with a history cursor, writes change agent state, and one
 // agent (t2) keeps working on a timer so live updates can be seen.
-import type { AttachResult, Connection, ConnectionSink, PictureFile, PictureSource } from "../connection";
+import { RequestError, type AttachResult, type Connection, type ConnectionSink, type PictureFile, type PictureSource } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta, Sidebar } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
 import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON, type DemoDraft } from "./chatDemo";
@@ -195,7 +195,8 @@ export class DemoConnection implements Connection {
     if (attachments.length) {
       if (agent && !agent.chat) return { ok: false, reason: "Pictures can only go to Claude Code" };
       if (attachments.length > 4) return { ok: false, reason: "At most 4 pictures go with one message" };
-      if (attachments.some((id) => !this.attached.has(id))) return { ok: false, reason: "A picture expired on the bridge. Remove it and attach it again." };
+      // As the bridge: 404 for an id it no longer has (kept 7 days).
+      if (attachments.some((id) => !this.attached.has(id))) throw new RequestError("A picture is no longer on the computer. Tap it to upload it again.", 404);
     } else if (!text.trim()) return { ok: false, reason: "The message is empty" };
     // Programs other than Claude Code get herdr's own guards only, as on the bridge.
     if (agent && !agent.chat) {
@@ -234,8 +235,10 @@ export class DemoConnection implements Connection {
     const ms = this.opts.uploadMs ?? UPLOAD_MS;
     const steps = failNow ? UPLOAD_STEPS / 2 : UPLOAD_STEPS;
     for (let i = 1; i <= steps; i++) {
-      await new Promise<void>((res) => this.later(ms / UPLOAD_STEPS, res));
-      if (!this.running) return { ok: false, reason: "Not connected" };
+      // A plain timer: later() drops its callback once the connection stops, which would leave
+      // the upload waiting forever.
+      await new Promise<void>((res) => setTimeout(res, ms / UPLOAD_STEPS));
+      if (!this.running) return { ok: false, reason: "The connection to the computer was closed" };
       onProgress?.(i / UPLOAD_STEPS);
     }
     if (failNow) {

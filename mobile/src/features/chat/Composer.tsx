@@ -15,6 +15,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, TextInput, View } from "react-native";
 
+import { RequestError } from "@/client/connection";
 import type { Gate } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
@@ -86,10 +87,11 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     setDraft(key, "");
     setSending(true);
     setError(null);
-    const putBack = () => {
+    const putBack = (picturesGone = false) => {
       updatePending(key, id, null);
       setDraft(key, body);
-      restorePictures(key, sent);
+      // The bridge no longer has them (kept 7 days): failed, so a tap uploads them again.
+      restorePictures(key, picturesGone ? sent.map((p) => ({ ...p, state: { kind: "failed", reason: "No longer on the computer" } as const })) : sent);
     };
     try {
       const g = await deliver(connection, terminal, body, step === "send-over-draft", attachmentIds(sent));
@@ -104,7 +106,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
         haptic("warning");
       }
     } catch (e) {
-      putBack();
+      putBack(e instanceof RequestError && e.status === 404 && sent.length > 0);
       setError(e instanceof Error ? e.message : String(e));
       haptic("error");
     } finally {
@@ -156,6 +158,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   };
 
   const note = error ?? closed ?? hold;
+  const picturesFailed = pictures.some((p) => p.state.kind === "failed");
   const lineHeight = type.body.line;
 
   return (
@@ -164,10 +167,10 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
         {!!draft && !closed && <DraftNotice terminal={terminal} draft={draft} />}
         {!!note && (
           <View className="min-h-8 flex-row items-center gap-2 px-1">
-            {!error && !closed && hold && pictures.some((p) => p.state.kind !== "failed") ? (
+            {note === hold && !picturesFailed ? (
               <ActivityIndicator size={12} color={colors["fg-muted"]} />
             ) : (
-              <Icon icon={error ? Icons.AlertCircle : Icons.Info} size={14} tone={error ? "error-text" : "fg-muted"} />
+              <Icon icon={error || note === hold ? Icons.AlertCircle : Icons.Info} size={14} tone={error || note === hold ? "error-text" : "fg-muted"} />
             )}
             <Text variant="label" tone={error ? "error" : "muted"} className="flex-1" numberOfLines={3}>
               {note}
