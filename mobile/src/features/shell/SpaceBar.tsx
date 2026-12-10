@@ -2,27 +2,36 @@
 // top and a tab per agent of the space under it. A tab switches the agent in place: the route's
 // terminal changes, nothing is pushed, so Back still returns to the list. Each chat keeps its own
 // draft and scroll position (chatStore). An agent outside any known space keeps the plain header.
-import { useNavigation, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { priorityLook } from "@/features/inbox/model";
 import { useListOptions } from "@/features/inbox/prefs";
-import { spaceTabs, type SpaceTab, type SpaceTabs } from "@/features/inbox/spaceTabs";
+import { besideCandidate, spaceTabs, type SpaceTab, type SpaceTabs } from "@/features/inbox/spaceTabs";
 import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows";
 import { haptic } from "@/lib/haptics";
 import { useAgents, useSidebar } from "@/state/hooks";
-import { Icon, Icons, STATE_LABEL, StatusDot, Text } from "@/ui";
-import { switchingTab } from "@/features/chat/chatStore";
-import { PaneLead } from "./ListPane";
-import { pagesAbove } from "./stack";
+import { Icon, IconButton, Icons, STATE_LABEL, StatusDot, Text } from "@/ui";
+import { PaneLead, useSecondShown } from "./ListPane";
+import { openBeside, useCanOpenBeside, usePane } from "./pane";
 
 /** The open agent's space and its tabs, or null for the plain header. Follows live changes. */
 export function useSpaceTabs(terminal: string): SpaceTabs | null {
   const { list } = useAgents();
   const sidebar = useSidebar();
   return useMemo(() => spaceTabs(list, sidebar, terminal), [list, sidebar, terminal]);
+}
+
+/** The agent the split button opens beside `terminal`: the space's most urgent other agent, while
+ *  this is the first pane, two panes fit and the second isn't open. */
+function useSplitTarget(terminal: string) {
+  const pane = usePane().pane;
+  const can = useCanOpenBeside();
+  const open = useSecondShown();
+  const { list } = useAgents();
+  const sidebar = useSidebar();
+  return useMemo(() => (pane === "first" && can && !open ? besideCandidate(list, sidebar, terminal) : null), [pane, can, open, list, sidebar, terminal]);
 }
 
 /** Longest a tab's title gets before it is cut with an ellipsis. */
@@ -32,6 +41,7 @@ export function SpaceBar({ terminal, space, right, elevated }: { terminal: strin
   const insets = useSafeAreaInsets();
   const { matchMac, show } = useListOptions();
   const look = priorityLook(space.space, matchMac);
+  const split = useSplitTarget(terminal);
   return (
     <View style={{ paddingTop: insets.top }} className="bg-screen">
       <View className="h-14 flex-row items-center gap-1 pl-1 pr-1">
@@ -42,7 +52,12 @@ export function SpaceBar({ terminal, space, right, elevated }: { terminal: strin
           </View>
           <SpaceTitle space={space.space} look={look} git={show.git} variant="headline" />
         </View>
-        {right && <View className="flex-row items-center">{right}</View>}
+        {(split || right) && (
+          <View className="flex-row items-center">
+            {split && <IconButton icon={Icons.Columns2} label={`Open ${split.title} beside`} tone="fg-muted" onPress={() => openBeside(split.terminal)} />}
+            {right}
+          </View>
+        )}
       </View>
       <TabStrip terminal={terminal} tabs={space.tabs} />
       {/* The hairline under the bar: always there (the tabs need a floor), stronger once the
@@ -53,8 +68,8 @@ export function SpaceBar({ terminal, space, right, elevated }: { terminal: strin
 }
 
 function TabStrip({ terminal, tabs }: { terminal: string; tabs: SpaceTab[] }) {
-  const router = useRouter();
-  const navigation = useNavigation();
+  const pane = usePane();
+  const canBeside = useCanOpenBeside();
   const scroll = useRef<ScrollViewInstance>(null);
   const spots = useRef(new Map<string, { x: number; width: number }>());
   const [view, setView] = useState({ width: 0, x: 0 });
@@ -86,14 +101,10 @@ function TabStrip({ terminal, tabs }: { terminal: string; tabs: SpaceTab[] }) {
     const target = tab.agent.terminal;
     if (target === terminal) return;
     haptic("select");
-    // The agent's page is already lower in the stack (this page was opened over it): go back to
-    // it rather than show the same agent twice.
-    const stack = navigation.getState();
-    const above = stack ? pagesAbove(stack.routes, stack.index, target) : null;
-    if (above) return router.dismiss(above);
-    switchingTab(target);
-    router.setParams({ terminal: target });
+    pane.openTab(terminal, target);
   };
+  // A long press on another tab of the first pane opens that agent beside it.
+  const beside = canBeside && pane.pane === "first" ? (tab: SpaceTab) => tab.agent.terminal !== terminal && (haptic("select"), openBeside(tab.agent.terminal)) : null;
 
   return (
     <ScrollView
@@ -107,13 +118,20 @@ function TabStrip({ terminal, tabs }: { terminal: string; tabs: SpaceTab[] }) {
       contentContainerStyle={{ paddingHorizontal: 8 }}
     >
       {tabs.map((tab) => (
-        <Tab key={tab.agent.terminal} tab={tab} open={tab.agent.terminal === terminal} onPress={() => pick(tab)} onLayout={onTabLayout(tab.agent.terminal)} />
+        <Tab
+          key={tab.agent.terminal}
+          tab={tab}
+          open={tab.agent.terminal === terminal}
+          onPress={() => pick(tab)}
+          onBeside={beside && tab.agent.terminal !== terminal ? () => beside(tab) : undefined}
+          onLayout={onTabLayout(tab.agent.terminal)}
+        />
       ))}
     </ScrollView>
   );
 }
 
-function Tab({ tab, open, onPress, onLayout }: { tab: SpaceTab; open: boolean; onPress: () => void; onLayout: (e: LayoutChangeEvent) => void }) {
+function Tab({ tab, open, onPress, onBeside, onLayout }: { tab: SpaceTab; open: boolean; onPress: () => void; onBeside?: () => void; onLayout: (e: LayoutChangeEvent) => void }) {
   const a = tab.agent;
   const label = [tab.helper ? "Helper" : null, a.title, STATE_LABEL[a.state], a.unread && !open ? "unread" : null].filter(Boolean).join(", ");
   return (
@@ -121,7 +139,10 @@ function Tab({ tab, open, onPress, onLayout }: { tab: SpaceTab; open: boolean; o
       accessibilityRole="tab"
       accessibilityLabel={label}
       accessibilityState={{ selected: open }}
+      accessibilityActions={onBeside ? [{ name: "longpress", label: "Open beside" }] : undefined}
+      onAccessibilityAction={onBeside && ((e) => e.nativeEvent.actionName === "longpress" && onBeside())}
       onPress={onPress}
+      onLongPress={onBeside}
       onLayout={onLayout}
       className="h-11 flex-row items-center gap-1.5 rounded-t-md px-3 active:bg-surface-2"
     >

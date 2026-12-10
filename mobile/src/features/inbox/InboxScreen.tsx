@@ -32,6 +32,8 @@ import { agentsInWorkspace, buildInbox, FILTER_LABEL, needsYou, parentsWithHelpe
 import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
 import { markRead } from "./markRead";
 import { HibernatedRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
+import { useSecondShown } from "../shell/ListPane";
+import { usePanes } from "../shell/paneStore";
 import { spaceEntry } from "./spaceTabs";
 import { hasWorkspaces, WORKSPACE_LABEL, type SpaceInfo, type WorkspaceChoice } from "./spaces";
 import { SwipeRow, type SwipeAction } from "./SwipeRow";
@@ -83,6 +85,10 @@ function InboxView() {
   const query = useInboxSearch((s) => s.query);
   const { terminal: selectedParam } = useGlobalSearchParams<{ terminal?: string }>();
   const selected = wide ? selectedParam : undefined;
+  // The second pane's agent is on screen too.
+  const besideShown = useSecondShown();
+  const besideTerminal = usePanes((s) => s.second?.terminal);
+  const beside = besideShown ? besideTerminal : undefined;
   const now = useNow();
   const [elevated, setElevated] = useState(false);
   const [sheetFor, setSheetFor] = useState<string | null>(null);
@@ -94,6 +100,7 @@ function InboxView() {
     [list, filter, query, searchOpen, collapsed, sidebar, options],
   );
   const counts = useMemo(() => workspaceCounts(list, sidebar), [list, sidebar]);
+  const listExtra = useMemo(() => ({ inbox, selected, beside }), [inbox, selected, beside]);
   const bySpace = options.groupBy === "space";
 
   // A workspace picked on the phone holds until the desktop switches.
@@ -161,7 +168,7 @@ function InboxView() {
               hasHelpers={hasHelpers}
               lastHelper={item.lastHelper}
               match={item.match}
-              selected={selected === a.terminal}
+              selected={selected === a.terminal || beside === a.terminal}
               now={now}
               worktree={item.worktree}
               avatars={options.show.avatars}
@@ -178,7 +185,7 @@ function InboxView() {
               lastHelper={item.lastHelper}
               hidePlace={!!parent && placeLine(parent) === placeLine(a)}
               match={item.match}
-              selected={selected === a.terminal}
+              selected={selected === a.terminal || beside === a.terminal}
               now={now}
               space={options.show.avatars ? item.space : null}
               look={item.look}
@@ -191,7 +198,7 @@ function InboxView() {
         </SwipeRow>
       );
     },
-    [byTerminal, bySpace, inbox.items, now, onLongPress, onPress, openSpace, options, selected, toggleCollapsed],
+    [beside, byTerminal, bySpace, inbox.items, now, onLongPress, onPress, openSpace, options, selected, toggleCollapsed],
   );
 
   const body = (() => {
@@ -223,7 +230,8 @@ function InboxView() {
         estimatedItemSize={bySpace ? 40 : 64}
         showImmediately
         stickyHeaderIndices={inbox.stickyIndices}
-        extraData={inbox}
+        // The rows on screen change with the open agents too, also while the list was put away.
+        extraData={listExtra}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         ListHeaderComponent={<ListTop />}

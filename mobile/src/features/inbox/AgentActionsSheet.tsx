@@ -1,5 +1,6 @@
-// Quick actions for one agent (swipe left or long-press a row): open the chat or the screen, mark
-// it read, interrupt it (with a confirm), copy its folder path.
+// Quick actions for one agent (swipe left or long-press a row): open the chat or the screen, open
+// it beside the agent on screen (wide), mark it read, interrupt it (with a confirm), copy its
+// folder path.
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -9,6 +10,8 @@ import { haptic } from "@/lib/haptics";
 import { getConnection } from "@/state/connect";
 import { useAgent } from "@/state/hooks";
 import { Banner, Button, Icon, Icons, ListRow, Sheet, StatusChip, Text } from "@/ui";
+import { openBeside, useCanOpenBeside, useFirstTerminal } from "../shell/pane";
+import { usePanes } from "../shell/paneStore";
 import { placeLine } from "./model";
 
 export interface AgentActions {
@@ -38,6 +41,11 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
 
   const open = !!terminal && !!agent;
   const a = agent;
+  // Wide enough for two agents, one open already, and this one isn't on screen.
+  const canBeside = useCanOpenBeside();
+  const first = useFirstTerminal();
+  const second = usePanes((s) => s.second?.terminal);
+  const beside = canBeside && !!a && a.terminal !== first && a.terminal !== second;
   const close = () => onClose();
 
   const interrupt = async () => {
@@ -101,6 +109,18 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
                   onPress={() => {
                     close();
                     actions.open(a, "chat");
+                  }}
+                />
+              )}
+              {beside && (
+                <ListRow
+                  title="Open beside"
+                  subtitle="Next to the agent on screen"
+                  leading={<Icon icon={Icons.Columns2} tone="fg-muted" />}
+                  className="px-5"
+                  onPress={() => {
+                    close();
+                    openBeside(a.terminal);
                   }}
                 />
               )}
