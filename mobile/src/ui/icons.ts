@@ -17,6 +17,7 @@ import ChevronsUpDown from "lucide-react-native/icons/chevrons-up-down";
 import CircleStop from "lucide-react-native/icons/circle-stop";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import CodeXml from "lucide-react-native/icons/code-xml";
+import Columns2 from "lucide-react-native/icons/columns-2";
 import Copy from "lucide-react-native/icons/copy";
 import Download from "lucide-react-native/icons/download";
 import CornerDownRight from "lucide-react-native/icons/corner-down-right";
@@ -75,6 +76,7 @@ export const Icons = {
   CircleStop,
   ClipboardPaste,
   CodeXml,
+  Columns2,
   Copy,
   Download,
   CornerDownRight,

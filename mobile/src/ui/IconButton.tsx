@@ -9,6 +9,8 @@ export interface IconButtonProps {
   icon: IconComponent;
   /** Required: there is no visible text. */
   label: string;
+  /** What the press does when the label alone doesn't say it. */
+  hint?: string;
   onPress: () => void;
   variant?: "plain" | "filled" | "accent";
   tone?: IconTone;
@@ -18,11 +20,12 @@ export interface IconButtonProps {
 }
 
 /** A 44 dp round touch target around an icon. */
-export function IconButton({ icon, label, onPress, variant = "plain", tone, size = 20, disabled, className }: IconButtonProps) {
+export function IconButton({ icon, label, hint, onPress, variant = "plain", tone, size = 20, disabled, className }: IconButtonProps) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={hint}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={() => {
