@@ -6,7 +6,8 @@
 import type { ServerWebSocket } from "bun";
 import { hostname } from "os";
 import { AppBuilds } from "./appbuild.ts";
-import { Attachments, MAX_ATTACHMENT, MAX_ATTACHMENTS_PER_SEND, pasteText, readCapped } from "./attachments.ts";
+import { Attachments, MAX_ATTACHMENT, MAX_ATTACHMENTS_PER_SEND, pasteText } from "./attachments.ts";
+import { readCapped, readJson } from "./body.ts";
 import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hcError, hcOn, isLocal, json } from "./hc.ts";
@@ -185,7 +186,9 @@ export class Mobile {
       },
       "/m/t/:id/send": {
         POST: write("send", async (t, req) => {
-          const body = (await req.json().catch(() => null)) as { text?: unknown; overDraft?: unknown; attachments?: unknown } | null;
+          const raw = await readJson(req);
+          if (!raw) return fail(413, "request too big");
+          const body = raw.value as { text?: unknown; overDraft?: unknown; attachments?: unknown } | null;
           const text = body?.text;
           const ids = body?.attachments ?? [];
           if (!Array.isArray(ids) || ids.length > MAX_ATTACHMENTS_PER_SEND || !ids.every((x) => typeof x === "string"))
@@ -225,7 +228,9 @@ export class Mobile {
       },
       "/m/terminals": {
         POST: guard(async (req) => {
-          const checked = checkBody(await req.json().catch(() => null));
+          const raw = await readJson(req);
+          if (!raw) return fail(413, "request too big");
+          const checked = checkBody(raw.value);
           if (!checked.ok) return fail(400, checked.reason);
           const { space, run, name } = checked.body;
           const what = `new terminal in space ${space}${name ? ` named ${name}` : ""}${run ? " with a line to run" : ""}`;
@@ -283,7 +288,9 @@ export class Mobile {
       },
       "/m/t/:id/keys": {
         POST: write("keys", async (t, req) => {
-          const keys = ((await req.json().catch(() => null)) as { keys?: unknown } | null)?.keys;
+          const raw = await readJson(req);
+          if (!raw) return action(413, "request too big");
+          const keys = (raw.value as { keys?: unknown } | null)?.keys;
           if (!Array.isArray(keys) || !keys.length || keys.length > 16 || !keys.every((k) => KEYS.has(k)))
             return action(400, "keys must be 1 to 16 names from the allowed list");
           const r = await hcOn("keys", t.address, keys, 15_000);
@@ -292,7 +299,9 @@ export class Mobile {
       },
       "/m/t/:id/answer": {
         POST: write("answer", async (t, req) => {
-          const option = ((await req.json().catch(() => null)) as { option?: unknown } | null)?.option;
+          const raw = await readJson(req);
+          if (!raw) return action(413, "request too big");
+          const option = (raw.value as { option?: unknown } | null)?.option;
           if (typeof option !== "string") return action(400, "no option");
           return this.answer(t.address, option);
         }),

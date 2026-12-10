@@ -2,6 +2,7 @@ import type { ServerWebSocket } from "bun";
 import { timingSafeEqual } from "crypto";
 import index from "../web/index.html";
 import { listenAddresses, listenSpec } from "./auth.ts";
+import { MAX_BODY, readJson } from "./body.ts";
 import { gate, MAX_MESSAGE, sendMessage } from "./input.ts";
 import { MAX_FRAME, Mobile, type MobileSocketData } from "./mobile.ts";
 import { keepServing } from "./safe.ts";
@@ -40,13 +41,15 @@ function unauthorized(req: Request): Response | null {
   return null;
 }
 
+/** Both kinds of listener: room for a picture upload (every route still caps what it reads). */
+const LISTENER = { development: false, maxRequestBodySize: MAX_BODY } as const;
+
 /** A listener with the phone's /m/ API and nothing else: any other path is 404. */
 export function phoneOnly(mobile: Mobile, hostname: string, port: number, websocket: Bun.WebSocketHandler<any>) {
   return Bun.serve<any>({
     port,
     hostname,
-    development: false,
-    maxRequestBodySize: 1024 * 1024,
+    ...LISTENER,
     websocket,
     routes: mobile.routes() as any,
     fetch: () => new Response("not found", { status: 404 }),
@@ -80,7 +83,7 @@ export function serve(): string[] {
       if (ws.data.kind === "mobile") mobile.message(ws as ServerWebSocket<MobileSocketData>, message);
     },
   };
-  const options = { port: PORT, development: false, maxRequestBodySize: 1024 * 1024, websocket } as const;
+  const options = { port: PORT, ...LISTENER, websocket } as const;
   Bun.serve({
     ...options,
     hostname: "127.0.0.1",
@@ -95,7 +98,9 @@ export function serve(): string[] {
           const bad = unauthorized(req);
           if (bad) return bad;
           if (!validTerminal(req.params.id)) return new Response("bad terminal id", { status: 400 });
-          const text = ((await req.json().catch(() => null)) as { text?: unknown } | null)?.text;
+          const raw = await readJson(req);
+          if (!raw) return new Response("request too big", { status: 413 });
+          const text = (raw.value as { text?: unknown } | null)?.text;
           if (typeof text !== "string" || !text.trim()) return new Response("empty message", { status: 400 });
           if (text.length > MAX_MESSAGE) return new Response(`longer than ${MAX_MESSAGE} characters`, { status: 413 });
           const r = await sendMessage(req.params.id, text);

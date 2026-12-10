@@ -19,14 +19,77 @@ const FILE = /^([0-9a-f]{32})\.(png|jpg|webp|gif)$/;
 
 /** The picture's type from its first bytes; null when it is none of the four. */
 export function sniff(b: Uint8Array): Ext | null {
-  const at = (i: number, ...xs: number[]) => xs.every((x, k) => b[i + k] === x);
-  const ascii = (i: number, s: string) => at(i, ...[...s].map((c) => c.charCodeAt(0)));
-  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "png";
-  if (at(0, 0xff, 0xd8, 0xff)) return "jpg";
-  if (ascii(0, "GIF87a") || ascii(0, "GIF89a")) return "gif";
-  if (ascii(0, "RIFF") && ascii(8, "WEBP")) return "webp";
+  if (at(b, 0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "png";
+  if (at(b, 0, 0xff, 0xd8, 0xff)) return "jpg";
+  if (ascii(b, 0, "GIF87a") || ascii(b, 0, "GIF89a")) return "gif";
+  if (ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP")) return "webp";
   return null;
 }
+
+/** Claude's API refuses a picture larger than this on a side. */
+export const MAX_SIDE = 8000;
+
+/**
+ * The picture's type and size from its header, or null when the header doesn't parse or the file
+ * is cut short. A picture Claude's API can't process breaks every later call of that session
+ * (until /clear or a rewind), so only what parses is ever pasted.
+ */
+export function probe(b: Uint8Array): { ext: Ext; width: number; height: number } | null {
+  const ext = sniff(b);
+  let size: { width: number; height: number } | null = null;
+  try {
+    size = ext ? dimensions(ext, b) : null;
+  } catch {} // a header that points past the end
+  return ext && size && size.width > 0 && size.height > 0 ? { ext, ...size } : null;
+}
+
+function dimensions(ext: Ext, b: Uint8Array): { width: number; height: number } | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const tail = (s: string) => new TextDecoder("latin1").decode(b.subarray(Math.max(0, b.length - 1024))).includes(s);
+  switch (ext) {
+    case "png": // the first chunk is IHDR; the file ends with IEND
+      if (b.length < 33 || !ascii(b, 12, "IHDR") || !tail("IEND")) return null;
+      return { width: v.getUint32(16), height: v.getUint32(20) };
+    case "gif": // the logical screen descriptor; the file ends with the trailer
+      if (b.length < 14 || !b.subarray(-16).includes(0x3b)) return null;
+      return { width: v.getUint16(6, true), height: v.getUint16(8, true) };
+    case "webp": {
+      if (b.length < 30 || v.getUint32(4, true) + 8 > b.length) return null; // cut short
+      if (ascii(b, 12, "VP8 ") && at(b, 23, 0x9d, 0x01, 0x2a)) return { width: v.getUint16(26, true) & 0x3fff, height: v.getUint16(28, true) & 0x3fff };
+      if (ascii(b, 12, "VP8L") && b[20] === 0x2f) {
+        const bits = v.getUint32(21, true);
+        return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+      }
+      const u24 = (i: number) => b[i]! | (b[i + 1]! << 8) | (b[i + 2]! << 16);
+      if (ascii(b, 12, "VP8X")) return { width: u24(24) + 1, height: u24(27) + 1 };
+      return null;
+    }
+    case "jpg": {
+      // Segments up to the first frame header (SOF), which holds the size; the file ends with EOI.
+      if (!(b.length > 4 && b.subarray(-1024).some((x, i, t) => x === 0xff && t[i + 1] === 0xd9))) return null;
+      let i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xff) return null;
+        const m = b[i + 1]!;
+        if (m === 0xff) {
+          i++; // fill byte
+          continue;
+        }
+        if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) {
+          i += 2;
+          continue;
+        }
+        if (m === 0xd9 || m === 0xda) return null; // the image data or the end before any frame header
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { height: v.getUint16(i + 5), width: v.getUint16(i + 7) };
+        i += 2 + v.getUint16(i + 2);
+      }
+      return null;
+    }
+  }
+}
+
+const at = (b: Uint8Array, i: number, ...xs: number[]) => xs.every((x, k) => b[i + k] === x);
+const ascii = (b: Uint8Array, i: number, s: string) => at(b, i, ...[...s].map((c) => c.charCodeAt(0)));
 
 export type Saved = { ok: true; id: string; bytes: number; type: string } | { ok: false; status: number; reason: string };
 
@@ -41,21 +104,46 @@ export class Attachments {
     this.keepMs = o.keepMs ?? KEEP_MS;
   }
 
-  /** Keeps the picture; refuses anything that isn't one of the four types or is too big. */
+  /** Keeps the picture; refuses anything that isn't one of the four types, doesn't parse, or is too big. */
   save(bytes: Uint8Array): Saved {
     if (bytes.length > MAX_ATTACHMENT) return { ok: false, status: 413, reason: `A picture can be at most ${MAX_ATTACHMENT / 1024 / 1024} MB` };
-    const ext = sniff(bytes);
-    if (!ext) return { ok: false, status: 415, reason: "Not a PNG, JPEG, WebP or GIF picture" };
+    const pic = probe(bytes);
+    if (!pic) return { ok: false, status: 415, reason: "This isn't a PNG, JPEG, WebP or GIF picture, or the file is damaged" };
+    if (pic.width > MAX_SIDE || pic.height > MAX_SIDE)
+      return { ok: false, status: 422, reason: `The picture is ${pic.width}×${pic.height} pixels; Claude takes at most ${MAX_SIDE} on a side` };
     this.sweep();
-    if (this.used() + bytes.length > this.maxTotal) return { ok: false, status: 507, reason: "The computer's folder for pictures is full; try again later" };
+    if (!this.makeRoom(bytes.length)) return { ok: false, status: 507, reason: "The computer's folder for pictures is full; try again later" };
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     chmodSync(this.dir, 0o700);
     const id = randomBytes(16).toString("hex");
-    const file = join(this.dir, `${id}.${ext}`);
+    const file = join(this.dir, `${id}.${pic.ext}`);
     // Written whole, then renamed, so Claude never reads half a picture.
     writeFileSync(`${file}.part`, bytes, { mode: 0o600 });
     renameSync(`${file}.part`, file);
-    return { ok: true, id, bytes: bytes.length, type: TYPES[ext] };
+    return { ok: true, id, bytes: bytes.length, type: TYPES[pic.ext] };
+  }
+
+  /** Deletes the oldest pictures until `bytes` more fit under the cap; false when they never can. */
+  private makeRoom(bytes: number): boolean {
+    if (bytes > this.maxTotal) return false;
+    const files = this.names()
+      .map((name) => {
+        try {
+          const st = statSync(join(this.dir, name));
+          return { name, size: st.size, at: st.mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter((f) => f !== null)
+      .sort((a, b) => a.at - b.at);
+    let used = files.reduce((n, f) => n + f.size, 0);
+    for (const f of files) {
+      if (used + bytes <= this.maxTotal) break;
+      rmSync(join(this.dir, f.name), { force: true });
+      used -= f.size;
+    }
+    return used + bytes <= this.maxTotal;
   }
 
   /** The picture's file and type; null when the id is malformed, unknown or expired. */
@@ -87,15 +175,6 @@ export class Attachments {
     }
   }
 
-  private used() {
-    let total = 0;
-    for (const name of this.names())
-      try {
-        total += statSync(join(this.dir, name)).size;
-      } catch {}
-    return total;
-  }
-
   private names(): string[] {
     try {
       return readdirSync(this.dir);
@@ -116,33 +195,4 @@ export function pasteText(paths: string[], text: string): string {
   if (!paths.length) return text;
   const line = paths.join(" ");
   return text.trim() ? `\n${line}\n${text}` : `\n${line}`;
-}
-
-/**
- * Reads a request body, refusing it (null) once it passes `max` bytes. A refused body is still read
- * to its end, up to 4 × max, and dropped: Bun keeps the connection open for the client's next
- * request, which would otherwise wait behind the unread rest and fail.
- */
-export async function readCapped(req: Request, max: number): Promise<Uint8Array | null> {
-  const declared = Number(req.headers.get("content-length") ?? NaN);
-  if (declared > 4 * max) return null;
-  if (!req.body) return new Uint8Array();
-  const parts: Uint8Array[] = [];
-  let n = 0;
-  const reader = req.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.length;
-    if (n > 4 * max) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    if (n <= max) parts.push(value);
-  }
-  if (n > max) return null;
-  const out = new Uint8Array(n);
-  let at = 0;
-  for (const p of parts) out.set(p, at), (at += p.length);
-  return out;
 }

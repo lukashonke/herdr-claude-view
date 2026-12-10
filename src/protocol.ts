@@ -223,10 +223,13 @@ export type ServerFrame =
 //
 // Pictures (0.4.0). Upload each one, then name them in a send:
 // POST /m/t/:id/attach     raw image bytes     -> Attachment  (Claude Code terminals only)
-//      The body is the file itself, at most 10 MiB (10485760 bytes). Its type is read from its first
-//      bytes, never from Content-Type: PNG, JPEG, WebP or GIF, else 415. 413 too big, 409 not a
-//      Claude Code terminal, 507 the computer's picture folder is full. The picture is kept on the
-//      computer (in the bridge's state folder, never in a project) for 7 days, then deleted.
+//      The body is the file itself, at most 10 MiB (10485760 bytes). Its type and size are read from
+//      its header, never from Content-Type: a PNG, JPEG, WebP or GIF that parses to its end, else
+//      415. At most 8000 pixels on a side (Claude's limit), else 422. 413 too big, 409 not a Claude
+//      Code terminal, 507 the picture can't fit in the computer's store even after its oldest
+//      pictures are deleted. The picture is kept on the computer (in the bridge's state folder,
+//      never in a project) for 7 days, or less when the store (500 MB) needs room for newer ones.
+//      Every refusal's `reason` is written to be shown as is.
 // GET  /m/attachments/:aid                     -> the picture's bytes, with its image Content-Type
 //      For thumbnails, with the same Authorization header. 404 when unknown or expired.
 // SendBody.attachments: up to 4 ids. Text may then be empty. Claude Code gets each picture as an
@@ -250,7 +253,8 @@ export type ServerFrame =
 // GET  /m/app/apk                              -> the APK, application/vnd.android.package-archive,
 //      with Content-Length. Check its sha256 against AppBuild before installing. 404 as above.
 //
-// Errors: a JSON `{ ok: false, reason }` body with a 4xx/5xx status.
+// Errors: a JSON `{ ok: false, reason }` body with a 4xx/5xx status. A JSON request body over
+// 256 KiB is refused with 413 "request too big".
 
 export interface Health {
   ok: true;

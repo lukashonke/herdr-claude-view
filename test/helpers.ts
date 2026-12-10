@@ -8,6 +8,7 @@ import { summarize, type HerdrTerminal, type Inbox } from "../src/agents.ts";
 import { ensureToken } from "../src/auth.ts";
 import { MAX_FRAME, Mobile, type MobileOptions, type MobileSocketData } from "../src/mobile.ts";
 import type { AgentSummary, ServerFrame } from "../src/protocol.ts";
+import { phoneOnly } from "../src/server.ts";
 
 export const tmp = () => mkdtempSync(join(tmpdir(), "hcv-"));
 
@@ -39,17 +40,13 @@ export async function startMobile(terminals: HerdrTerminal[], o: Partial<MobileO
   const log: string[] = [];
   // No sidebar unless a test gives one: the real one would ask this machine's Herdr app.
   const mobile = new Mobile({ stateDir: dir, inbox: fakeInbox(terminals), sidebar: { subscribe: () => () => {} }, writeAllow: [], log: (l) => log.push(l), ...o });
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    routes: mobile.routes(),
-    websocket: {
-      maxPayloadLength: MAX_FRAME,
-      open: (ws) => mobile.open(ws as any),
-      close: (ws) => mobile.close(ws as any),
-      message: (ws, m) => mobile.message(ws as any, m),
-    },
-  } as Bun.ServeOptions & { routes: object; websocket: Bun.WebSocketHandler<MobileSocketData> });
+  // The real phone listener (its body limit, its 404 for other paths), on a free port.
+  const server = phoneOnly(mobile, "127.0.0.1", 0, {
+    maxPayloadLength: MAX_FRAME,
+    open: (ws) => mobile.open(ws as any),
+    close: (ws) => mobile.close(ws as any),
+    message: (ws, m) => mobile.message(ws as any, m),
+  } satisfies Bun.WebSocketHandler<MobileSocketData>);
   const base = `127.0.0.1:${server.port}`;
   mobile.listenOn(["127.0.0.1"], server.port!);
   const auth = { authorization: `Bearer ${token}` };

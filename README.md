@@ -197,10 +197,14 @@ the machine's name.
   logs any uncaught error and keeps serving the page and the phone. Every write is logged to the server log with
   time, terminal, action and outcome, but never the text.
 - **Pictures.** `POST /m/t/:id/attach` takes the raw file, at most 10 MiB, only for terminals
-  running Claude Code. Its type is read from its first bytes (PNG, JPEG, WebP or GIF; the
-  Content-Type header is ignored). It is kept as `<random id>.<ext>` (128 random bits) in
-  `$HERDR_CLAUDE_VIEW_STATE/attachments` (folder 0700, files 0600, at most 500 MB in all),
-  never in a project, so git never sees it, and deleted 7 days after upload. A send that names
+  running Claude Code. Its header must parse as a PNG, JPEG, WebP or GIF to its end marker (the
+  Content-Type header is ignored), at most 8000 pixels on a side: a picture Claude's API can't
+  process would break every later call of that session until `/clear`. It is kept as
+  `<random id>.<ext>` (128 random bits) in `$HERDR_CLAUDE_VIEW_STATE/attachments` (folder 0700,
+  files 0600), never in a project, so git never sees it, and deleted 7 days after upload; when
+  the 500 MB store is full, the oldest pictures make room. The listeners take request bodies up
+  to just over 10 MiB; every route also caps what it reads itself (a chunked body has no length
+  for the listener to check), JSON requests at 256 KiB. A send that names
   pictures pastes their paths alone on one line before the text: Claude Code turns such a line
   into attached images, as if they were pasted at the desktop, with no permission prompt and no
   Read tool. In the chat, the prompt's user block lists the phone's pictures by id

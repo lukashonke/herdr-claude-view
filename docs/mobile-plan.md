@@ -221,7 +221,8 @@ no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
 
 **Pictures**
 - Upload each picture with `POST /m/t/:id/attach` (raw bytes, at most 10 MiB, PNG/JPEG/WebP/GIF
-  read from the bytes; 413 / 415 otherwise), then `send` with `attachments: [id, ...]` (at most 4;
+  whose header parses and whose file isn't cut short, at most 8000 px on a side; 413 / 415 / 422
+  otherwise, each with a reason to show as is), then `send` with `attachments: [id, ...]` (at most 4;
   `text` may be empty then). Only Claude Code terminals take pictures (409 elsewhere).
 - How Claude gets them: the bridge keeps each picture in its own state folder
   (`~/.local/state/herdr-claude-view/attachments/<id>.<ext>`, never in a project) and pastes the
@@ -233,7 +234,8 @@ no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
   Pictures pasted at the desktop are counted in `images` only: draw a plain placeholder.
   Claude Code records which file a picture came from one transcript line after the prompt, so a
   live user block can arrive a second time with the same id and `attachments` set: replace it.
-- Pictures are deleted 7 days after upload; an old chat then shows a broken thumbnail (404).
+- Pictures are deleted 7 days after upload, or earlier when the 500 MB store needs room (oldest
+  first); an old chat then shows a broken thumbnail (404).
 
 **New terminal in a space**
 - `POST /m/terminals { space, run?, name? }` → `{ terminal }`. A plain shell in a new desktop tab of
