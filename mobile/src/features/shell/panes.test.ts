@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  afterFirstOpens,
+  backStep,
+  dragSecondWidth,
+  listFitsBesideTwo,
+  listRoom,
+  openSecond,
+  PANE_MIN,
+  readSavedPanes,
+  readSplit,
+  releaseSplit,
+  restorePanes,
+  secondWidth,
+  stepSplit,
+  twoPanesFit,
+} from "./panes";
+import { clampListWidth } from "./listWidth";
+
+const chat = (terminal: string) => ({ terminal, screen: false });
+
+describe("pane widths", () => {
+  it("offers two panes only where both fit their minimum", () => {
+    expect(twoPanesFit(719)).toBe(false);
+    expect(twoPanesFit(720)).toBe(true);
+    expect(twoPanesFit(880)).toBe(true);
+  });
+
+  it("keeps the list beside two panes only with room for its minimum, and narrows it to fit", () => {
+    expect(listFitsBesideTwo(750)).toBe(false);
+    expect(listFitsBesideTwo(880)).toBe(false);
+    expect(listFitsBesideTwo(1000)).toBe(true);
+    // At 1050 dp a 380 dp list gives way to 330 so both panes keep 360.
+    expect(clampListWidth(380, listRoom(1050, true))).toBe(330);
+    expect(clampListWidth(380, listRoom(1050, false))).toBe(380);
+  });
+
+  it("splits the area in halves by default and keeps each pane at its minimum", () => {
+    expect(secondWidth(null, 880)).toBe(440);
+    expect(secondWidth(0.3, 880)).toBe(PANE_MIN);
+    expect(secondWidth(0.9, 880)).toBe(880 - PANE_MIN);
+    expect(secondWidth(0.45, 1000)).toBe(450);
+  });
+
+  it("resists past either minimum while dragging, and settles within them", () => {
+    expect(dragSecondWidth(400, 880)).toBe(400);
+    expect(dragSecondWidth(300, 880)).toBeCloseTo(PANE_MIN - 60 * 0.35);
+    expect(dragSecondWidth(600, 880)).toBeCloseTo(520 + 80 * 0.35);
+    expect(releaseSplit(300, 880)).toBe(releaseSplit(PANE_MIN, 880));
+    expect(secondWidth(releaseSplit(500, 880), 880)).toBe(500);
+  });
+
+  it("steps by 40 dp for TalkBack", () => {
+    expect(secondWidth(stepSplit(null, 1, 880), 880)).toBe(480);
+    expect(secondWidth(stepSplit(null, -1, 880), 880)).toBe(400);
+    expect(secondWidth(stepSplit(null, -1, 750), 750)).toBe(PANE_MIN);
+  });
+
+  it("reads a saved share or falls back to halves", () => {
+    expect(readSplit(0.4)).toBe(0.4);
+    expect(readSplit(0)).toBeNull();
+    expect(readSplit(1.2)).toBeNull();
+    expect(readSplit("0.4")).toBeNull();
+  });
+});
+
+describe("which agent each pane shows", () => {
+  it("leaves the second pane alone when the first opens another agent", () => {
+    expect(afterFirstOpens("a", "c", chat("b"))).toEqual(chat("b"));
+  });
+
+  it("swaps when the first pane opens the second pane's agent", () => {
+    expect(afterFirstOpens("a", "b", chat("b"))).toEqual(chat("a"));
+    expect(afterFirstOpens(null, "b", { terminal: "b", screen: true })).toBeNull();
+  });
+
+  it("closes the second pane when the first one empties", () => {
+    expect(afterFirstOpens("a", null, chat("b"))).toBeNull();
+  });
+
+  it("opens beside, or swaps when asked to open the first pane's agent", () => {
+    expect(openSecond("a", null, "b")).toEqual({ first: "a", second: chat("b") });
+    expect(openSecond("a", chat("b"), "c")).toEqual({ first: "a", second: chat("c") });
+    expect(openSecond("a", { terminal: "b", screen: true }, "a")).toEqual({ first: "b", second: chat("a") });
+    expect(openSecond("a", null, "a")).toEqual({ first: "a", second: null });
+  });
+
+  it("closes the second pane's screen, then the pane, then leaves Back to the stack", () => {
+    expect(backStep({ terminal: "b", screen: true }, true)).toBe("second-screen");
+    expect(backStep(chat("b"), true)).toBe("second");
+    expect(backStep(null, true)).toBeNull();
+    // Folded: the pane isn't shown, so Back is the phone's as always.
+    expect(backStep(chat("b"), false)).toBeNull();
+  });
+});
+
+describe("remembered panes", () => {
+  it("reads any saved shape field by field", () => {
+    expect(readSavedPanes({ first: "a", second: { terminal: "b", screen: true }, split: 0.6 })).toEqual({ first: "a", second: { terminal: "b", screen: true }, split: 0.6 });
+    expect(readSavedPanes({ second: { terminal: 3 }, split: "x" })).toEqual({ first: null, second: null, split: null });
+    expect(readSavedPanes(null)).toEqual({ first: null, second: null, split: null });
+  });
+
+  it("restores both agents only when both still exist and the first pane is free", () => {
+    const saved = { first: "a", second: chat("b"), split: null };
+    const all = () => true;
+    expect(restorePanes(saved, all, null)).toEqual({ first: "a", second: chat("b") });
+    expect(restorePanes(saved, all, "a")).toEqual({ first: "a", second: chat("b") });
+    expect(restorePanes(saved, all, "z")).toBeNull();
+    expect(restorePanes(saved, (t) => t !== "b", null)).toBeNull();
+    expect(restorePanes(saved, (t) => t !== "a", null)).toBeNull();
+    expect(restorePanes({ ...saved, second: chat("a") }, all, null)).toBeNull();
+  });
+});
