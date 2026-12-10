@@ -5,7 +5,7 @@
 // search) lives in stores, so folding the phone keeps it.
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { router, useGlobalSearchParams } from "expo-router";
+import { useGlobalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,13 +14,14 @@ import { DEMO_MACHINE } from "@/client/demo/data";
 import type { AgentSummary } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { useNow } from "@/lib/useNow";
-import { openAgent, routes } from "@/navigation";
+import { openAgent } from "@/navigation";
 import { getConnection } from "@/state/connect";
 import { useAgents, useConnectionStatus, useFeature, useSidebar } from "@/state/hooks";
 import { useMachines } from "@/state/machines";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
 import { AppBar, Chip, EmptyState, Icon, IconButton, Icons, Skeleton, Text, useIsWide } from "@/ui";
+import { SettingsButton } from "@/features/update/SettingsButton";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { AgentActionsSheet, type AgentActions } from "./AgentActionsSheet";
 import { AgentRow, HelpersToggle, ROW } from "./AgentRow";
@@ -368,7 +369,7 @@ function InboxHeader({ elevated }: { elevated: boolean }) {
           <>
             <IconButton icon={searchOpen ? Icons.X : Icons.Search} label={searchOpen ? "Close search" : "Search agents"} onPress={() => setSearchOpen(!searchOpen)} />
             <IconButton icon={Icons.SlidersHorizontal} label="List options" onPress={() => setListOptions(true)} />
-            <IconButton icon={Icons.Settings} label="Settings" onPress={() => router.push(routes.settings)} />
+            <SettingsButton />
           </>
         }
       />
