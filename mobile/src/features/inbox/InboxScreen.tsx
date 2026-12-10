@@ -300,7 +300,7 @@ function InboxHeader({ elevated }: { elevated: boolean }) {
             setDemoControls(true);
           }}
           hitSlop={8}
-          className="h-5 justify-center rounded-full bg-accent-soft px-2"
+          className="min-h-5 justify-center rounded-full bg-accent-soft px-2 py-px"
         >
           <Text variant="micro" weight="medium" tone="accent" maxFontSizeMultiplier={1.3}>
             DEMO
