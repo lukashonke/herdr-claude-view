@@ -5,6 +5,7 @@
 
 import type { ServerWebSocket } from "bun";
 import { hostname } from "os";
+import { AppBuilds } from "./appbuild.ts";
 import { Attachments, MAX_ATTACHMENT, MAX_ATTACHMENTS_PER_SEND, pasteText, readCapped } from "./attachments.ts";
 import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
@@ -53,6 +54,9 @@ export interface MobileOptions {
   writeAllow?: string[];
   /** The Herdr app's CLI (new terminals: its spaces, naming a tab). */
   herdrApp?: string[];
+  /** Where the phone app's release build is (default: mobile/dist next to this code, or
+   *  $HERDR_CLAUDE_VIEW_APP_DIR). */
+  appDir?: string;
   inbox?: Inbox;
   /** The desktop sidebar's arrangement; default: read from the Herdr app on this machine. */
   sidebar?: Pick<SidebarSource, "subscribe">;
@@ -76,6 +80,7 @@ export class Mobile {
   private stateDir: string;
   private allow: string[];
   private herdrApp: string[];
+  private builds: AppBuilds;
   private log: (line: string) => void;
   private sockets = new Set<Socket>();
   private pending = new Set<Socket>(); // in the order they opened
@@ -91,6 +96,7 @@ export class Mobile {
     this.hosts = o.hosts ?? new Set();
     this.allow = o.writeAllow ?? parseAllow();
     this.herdrApp = o.herdrApp ?? ["herdr-app"];
+    this.builds = new AppBuilds(o.appDir);
     this.inbox = o.inbox ?? new Inbox();
     this.sidebar = o.sidebar ?? new SidebarSource(this.inbox);
     this.attachments = new Attachments(this.stateDir);
@@ -229,6 +235,26 @@ export class Mobile {
           const r = await startTerminal(checked.body, { herdrApp: this.herdrApp, log: this.log });
           this.logWrite(r.ok ? r.terminal : "-", what, r.ok ? "ok" : `refused (${r.status}): ${r.reason}`);
           return r.ok ? Response.json({ terminal: r.terminal } satisfies NewTerminal) : fail(r.status, r.reason);
+        }),
+      },
+      "/m/app": {
+        GET: guard(async () => {
+          const offer = await this.builds.current();
+          return offer.build ? Response.json(offer.build) : fail(404, offer.reason);
+        }),
+      },
+      "/m/app/apk": {
+        GET: guard(async () => {
+          const offer = await this.builds.current();
+          if (!offer.build) return fail(404, offer.reason);
+          this.log(`${new Date().toISOString()} app download ${offer.build.version} (${offer.build.versionCode})`);
+          return new Response(Bun.file(offer.apk), {
+            headers: {
+              "Content-Type": "application/vnd.android.package-archive",
+              "Content-Disposition": `attachment; filename="herdr-chat-${offer.build.versionCode}.apk"`,
+              "Cache-Control": "no-store",
+            },
+          });
         }),
       },
       "/m/attachments/:aid": {
