@@ -37,6 +37,29 @@ export interface ConnectionSink {
   unavailable(terminal: string, reason: string): void;
 }
 
+/** A picture file on the phone, ready to upload. */
+export interface PictureFile {
+  uri: string;
+  /** image/png, image/jpeg, image/webp or image/gif */
+  type: string;
+  bytes: number;
+}
+
+/** A picture the bridge holds for a later send. */
+export interface AttachedPicture {
+  id: string;
+  bytes: number;
+  type: string;
+}
+
+export type AttachResult = { ok: true; picture: AttachedPicture } | { ok: false; reason: string };
+
+/** Where an attached picture can be loaded from (an image component's source). */
+export interface PictureSource {
+  uri: string;
+  headers?: Record<string, string>;
+}
+
 export interface Connection {
   readonly kind: "bridge" | "demo";
   /** Open the connection and keep it open (reconnecting) until stop(). */
@@ -54,7 +77,12 @@ export interface Connection {
   screen(terminal: string): Promise<Screen>;
   /** Resolves with the gate; a closed gate (409) resolves too, with `ok: false`. `overDraft`:
    *  send although Claude's input box shows text (`Gate.draft`); see SendBody. */
-  send(terminal: string, text: string, opts?: { overDraft?: boolean }): Promise<Gate>;
+  send(terminal: string, text: string, opts?: { overDraft?: boolean; attachments?: string[] }): Promise<Gate>;
+  /** Upload one picture for a later send's `attachments`. A refusal (too big, wrong type)
+   *  resolves with `ok: false`; `onProgress` gets 0..1 as the bytes go out. */
+  attach(terminal: string, file: PictureFile, onProgress?: (fraction: number) => void): Promise<AttachResult>;
+  /** Where to load an attached picture from; null when it can't be shown. */
+  pictureSource(id: string): PictureSource | null;
   /** Empty Claude's input box (only when the gate reports a `draft` and Claude isn't working). */
   clearDraft(terminal: string): Promise<ActionResult>;
   interrupt(terminal: string): Promise<ActionResult>;

@@ -2,7 +2,7 @@
 // repo root). No React Native imports: the platform pieces (WebSocket, fetch, timers) come in
 // through BridgeDeps, so the unit tests can drive it with fakes. App lifecycle (foreground,
 // network change) is wired outside, in src/state/lifecycle.ts, which calls reconnectNow().
-import { RequestError, type Connection, type ConnectionSink } from "./connection";
+import { RequestError, type AttachResult, type Connection, type ConnectionSink, type PictureFile, type PictureSource } from "./connection";
 import type {
   ActionResult,
   ClientFrame,
@@ -26,9 +26,20 @@ export interface SocketLike {
   close(code?: number, reason?: string): void;
 }
 
+/** One file sent as a request's raw body, with upload progress. */
+export interface UploadRequest {
+  url: string;
+  fileUri: string;
+  contentType: string;
+  headers: Record<string, string>;
+  onProgress?: (sent: number, total: number) => void;
+}
+
 export interface BridgeDeps {
   openSocket(url: string): SocketLike;
   fetch: typeof fetch;
+  /** Sends a file's bytes (the app's file system module). Without it, pictures can't be attached. */
+  upload?: (req: UploadRequest) => Promise<{ status: number; body: string }>;
   now(): number;
   random(): number;
   setTimeout(fn: () => void, ms: number): unknown;
@@ -333,10 +344,35 @@ export class BridgeConnection implements Connection {
     return this.request<Screen>("GET", `/m/t/${encodeURIComponent(terminal)}/screen`);
   }
 
-  send(terminal: string, text: string, opts?: { overDraft?: boolean }): Promise<Gate> {
+  send(terminal: string, text: string, opts?: { overDraft?: boolean; attachments?: string[] }): Promise<Gate> {
     // A closed gate comes back as 409 with the Gate as the body: that is an answer, not an error.
-    const body: SendBody = opts?.overDraft ? { text, overDraft: true } : { text };
+    // `attachments` is the bridge's 0.4.0 field; older bridges ignore it (attach fails first there).
+    const body: SendBody & { attachments?: string[] } = { text };
+    if (opts?.overDraft) body.overDraft = true;
+    if (opts?.attachments?.length) body.attachments = opts.attachments;
     return this.request<Gate>("POST", `/m/t/${encodeURIComponent(terminal)}/send`, body, [409]);
+  }
+
+  async attach(terminal: string, file: PictureFile, onProgress?: (fraction: number) => void): Promise<AttachResult> {
+    const upload = this.deps.upload;
+    if (!upload) return { ok: false, reason: "This version of the app can't send pictures" };
+    let res: { status: number; body: string };
+    try {
+      res = await upload({
+        url: `${this.base}/m/t/${encodeURIComponent(terminal)}/attach`,
+        fileUri: file.uri,
+        contentType: file.type,
+        headers: { Authorization: `Bearer ${this.options.token}`, Accept: "application/json" },
+        onProgress: onProgress && ((sent, total) => onProgress(total > 0 ? sent / total : 0)),
+      });
+    } catch (e) {
+      return { ok: false, reason: `Couldn't upload the picture (${errorText(e)})` };
+    }
+    return attachResult(res);
+  }
+
+  pictureSource(id: string): PictureSource {
+    return { uri: `${this.base}/m/attachments/${encodeURIComponent(id)}`, headers: { Authorization: `Bearer ${this.options.token}` } };
   }
 
   clearDraft(terminal: string): Promise<ActionResult> {
@@ -421,6 +457,23 @@ export async function bridgeRequest<T>(
   if (okStatus && json !== undefined) return json as T;
   const reason = isResult(json) && !json.ok ? json.reason : `HTTP ${res.status}`;
   throw new RequestError(res.status === 401 || res.status === 403 ? `Not allowed: ${reason}` : reason, res.status);
+}
+
+/** The bridge's answer to an upload: the picture's id, or its reason for refusing it. */
+export function attachResult(res: { status: number; body: string }): AttachResult {
+  let json: unknown;
+  try {
+    json = JSON.parse(res.body);
+  } catch {
+    json = undefined;
+  }
+  const v = json as { id?: unknown; bytes?: unknown; type?: unknown } | undefined;
+  if (res.status >= 200 && res.status < 300 && v && typeof v.id === "string")
+    return { ok: true, picture: { id: v.id, bytes: typeof v.bytes === "number" ? v.bytes : 0, type: typeof v.type === "string" ? v.type : "" } };
+  if (isResult(json) && !json.ok) return { ok: false, reason: json.reason };
+  if (res.status === 413) return { ok: false, reason: "The picture is too big for the bridge" };
+  if (res.status === 404) return { ok: false, reason: "The bridge on this computer can't take pictures yet. Update herdr-claude-view." };
+  return { ok: false, reason: `The bridge refused the picture (HTTP ${res.status})` };
 }
 
 function isResult(v: unknown): v is ActionResult {

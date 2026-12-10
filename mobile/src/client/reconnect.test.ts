@@ -295,10 +295,12 @@ describe("BridgeConnection", () => {
     });
     await h.conn.send("t1", "hi");
     await h.conn.send("t1", "hi", { overDraft: true });
+    await h.conn.send("t1", "", { attachments: ["a1", "a2"] });
     await h.conn.clearDraft("t1");
     expect(calls).toEqual([
       { url: "http://100.1.2.3:7841/m/t/t1/send", body: { text: "hi" } },
       { url: "http://100.1.2.3:7841/m/t/t1/send", body: { text: "hi", overDraft: true } },
+      { url: "http://100.1.2.3:7841/m/t/t1/send", body: { text: "", attachments: ["a1", "a2"] } },
       { url: "http://100.1.2.3:7841/m/t/t1/clear-draft", body: {} },
     ]);
   });
