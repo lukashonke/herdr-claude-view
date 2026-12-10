@@ -47,7 +47,8 @@ export interface AgentSummary {
   /** herdr-core address on the bridge's machine, such as "t7". The id in every other call. */
   terminal: string;
   /** herdr-core's program key: "claude-code", "codex", …; "shell" for a phone-started terminal
-   *  that runs no agent (yet). */
+   *  that runs no agent (yet). A shell's `title`: its name, else its desktop tab's name unless
+   *  that is only the tab's number, else its folder's name. */
   program: string;
   /** True when the chat view works for it (Claude Code with a transcript). Else: screen view only. */
   chat: boolean;

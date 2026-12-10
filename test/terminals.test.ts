@@ -23,6 +23,9 @@ describe("the inbox row", () => {
 
   test("a phone-started shell: listed, program shell, no chat, idle, its space", () => {
     expect(summarize(shell, null, null)).toMatchObject({ terminal: "t9", program: "shell", chat: false, state: "idle", spaceId: "sp1", title: "hcv-test-sh" });
+    // Unnamed: its folder rather than the desktop's tab number; a tab renamed on the desktop wins.
+    expect(summarize({ ...shell, name: null }, null, null).title).toBe("shop");
+    expect(summarize({ ...shell, name: null, labels: { ...shell.labels, where: "Demo / deploy" } }, null, null).title).toBe("deploy");
   });
 
   test("other terminals without an agent stay out; the shell turns into an agent row", () => {

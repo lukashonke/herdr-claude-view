@@ -76,7 +76,8 @@ export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek 
     terminal: t.address,
     program,
     chat: program === "claude-code" && !!session && !!peek,
-    title: (shell && t.name) || peek?.title || t.labels?.["session.name"] || tab || (cwd ? basename(cwd) : "") || t.name || t.address,
+    // An unnamed tab is only numbered by the desktop: a shell is better known by its folder.
+    title: (shell && (t.name || (tab && !/^\d+$/.test(tab) ? tab : "") || (cwd ? basename(cwd) : ""))) || peek?.title || t.labels?.["session.name"] || tab || (cwd ? basename(cwd) : "") || t.name || t.address,
     space,
     spaceId: spaceId ?? t.labels?.["herdr.space"] ?? null,
     tab,
