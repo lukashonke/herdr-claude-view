@@ -122,6 +122,9 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
       onScroll={(e) => setView((v) => ({ ...v, x: e.nativeEvent.contentOffset.x }))}
       scrollEventThrottle={64}
       contentContainerStyle={{ paddingHorizontal: 8 }}
+      // Tabs cut at an edge fade out: more tabs that way, and two panes' strips side by side
+      // don't run into each other.
+      fadingEdgeLength={32}
     >
       {tabs.map((tab) => (
         <Tab
