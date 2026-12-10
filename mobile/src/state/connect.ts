@@ -10,6 +10,8 @@ import { create } from "zustand";
 import { BridgeConnection } from "@/client/bridge";
 import type { Connection } from "@/client/connection";
 import { DemoConnection } from "@/client/demo/demo";
+import { demoPictures } from "@/features/chat/demoPictures";
+import { uploadFile } from "@/lib/pictureIo";
 import { connectionKey } from "./connectionKey";
 import { getToken, useMachines, type Active } from "./machines";
 import { resetLiveData, storeSink } from "./stores";
@@ -34,7 +36,7 @@ export async function connectTo(active: Active): Promise<void> {
   useConnectState.setState({ connection: null, for: active });
   if (!active) return;
   let connection: Connection;
-  if (active.kind === "demo") connection = new DemoConnection(storeSink);
+  if (active.kind === "demo") connection = new DemoConnection(storeSink, { pictures: demoPictures() });
   else {
     const machine = useMachines.getState().machines.find((m) => m.id === active.id);
     const token = machine ? await getToken(machine.id) : null;
@@ -43,7 +45,7 @@ export async function connectTo(active: Active): Promise<void> {
       storeSink.status({ kind: "denied", reason: "This computer's pairing is missing. Pair it again." });
       return;
     }
-    connection = new BridgeConnection({ url: machine.url, token, client: clientInfo(), sink: storeSink });
+    connection = new BridgeConnection({ url: machine.url, token, client: clientInfo(), sink: storeSink, deps: { upload: uploadFile } });
   }
   useConnectState.setState({ connection });
   connection.start();

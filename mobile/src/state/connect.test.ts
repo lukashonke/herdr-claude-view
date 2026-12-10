@@ -5,6 +5,8 @@ const log: string[] = [];
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "test" }));
 vi.mock("expo-network", () => ({ addNetworkStateListener: () => ({ remove() {} }) }));
 vi.mock("react-native", () => ({ AppState: { addEventListener: () => ({ remove() {} }) } }));
+vi.mock("@/lib/pictureIo", () => ({ uploadFile: () => Promise.reject(new Error("no uploads in this test")) }));
+vi.mock("@/features/chat/demoPictures", () => ({ demoPictures: () => ({}) }));
 vi.mock("@/client/bridge", () => ({
   BridgeConnection: class {
     constructor(private readonly o: { url: string }) {}
