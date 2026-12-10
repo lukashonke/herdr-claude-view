@@ -51,7 +51,9 @@ export function startTerminal(body: NewTerminalBody, deps: StartDeps): Promise<S
 }
 
 async function start(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
-  const mine = json((await hc(["ls", "--json", "--label", `${PHONE_LABEL}=1`])).out)?.terminals;
+  // Counted by herdr, or not started at all: a failed or hung count never lets a start through.
+  const counted = await hc(["ls", "--json", "--label", `${PHONE_LABEL}=1`]);
+  const mine = counted.code === 0 ? json(counted.out)?.terminals : null;
   if (!Array.isArray(mine)) return { ok: false, status: 502, reason: "herdr isn't answering on the computer" };
   const live = mine.filter((t: { state?: string }) => t?.state === "live").length;
   if (live >= MAX_PHONE_TERMINALS)

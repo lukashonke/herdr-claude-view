@@ -1,7 +1,7 @@
 // Shared by the /m/ tests: a Mobile on a random port with an inbox of invented terminals, and a fake
 // `hc` on PATH that answers from fixtures and records what it was asked. Nothing reaches a real herdr.
 
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { summarize, type HerdrTerminal, type Inbox } from "../src/agents.ts";
@@ -87,6 +87,7 @@ for a in "$@"; do printf '%s\\037' "$a"; done >> ${JSON.stringify(join(dir, "cal
 printf '\\036' >> ${JSON.stringify(join(dir, "calls"))}
 cmd="$1"; t=""
 for a in "$@"; do if [ "$prev" = "--" ]; then t="$a"; fi; prev="$a"; done
+if [ -f ${JSON.stringify(dir)}/"$cmd.sh" ]; then . ${JSON.stringify(dir)}/"$cmd.sh"; fi
 if [ -f ${JSON.stringify(dir)}/"$cmd.$t.json" ]; then cat ${JSON.stringify(dir)}/"$cmd.$t.json"; exit 0; fi
 if [ -f ${JSON.stringify(dir)}/"$cmd.json" ]; then cat ${JSON.stringify(dir)}/"$cmd.json"; exit 0; fi
 echo '{}'
@@ -97,6 +98,9 @@ echo '{}'
   process.env.PATH = `${join(dir, "bin")}:${path}`;
   return {
     set: (name: string, value: unknown) => writeFileSync(join(dir, `${name}.json`), JSON.stringify(value)),
+    /** Shell run first for a command (`$FIX` is the fixture folder); it may answer and exit itself. */
+    script: (cmd: string, body: string | null) =>
+      body === null ? rmSync(join(dir, `${cmd}.sh`), { force: true }) : writeFileSync(join(dir, `${cmd}.sh`), `FIX=${JSON.stringify(dir)}\n${body}\n`),
     calls: (): string[][] => {
       try {
         return readFileSync(join(dir, "calls"), "utf8").split("\x1e").filter(Boolean).map((l) => l.split("\x1f").slice(0, -1));

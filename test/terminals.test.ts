@@ -117,4 +117,38 @@ if [ "$1" = ls ]; then echo '${JSON.stringify({ spaces: [{ id: "sp1", name: "Dem
     expect(r.status).toBe(401);
     anywhere.stop();
   });
+
+  test("herdr can't count the open ones (hc ls fails or hangs): refused, nothing started", async () => {
+    hc.clear();
+    const refused: [number, unknown] = [502, { ok: false, reason: "herdr isn't answering on the computer" }];
+    try {
+      hc.script("ls", `echo '{"error":{"kind":"unavailable","message":"no server"}}' >&2; exit 1`);
+      expect(await m.post("/m/terminals", { space: "sp1" })).toEqual(refused);
+      hc.script("ls", `echo '{"terminals":[]}'; exit 1`); // an answer, but from a failed call
+      expect(await m.post("/m/terminals", { space: "sp1" })).toEqual(refused);
+      hc.script("ls", "exec sleep 30");
+      const t = Date.now();
+      expect(await m.post("/m/terminals", { space: "sp1" })).toEqual(refused);
+      expect(Date.now() - t).toBeLessThan(6000);
+      expect(runs()).toEqual([]);
+    } finally {
+      hc.script("ls", null);
+    }
+  }, 15_000);
+
+  test("two starts at once with 9 open: exactly one passes", async () => {
+    hc.clear();
+    phoneShells(9);
+    // A slow count, and a start that makes it 10: two unserialized starts would both see 9.
+    hc.script("ls", "sleep 0.3");
+    hc.script("run", `echo '{"terminals":${JSON.stringify(Array.from({ length: 10 }, (_, i) => ({ address: `t${i}`, state: "live" })))}}' > "$FIX/ls.json"; echo '{"address":"t9"}'; exit 0`);
+    try {
+      const both = await Promise.all([m.post("/m/terminals", { space: "sp1" }), m.post("/m/terminals", { space: "sp1" })]);
+      expect(both.map(([status]) => status).sort()).toEqual([200, 429]);
+      expect(runs()).toHaveLength(1);
+    } finally {
+      hc.script("ls", null);
+      hc.script("run", null);
+    }
+  });
 });
