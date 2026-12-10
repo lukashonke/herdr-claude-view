@@ -41,6 +41,30 @@ Tailscale app signed in on the phone). The bridge is part of the desktop ⌘I se
 
 To take the phone API off the tailnet again: `herdr-claude-view listen off`, then `restart`.
 
+### Updating the app
+
+After the first install, the phone updates itself from the computer it's paired with.
+`npm run android:release` builds the APK, and `scripts/publish-apk.mjs` then puts it in
+`mobile/dist/`. It writes `herdr-chat.apk` and, last, `herdr-chat.json` (version and versionCode
+read from the APK with aapt2, size, sha256, md5). The bridge offers that build at `GET /m/app`
+(see `../src/protocol.ts`). Raise `version` and `android.versionCode` in `app.json` for every
+release, because the app only offers a build with a higher versionCode.
+
+On the phone, Settings → About shows an **Update to x.y.z** row and the Settings button gets a dot.
+There is no dialog. The app checks when a computer connects and when it comes to the
+foreground, at most once an hour per computer; the row's **Check again** always checks. A tap on
+the row then:
+
+1. downloads the APK to the app's cache, with progress and Cancel;
+2. checks the size and sha256, and deletes a damaged file;
+3. hands the file to Android's installer.
+
+The first time, Android asks to allow installs from Herdr Chat. The row says how, and the
+install continues when you come back. Android accepts the APK only if it's signed with the same
+key (see [Release signing](#release-signing)), so the update keeps the pairing. Downloads are
+deleted the next time the app starts. A computer whose bridge predates `/m/app` shows nothing.
+The demo offers a fake next build and walks the same steps, up to a pretend installer.
+
 ## Prerequisites (macOS)
 
 - Node 22+ and npm. The app has its own `node_modules`. Run `npm install` here, not at the repo root.
@@ -119,7 +143,7 @@ once for phones that have a build signed with the debug key from before this exi
 
 ```sh
 npm run typecheck   # tsc --noEmit
-npm test            # vitest: reconnect state machine, op applying, demo, pairing links, tokens
+npm test            # vitest: reconnect state machine, op applying, demo, pairing links, tokens, update
 npm run gen:theme   # after editing src/theme/tokens.ts (a test fails if you forget)
 ```
 
@@ -142,7 +166,10 @@ src/theme/                tokens.ts (source of truth), generated CSS, appearance
 src/client/               Connection interface, BridgeConnection, reconnect state machine,
                           demo/ (DemoConnection and its invented data)
 src/state/                zustand stores, session reducer, settings, paired machines, hooks
+src/features/update/      in-app update: model.ts (pure states and rules), updater.ts (the steps,
+                          injected deps), runtime.ts (bridge, download, Android installer, demo)
 src/lib/                  cn, time, pairing link parser, haptics
+scripts/publish-apk.mjs   puts a built APK and its herdr-chat.json in dist/ for the bridge
 src/navigation.ts         route helpers (openAgent, goHome)
 ```
 
