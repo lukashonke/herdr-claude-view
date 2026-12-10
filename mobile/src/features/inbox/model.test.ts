@@ -248,14 +248,14 @@ describe("buildInbox, grouped by space", () => {
     const inbox = buildInbox(fleet(), { sidebar: sidebar() });
     expect(inbox.workspace).toBe("default");
     expect(shape(inbox.items)).toEqual([
-      "@ docs (high priority)",
+      "@ docs (1 agent)",
       "docs1",
       "@ shop (2 agents)",
       "shop2",
       "shop1",
-      "@ infra (low priority)",
+      "@ infra (1 agent)",
       "infra1",
-      "@ api (low priority)",
+      "@ api (1 agent)",
       "api1",
       "@ scratch (1 agent)",
       "named",
@@ -305,7 +305,7 @@ describe("buildInbox, grouped by space", () => {
   it("nests helpers under their parent in the parent's space, or lists them flat", () => {
     const list = [inSpace("shop", { terminal: "p", state: "working" }), inSpace("docs", { terminal: "h", parent: "p", state: "blocked" })];
     expect(shape(buildInbox(list, { sidebar: sidebar() }).items)).toEqual(["@ shop (2 agents)", "p", "+ p open 0/1", "  h"]);
-    expect(shape(buildInbox(list, { sidebar: sidebar(), list: { show: { helpers: false } } }).items)).toEqual(["@ docs (high priority)", "h", "@ shop (1 agent)", "p"]);
+    expect(shape(buildInbox(list, { sidebar: sidebar(), list: { show: { helpers: false } } }).items)).toEqual(["@ docs (1 agent)", "h", "@ shop (1 agent)", "p"]);
   });
 });
 
@@ -367,7 +367,7 @@ describe("buildInbox, workspaces and show options", () => {
   it("searches every workspace and finds what the toggles hide", () => {
     const opts = { sidebar: sidebar(), list: { show: { idle: false, lowPriority: false } } };
     expect(shape(buildInbox(fleet(), { ...opts, query: "core1" }).items)).toEqual(["@ core (1 agent)", "core1"]);
-    expect(shape(buildInbox(fleet(), { ...opts, query: "api1" }).items)).toEqual(["@ api (low priority)", "api1"]);
+    expect(shape(buildInbox(fleet(), { ...opts, query: "api1" }).items)).toEqual(["@ api (1 agent)", "api1"]);
   });
 
   it("hides idle agents but keeps a parent whose helper is busy", () => {
@@ -385,7 +385,7 @@ describe("buildInbox, workspaces and show options", () => {
 
   it("hides lowered spaces when asked, and counts what it hid", () => {
     const inbox = buildInbox(fleet(), { sidebar: sidebar(), list: { show: { lowPriority: false } } });
-    expect(shape(inbox.items).filter((l) => l.startsWith("@"))).toEqual(["@ docs (high priority)", "@ shop (2 agents)", "@ scratch (1 agent)", "@ No space (1 agent)"]);
+    expect(shape(inbox.items).filter((l) => l.startsWith("@"))).toEqual(["@ docs (1 agent)", "@ shop (2 agents)", "@ scratch (1 agent)", "@ No space (1 agent)"]);
     expect(inbox.hiddenByOptions).toBe(2);
   });
 

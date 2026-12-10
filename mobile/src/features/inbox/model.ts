@@ -204,7 +204,7 @@ export type InboxItem =
       key: string;
       space: SpaceInfo;
       look: PriorityLook;
-      /** "3 agents", "high priority" or "low priority". */
+      /** "3 agents". The tint and dimming already say the priority. */
       label: string;
       count: number;
       /** A worktree's space right under its checkout's (Match on): drawn indented, with a branch
@@ -435,7 +435,7 @@ export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions =
     for (const g of ordered) {
       const look = priorityLook(g.space, o.matchMac);
       const count = g.fams.reduce((n, f) => n + 1 + f.helpers.length, 0);
-      const label = look.high ? "high priority" : look.dim ? "low priority" : `${count} ${count === 1 ? "agent" : "agents"}`;
+      const label = `${count} ${count === 1 ? "agent" : "agents"}`;
       const worktree = o.matchMac && g.space.worktreeOf !== null && g.space.worktreeOf === checkout;
       if (!worktree) checkout = g.space.worktreeOf === null ? g.space.key : null;
       stickyIndices.push(items.length);

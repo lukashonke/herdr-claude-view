@@ -112,8 +112,8 @@ Screens
 1. **Pair** (first run, and Settings → Machines): scan the QR, or paste the link. Stores URL +
    token per machine in secure storage. Shows connection state and errors plainly.
 2. **Inbox**: by default grouped by space, like the desktop sidebar (`sidebar` frame): a header
-   per space with its colored letter avatar, name, `repo · branch` and ahead/behind, and a count
-   or "high/low priority"; two-line agent rows under it (state dot, title, status or preview,
+   per space with its colored letter avatar, name, `repo · branch` and ahead/behind, and the agent
+   count (priority shows only as the tint); two-line agent rows under it (state dot, title, status or preview,
    time, unread dot). Worktree spaces sit under their checkout. A Default / Personal switch under
    the header follows the desktop's workspace; an amber dot marks the other one when an agent
    there needs you. **List options** (sliders button): match the Mac's sidebar (its order and
