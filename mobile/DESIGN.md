@@ -81,7 +81,10 @@ something from text, such as a row height, use `useTypeScale()` and never a hard
    between the panes: 280 dp at least, and never so wide that the detail pane gets under
    360 dp. A double tap on the line restores 380, and letting go well left of the minimum
    (under 200 dp) hides the list. The toggle at the top left of an open agent's header hides
-   and shows it. Screens must not assume they fill the window.
+   and shows it. Screens must not assume they fill the window. From 720 dp a second agent can
+   sit right of the first: each pane keeps 360 dp, the line between them is the same line (same
+   grip, same grab rule, double tap for halves), and the list narrows to fit beside both (280 dp
+   at least) or steps aside while the second pane is open. Only offer "beside" where it fits.
 5. Haptics go through `haptic()` in `src/lib/haptics.ts`, which respects the setting. Use `tap`
    for presses, `select` for toggles and segment changes, and `success`, `warning` or `error`
    for outcomes.
@@ -97,13 +100,20 @@ something from text, such as a row height, use `useTypeScale()` and never a hard
 An open agent whose space the desktop knows gets the space bar (`src/features/shell/SpaceBar.tsx`)
 instead of a title:
 
-- **Top row**: the lead button (back on a phone, the list toggle on a wide screen), the space's
-  avatar and name with the list header's rules (high priority tinted, lowered dimmed, `repo ·
-  branch` and ahead/behind only where unusual), and the view's actions on the right.
+- **Top row**: the lead button (back on a phone, the list toggle on a wide screen, an X that
+  closes the second pane in the second pane), the space's avatar and name with the list header's
+  rules (high priority tinted, lowered dimmed, `repo · branch` and ahead/behind only where
+  unusual), and the view's actions on the right. Where two panes fit and the second is closed,
+  the first pane's actions start with a quiet split button (`fg-muted`) that opens the space's
+  most urgent other agent beside it; it is absent when the space has no other agent.
 - **Tabs**: one per agent of the space, helpers right after their parent with a `↳` mark. A tab
   is the state dot, the title (cut at 240 dp) and the unread dot. The open tab is `fg` semibold
   over a 2 dp accent line; the others are `fg-muted`. The strip scrolls sideways and keeps the
   open tab in view. The order never follows state, so a tab never moves under the finger.
+  When the bridge can start terminals, the strip ends in a `fg-muted` + (New terminal).
+- A terminal that runs no agent (a shell started from the phone) has a small terminal glyph in
+  the dot's place, in tabs and in list rows, and no label: its status line says "No agent
+  running".
 - The bar always ends in a hairline (the tabs need a floor). It turns `border-strong` once
   content scrolls under it.
 

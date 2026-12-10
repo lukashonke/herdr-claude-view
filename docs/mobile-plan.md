@@ -155,6 +155,22 @@ The line between them can be dragged (the list 280 dp at least, the chat 360 dp 
 tap restores 380 dp), and the list can be hidden for a full-width agent (the toggle at the top
 left of the agent's header, or letting go of the line under 200 dp). Both are remembered.
 
+Two agents side by side (0.4.0, from 720 dp): a second pane right of the first, a whole agent page
+with its own space bar, tabs, chat or screen and composer. It opens from the split button in the
+space bar (the space's most urgent other agent), Open beside in the agent sheet, or a long press
+on a tab; its X closes it. Each pane keeps 360 dp; the line between them drags like the list's
+(double tap: halves). The list narrows to fit beside both (280 dp at least), else steps aside
+while the second pane is open; its toggle then closes the second pane. The list, links and
+notifications open in the first pane. One agent is never in both: opening the other pane's agent
+swaps the two. Back closes the second pane's screen, then the second pane, then goes back in the
+first. Both agents and the split come back after a restart; a pane whose agent is gone closes.
+
+New terminal (0.4.0, when the bridge lists `"terminals"`): a + at the end of an agent's tabs, or a
+long press on a space's header in the list, opens a sheet with an optional Run line (the last one
+comes back). Start waits up to 15 s for the terminal in the agents list, then opens it where it
+was asked for (that pane, in place of the tab; from the list, the first pane). A shell that runs
+no agent shows a terminal glyph instead of the state dot, and "No agent running".
+
 Demo mode: with no machine paired, "Try the demo" runs the whole app on bundled invented data
 (a fake connection that implements the same client interface). This is also how screens are
 developed and screenshotted without the real bridge, and how the two sides are built in parallel.

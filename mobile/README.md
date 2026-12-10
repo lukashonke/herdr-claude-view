@@ -162,8 +162,9 @@ src/app/                  routes (expo-router), thin: each file renders a featur
                           (the frame, drag handle and list toggle are features/shell/ListPane.tsx)
   (main)/index.tsx        Inbox          (main)/t/[terminal]/index.tsx   Chat
   (main)/t/[terminal]/screen.tsx Screen  pair.tsx, settings.tsx
-src/features/             screens: pair, settings, inbox, chat, screen; shell (the wide frame,
-                          the agent header's space bar and tabs, the connection banner)
+src/features/             screens: pair, settings, inbox, chat, screen; shell (the wide frame and
+                          its two panes, the agent header's space bar and tabs, the new
+                          terminal sheet, the connection banner)
 src/ui/                   design system primitives, see DESIGN.md
 src/theme/                tokens.ts (source of truth), generated CSS, appearance hooks
 src/client/               Connection interface, BridgeConnection, reconnect state machine,
@@ -252,9 +253,44 @@ On 700 dp and wider (an unfolded Fold) the list sits left of the open agent
   only hides while an agent is open; back on the empty pane it shows again and stays.
 - Width and hidden state are saved with the list's prefs.
 
+### Two agents side by side
+
+From 720 dp (two panes of 360 dp) a second agent can sit right of the first
+(`src/features/shell/panes.ts` holds every rule and its tests, `paneStore.ts` saves them,
+`pane.tsx` gives each agent page its pane's navigation):
+
+- **Open**: the split button in the space bar opens the space's most urgent other agent; *Open
+  beside* in the agent sheet (long press a row) and a long press on a tab open any agent. They are
+  only offered where two panes fit.
+- **The second pane** is a whole agent page: its own space bar and tabs, chat or screen, blocked
+  card and composer. Its Screen button swaps that pane to the screen and back. Its X closes it.
+- **Widths**: the line between the panes drags like the list's (same grab rule; double tap gives
+  halves; TalkBack: "Width of the two agents"). The list narrows to fit beside both, 280 dp at
+  least (at 1050 dp: 330 dp); with no room for that it steps aside while the second pane is open,
+  and its toggle then closes the second pane.
+- **Where things open**: list taps, links and notifications go to the first pane. One agent is
+  never in both: opening the other pane's agent swaps the two, and both chats keep their place.
+  The first pane emptying closes the second.
+- **Back**: closes the second pane's screen, then the second pane, then goes back in the first.
+- **Restarts**: both agents and the split come back on a wide launch; if either agent is gone the
+  second pane closes quietly. A folded launch keeps them for the next unfold.
+
 Screenshots: `docs/screenshots/mobile/{light,dark}-inbox.png`, `{light,dark}-list-options.png`,
 `{light,dark}-wide.png` (a space open beside the list), `{light,dark}-wide-collapsed.png` (the list
-hidden) and `{light,dark}-chat-{folded,unfolded}.png` (a chat with its space's tabs).
+hidden), `{light,dark}-chat-{folded,unfolded}.png` (a chat with its space's tabs),
+`{light,dark}-two-panes.png` (two agents beside the list) and `{light,dark}-new-terminal.png`.
+
+## New terminal
+
+When the bridge lists the `terminals` feature (`useFeature`), a **+** at the end of an agent's tabs
+and a long press on a space's header in the list (TalkBack: *New terminal*) open a sheet
+(`src/features/shell/NewTerminalSheet.tsx`, steps in `newTerminal.ts`): the space, an optional
+*Run* line typed into the shell once it is ready (the last one comes back), and Start. Start posts
+`/m/terminals`, then waits up to 15 s for the terminal in the agents list and opens it in the pane
+the + was in (in place of the open tab), or in the first pane from the list. Progress shows in the
+sheet; a refusal or a terminal that doesn't show up says why. A terminal that runs no agent has a
+terminal glyph instead of the state dot and "No agent running"; once Claude Code starts in it and
+gets its first message it becomes a normal chat. An older bridge shows no +.
 
 ## Where the next work goes
 
