@@ -82,8 +82,18 @@ async function nameTab(tab: string, name: string, deps: StartDeps) {
   deps.log(`${new Date().toISOString()} new terminal: couldn't name tab ${tab}`);
 }
 
-/** hc send waits for the shell to be quiet (its prompt drawn) before it types. */
-async function typeRun(address: string, line: string, deps: StartDeps) {
+/**
+ * Types the line once the shell shows its prompt. hc send waits for a quiet moment, but a shell
+ * that is still loading prints nothing either: typed then, the terminal echoes the line above the
+ * prompt as well. So first the screen must show something, then settle.
+ */
+async function typeRun(address: string, line: string, deps: StartDeps, poll = 200) {
+  for (let i = 0; i < 50; i++) {
+    const text = json((await hcOn("read", address)).out)?.text;
+    if (typeof text === "string" && text.trim()) break;
+    await Bun.sleep(poll);
+  }
+  await Bun.sleep(poll * 2);
   const r = await hcOn("send", address, [line], 30_000);
   deps.log(`${new Date().toISOString()} write ${address} run: ${r.code === 0 ? "ok" : `failed (${r.code})`}`);
 }

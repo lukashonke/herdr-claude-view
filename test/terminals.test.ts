@@ -67,7 +67,11 @@ if [ "$1" = ls ]; then echo '${JSON.stringify({ spaces: [{ id: "sp1", name: "Dem
   test("starts a shell with the space's labels, in its folder, with no parent", async () => {
     hc.clear();
     hc.set("run", { address: "t9", state: "live" });
+    hc.set("read", { text: "" }); // the shell is still loading
     expect(await m.post("/m/terminals", { space: "sp1", name: "hcv-test-sh", run: "echo secret-words" })).toEqual([200, { terminal: "t9" }]);
+    await Bun.sleep(300);
+    expect(hc.calls().filter((c) => c[0] === "send")).toEqual([]); // nothing typed before the prompt shows
+    hc.set("read", { text: "demo@host ~ % " });
     const [call] = runs();
     expect(call?.slice(0, 7)).toEqual(["run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", folder]);
     expect(call?.slice(7)).toEqual(["--label", "herdr.space=sp1", "--label", expect.stringMatching(/^herdr\.tab=tb-phone-[0-9a-f]{16}$/), "--label", "hcv.phone=1", "--name", "hcv-test-sh"]);

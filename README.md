@@ -94,6 +94,18 @@ contract is `src/protocol.ts`. It gives the app the agents running in Herdr (an 
 session as display blocks with history paging, the agent's blocked dialog as buttons, and writes:
 send a message, interrupt, press keys, answer the dialog, mark seen.
 
+**What a paired phone can do on this computer** (anyone holding the pairing token can do the same):
+
+- Read every agent's chat and every local terminal's screen.
+- Type messages and press a fixed set of keys in any live terminal, and answer Claude's dialogs.
+- Send pictures to Claude Code. They are stored in the bridge's state folder for 7 days and
+  pasted into Claude as attached images.
+- **Start a new terminal**: a plain shell (your login shell) in a new tab of any open Herdr space,
+  in that space's folder, optionally with one command line typed into it. Together with typing,
+  this means a paired phone can run any command as you. Treat the token like an SSH key:
+  `herdr-claude-view pair --rotate` revokes it.
+- Download the phone app's own Android build, when `mobile/dist` has one (see below).
+
 <p>
   <img src="docs/screenshots/mobile/light-inbox.png" width="200" alt="The agent list grouped by space like the desktop sidebar, with a Default / Personal switch">
   <img src="docs/screenshots/mobile/light-blocked-card.png" width="200" alt="A chat with a permission dialog answered from the phone">
@@ -184,8 +196,33 @@ the machine's name.
   nothing rather than an exception; timer and promise callbacks log their errors, and the process
   logs any uncaught error and keeps serving the page and the phone. Every write is logged to the server log with
   time, terminal, action and outcome, but never the text.
+- **Pictures.** `POST /m/t/:id/attach` takes the raw file, at most 10 MiB, only for terminals
+  running Claude Code. Its type is read from its first bytes (PNG, JPEG, WebP or GIF; the
+  Content-Type header is ignored). It is kept as `<random id>.<ext>` (128 random bits) in
+  `$HERDR_CLAUDE_VIEW_STATE/attachments` (folder 0700, files 0600, at most 500 MB in all),
+  never in a project, so git never sees it, and deleted 7 days after upload. A send that names
+  pictures pastes their paths alone on one line before the text: Claude Code turns such a line
+  into attached images, as if they were pasted at the desktop, with no permission prompt and no
+  Read tool. In the chat, the prompt's user block lists the phone's pictures by id
+  (`GET /m/attachments/:id` loads one), learned from the line in which Claude Code records each
+  picture's source file; the picture data in the transcript never goes to the phone. The log
+  records time, terminal, size and type, never content.
+- **New terminals.** `POST /m/terminals` checks that the space is one of this machine's open
+  spaces (`herdr-app ls`), then runs `hc run --bg --no-parent` with no program (the login shell)
+  in the space's folder and Herdr's `herdr.space` and a new `herdr.tab` label; the Herdr app
+  adopts that as a new tab in the space without switching the desktop's view. With no parent it
+  outlives the bridge. A `name` also names the tab (`herdr-app do tab.rename`, the only command
+  the bridge sends the app). A `run` line (one line, no control characters) is typed once the
+  shell shows its prompt. The terminal carries the `hcv.phone` label, which keeps it in the inbox
+  as a `shell` row while no agent runs in it. Every start is logged with its space, never the
+  `run` text.
+- **The app's update.** `GET /m/app` describes `mobile/dist/herdr-chat.apk` (next to the bridge's
+  code; `HERDR_CLAUDE_VIEW_APP_DIR` overrides the folder) from its sidecar `herdr-chat.json`, and
+  `GET /m/app/apk` serves the file. A build is offered only while the APK's size, SHA-256 and MD5
+  match the sidecar; they are checked again only when either file's size or mtime changes.
 - **Write allowlist for development.** With `HERDR_CLAUDE_VIEW_WRITE_ALLOW=t7,my-test` (addresses
-  or names), every write to any other terminal is refused.
+  or names), every write to any other terminal is refused. New terminals are refused too, except
+  in spaces listed as `space:<id>`.
 
 ### What the bridge reads
 
@@ -238,7 +275,8 @@ the machine's name.
 | `HERDR_CLAUDE_VIEW_LISTEN_INSECURE` | (none) | `1` also allows other IP addresses (a LAN). Never `0.0.0.0` or `::`. |
 | `HERDR_CLAUDE_VIEW_STATE` | `~/.local/state/herdr-claude-view` | Hook mappings, the token, the server log. |
 | `HERDR_APP_HOME` | `~/.config/herdr-app` | Where the Herdr app keeps shared.json (read for the phone's sidebar). |
-| `HERDR_CLAUDE_VIEW_WRITE_ALLOW` | (none) | Only these terminals (addresses or names) accept writes. |
+| `HERDR_CLAUDE_VIEW_WRITE_ALLOW` | (none) | Only these terminals (addresses or names) accept writes, and new terminals start only in spaces listed as `space:<id>`. |
+| `HERDR_CLAUDE_VIEW_APP_DIR` | `mobile/dist` next to the code | Where the phone app's release build and its sidecar are. |
 
 A development bridge, beside the real server, that can only write to one throwaway terminal:
 
@@ -254,6 +292,12 @@ watches a session and pages its history back to the start. It only reads. It tak
 or the state folder, never from the command line. `--origin` makes its WebSocket send the Origin that
 React Native's does (`--origin <value>` sends any other, to see it refused). To resolve sessions started before the hook wrote
 into the development state folder, link its `terminals` folder to the real one.
+
+`scripts/mobile-roundtrip.ts` does the writes of a phone, one round trip per command, and checks
+the result: `picture` uploads a picture to a Claude terminal, sends it and waits for Claude's
+reply; `terminal` starts a shell in a space, waits for it in `agents`, types a line and re-runs it
+with keys; `app` downloads the offered build and checks its size and hashes. Point it only at
+terminals and spaces you use for testing, and remove the terminals it starts.
 
 ## How it works
 
@@ -289,6 +333,10 @@ Set `HERDR_CLAUDE_VIEW_PORT` or `HERDR_CLAUDE_VIEW_STATE` to override the port o
   final report.
 - **Rewinds** are detected when a typed prompt has a sibling prompt on the newest branch. The
   rewound branch is hidden.
+- **Pictures rely on Claude Code's paste.** It turns a pasted line of image paths into attached
+  images (checked on Claude Code 2.1.345). If a later version stops doing that, Claude gets the
+  paths as text and may ask to read the files. Paths are split at spaces, so a state folder whose
+  path has a space can't take pictures (the send says so).
 - **The server doesn't reload code.** After you pull changes, stop the server (`kill <pid>` from
   `status`) so that the next `open` restarts it.
 
