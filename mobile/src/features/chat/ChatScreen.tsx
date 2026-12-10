@@ -19,6 +19,7 @@ import { agentsStore, loadEarlier, patchAgent } from "@/state/stores";
 import { AppBar, Banner, Button, Icon, IconButton, Icons, Skeleton, StatusChip, Text } from "@/ui";
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
+import { isShell } from "../inbox/model";
 import { PaneLead } from "../shell/paneLead";
 import { usePane } from "../shell/pane";
 import { SpaceBar, useSpaceTabs } from "../shell/SpaceBar";
@@ -48,7 +49,7 @@ export function ChatScreen({ terminal }: { terminal: string }) {
   const meta = session.meta;
   const state: AgentState = (session.metaFresh ? meta?.state : undefined) ?? agent?.state ?? meta?.state ?? "unknown";
 
-  useMarkSeen(terminal, agent?.unread ?? false);
+  useMarkSeen(terminal, agent?.unread ?? false, !!agent && isShell(agent));
 
   // Keyed by terminal: the router reuses this screen when a link or the wide layout's detail pane
   // switches to another chat, and a reused list keeps the old chat's scroll offset (an empty feed).
@@ -429,8 +430,10 @@ function anchorFor(id: string, rows: ReadonlySet<string>): string | null {
 
 // ------------------------------------------------------------------ seen
 
-/** Tell the bridge the chat was looked at: when it opens, and when it turns unread while open. */
-function useMarkSeen(terminal: string, unread: boolean) {
+/** Tell the bridge the chat was looked at: when it opens, and when it turns unread while open. A
+ *  terminal that runs no agent has nothing to be read (the bridge refuses `seen` there) until an
+ *  agent starts in it. */
+function useMarkSeen(terminal: string, unread: boolean, agentless: boolean) {
   const connection = useConnection();
   const [focused, setFocused] = useState(false);
   const [foreground, setForeground] = useState(AppState.currentState === "active");
@@ -447,7 +450,7 @@ function useMarkSeen(terminal: string, unread: boolean) {
     return () => sub.remove();
   }, []);
   useEffect(() => {
-    if (!connection || !focused || !foreground || refused.current) return;
+    if (!connection || !focused || !foreground || agentless || refused.current) return;
     if (opened.current && !unread) return;
     opened.current = true;
     const was = unread;
@@ -462,5 +465,5 @@ function useMarkSeen(terminal: string, unread: boolean) {
       refused.current = true;
       if (was && agentsStore.getState().byTerminal[terminal]?.unread === false) patchAgent(terminal, { unread: true });
     }
-  }, [connection, focused, foreground, unread, terminal]);
+  }, [connection, focused, foreground, agentless, unread, terminal]);
 }
