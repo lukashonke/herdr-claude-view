@@ -61,13 +61,22 @@ export function spaceTabs(agents: readonly AgentSummary[], sidebar: Sidebar | nu
 
 /** The agent a tap on a space's header opens: the one that most needs the person (Needs you,
  *  then Done, Working, Idle), the newest of those. Null for a space without agents. */
-export function spaceEntry(agents: readonly AgentSummary[], sidebar: Sidebar | null, spaceKey: string, index = new SpaceIndex(sidebar)): AgentSummary | null {
-  const members = agents.filter((a) => index.of(a).key === spaceKey);
+export function spaceEntry(agents: readonly AgentSummary[], sidebar: Sidebar | null, spaceKey: string, index = new SpaceIndex(sidebar), except?: string): AgentSummary | null {
+  const members = agents.filter((a) => a.terminal !== except && index.of(a).key === spaceKey);
   return members.sort((a, b) => byUrgency(a, b) || a.terminal.localeCompare(b.terminal))[0] ?? null;
 }
 
-/** Agents that need the person, in any workspace, except the one on screen: the hidden list's
+/** What the space bar's split button opens beside `terminal`: the most urgent other agent of its
+ *  space (by the same order as a tap on the space's header), or null when it is alone there. */
+export function besideCandidate(agents: readonly AgentSummary[], sidebar: Sidebar | null, terminal: string): AgentSummary | null {
+  const index = new SpaceIndex(sidebar);
+  const a = agents.find((x) => x.terminal === terminal);
+  if (!a) return null;
+  return spaceEntry(agents, sidebar, index.of(a).key, index, terminal);
+}
+
+/** Agents that need the person, in any workspace, except those on screen: the hidden list's
  *  badge, so nothing waits unseen while the list is put away. */
-export function needYouElsewhere(agents: readonly AgentSummary[], open: string | null): number {
-  return agents.reduce((n, a) => n + Number(a.terminal !== open && needsYou(a)), 0);
+export function needYouElsewhere(agents: readonly AgentSummary[], ...open: (string | null | undefined)[]): number {
+  return agents.reduce((n, a) => n + Number(!open.includes(a.terminal) && needsYou(a)), 0);
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
-import { needYouElsewhere, spaceEntry, spaceTabs } from "./spaceTabs";
+import { besideCandidate, needYouElsewhere, spaceEntry, spaceTabs } from "./spaceTabs";
 
 const agent = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal">): AgentSummary => ({
   program: "claude-code",
@@ -101,5 +101,24 @@ describe("needYouElsewhere", () => {
     const agents = [...billing, agent({ terminal: "c1", spaceId: "core", state: "error" })];
     expect(needYouElsewhere(agents, null)).toBe(2);
     expect(needYouElsewhere(agents, "b2")).toBe(1);
+  });
+
+  it("leaves out both panes' agents", () => {
+    const agents = [...billing, agent({ terminal: "c1", spaceId: "core", state: "error" })];
+    expect(needYouElsewhere(agents, "b2", "c1")).toBe(0);
+  });
+});
+
+describe("besideCandidate", () => {
+  it("is the most urgent other agent of the open one's space", () => {
+    expect(besideCandidate(billing, sidebar, "b1")?.terminal).toBe("b2");
+    expect(spaceEntry(billing, sidebar, "billing")?.terminal).toBe("b2");
+    expect(besideCandidate(billing, sidebar, "b2")?.terminal).not.toBe("b2");
+  });
+
+  it("is null for an agent alone in its space, or one that is gone", () => {
+    const alone = [agent({ terminal: "c1", spaceId: "core" })];
+    expect(besideCandidate(alone, sidebar, "c1")).toBeNull();
+    expect(besideCandidate(billing, sidebar, "nope")).toBeNull();
   });
 });
