@@ -220,7 +220,7 @@ export class Mobile {
           const bytes = await readCapped(req, MAX_ATTACHMENT);
           if (!bytes) return fail(413, `A picture can be at most ${MAX_ATTACHMENT / 1024 / 1024} MB`);
           if (!bytes.length) return fail(400, "No picture in the request");
-          const saved = this.attachments.save(bytes);
+          const saved = await this.attachments.save(bytes);
           if (!saved.ok) return [fail(saved.status, saved.reason), `${bytes.length} bytes`];
           const { id, type } = saved;
           return [Response.json({ id, bytes: saved.bytes, type } satisfies Attachment), `${saved.bytes} bytes ${type}`];

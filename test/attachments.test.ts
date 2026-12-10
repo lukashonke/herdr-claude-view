@@ -4,67 +4,135 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from "fs";
 import { join } from "path";
-import { Attachments, MAX_ATTACHMENT, pasteText, probe, sniff } from "../src/attachments.ts";
+import { deflateSync } from "zlib";
+import { Attachments, MAX_ATTACHMENT, pasteText, pngComplete, probe, sipsDecode, sniff } from "../src/attachments.ts";
 import { Transcript } from "../src/parse.ts";
 import { agent, fakeHc, startMobile, tmp } from "./helpers.ts";
 
-// Pictures built byte by byte: a header with the size, some data, and the end marker.
+/** macOS's decoder: the steps that need it are skipped where it doesn't exist. */
+const HAS_SIPS = !!Bun.which("sips");
+
 const u32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
 const le16 = (n: number) => [n & 255, (n >> 8) & 255];
 const le24 = (n: number) => [n & 255, (n >> 8) & 255, (n >> 16) & 255];
 const text = (s: string) => [...s].map((c) => c.charCodeAt(0));
-const bytes = (...parts: (number[] | Uint8Array)[]) => new Uint8Array(parts.flatMap((p) => [...p]));
-export const png = (w: number, h: number, pad = 0) =>
-  bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], u32(13), text("IHDR"), u32(w), u32(h), [8, 6, 0, 0, 0], u32(0), u32(pad), text("IDAT"), new Uint8Array(pad), u32(0), u32(0), text("IEND"), u32(0xae426082));
-const jpeg = (w: number, h: number) =>
-  bytes([0xff, 0xd8], [0xff, 0xe0, 0, 16], text("JFIF\0"), [1, 1, 0, 0, 1, 0, 1, 0, 0], [0xff, 0xc0, 0, 11, 8, h >> 8, h & 255, w >> 8, w & 255, 1, 1, 0x11, 0], [0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0], [1, 2, 3], [0xff, 0xd9]);
-const gif = (w: number, h: number) => bytes(text("GIF89a"), le16(w), le16(h), [0, 0, 0], [0x2c, 0, 0, 0, 0, ...le16(w), ...le16(h), 0, 2, 2, 0x44, 0x01, 0], [0x3b]);
-const riff = (chunk: number[]) => bytes(text("RIFF"), [...u32(chunk.length + 4)].reverse(), text("WEBP"), chunk);
-const webpX = (w: number, h: number) => riff([...text("VP8X"), 10, 0, 0, 0, 0, 0, 0, 0, ...le24(w - 1), ...le24(h - 1)]);
+const bytes = (...parts: (number[] | Uint8Array)[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) out.set(p, at), (at += p.length);
+  return out;
+};
+const chunk = (type: string, data: Uint8Array | number[]) => {
+  const body = bytes(text(type), data);
+  return bytes(u32(data.length), body, u32(Bun.hash.crc32(body)));
+};
+const SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const ihdr = (w: number, h: number, interlace = 0) => chunk("IHDR", [...u32(w), ...u32(h), 8, 6, 0, 0, interlace]);
+/** A real RGBA PNG. `stored`: no compression, so its size is about w × h × 4. */
+export function png(w: number, h: number, o: { stored?: boolean; idat?: (data: Uint8Array) => Uint8Array } = {}) {
+  const raw = new Uint8Array(h * (1 + w * 4));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set([x & 255, y & 255, 128, 255], y * (1 + w * 4) + 1 + x * 4);
+  const data = deflateSync(raw, { level: o.stored ? 0 : 6 });
+  return bytes(SIG, ihdr(w, h), chunk("IDAT", o.idat ? o.idat(data) : data), chunk("IEND", []));
+}
+const b64 = (s: string) => new Uint8Array(Buffer.from(s, "base64"));
+// Tiny real pictures (16 × 9, a red to blue gradient), made with ImageMagick.
+const JPEG = b64("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAJABADASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAAAAYH/8QAFhABAQEAAAAAAAAAAAAAAAAAABVi/8QAFQEBAQAAAAAAAAAAAAAAAAAABQf/xAAYEQADAQEAAAAAAAAAAAAAAAAABRZRof/aAAwDAQACEQMRAD8Ax6roq6TgrcGszgxasNP/2Q==");
+const GIF = b64("R0lGODlhEAAJAPMAAP8AAN8AIL8AQJ8AYGAAn0AAvyAA3wAA/4AAgAAAAAAAAAAAAAAAAAAAAAAAAAAAACH5BAAAAAAALAAAAAAQAAkAAAQpEMhJKwg46x2E/2AoDGRpngOirmyLEHAsz0Rh33heGHzv/4aDcEgsHiIAOw==");
+const WEBP_LOSSY = b64("UklGRlIAAABXRUJQVlA4IEYAAACwAgCdASoQAAkAAUAmJagCdLoBJgP4Bcf4HogFhHAA/vncB942Ypu//BOMWXQ4nGLLof+lwf+lwf/XFP1b/84p+rcfPuAA");
+const WEBP_LOSSLESS = b64("UklGRkAAAABXRUJQVlA4TDQAAAAvDwACAEcQAoEUbnICgcTfskme/+gAZAAAIWQrSiGFFFJIIYUUTuHE1yGi//l5HMvQFEkA");
+const WEBP_ALPHA = b64("UklGRpgAAABXRUJQVlA4WAoAAAAQAAAADwAACAAAQUxQSCsAAAABHyAQIOxoFW0jIoINihpJisrQuuEGWyuNP14wEdH/9F8wknMplXMZyQsfAFZQOCBGAAAAsAEAnQEqEAAJAAIANCWwAnQtIAIAAAD++IFv//Rg773SCv7fMD4+/W/wM//zmP/hpxtHX9MVy9x+4OP/+Dz/wHV/4ngAAA==");
+const PNG = png(40, 30);
+
+// Headers that parse, over data that doesn't (the review's crafted files), and headers only.
+const riff = (chunkBytes: number[]) => bytes(text("RIFF"), [...u32(chunkBytes.length + 4)].reverse(), text("WEBP"), chunkBytes);
+const CRAFTED = {
+  pngJunk: bytes(SIG, ihdr(400, 300), new TextEncoder().encode("\0junkjunk".repeat(50)), text("IEND"), u32(0xae426082)),
+  jpegZeros: bytes([0xff, 0xd8], [0xff, 0xc0, 0, 17, 8, 1, 44, 1, 144, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1], new Uint8Array(2000), [0xff, 0xd9]),
+  webpEmpty: riff([...text("VP8X"), 10, 0, 0, 0, 0, 0, 0, 0, ...le24(7999), ...le24(7999), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+  gifJunk: bytes(text("GIF89a"), le16(16), le16(9), [0, 0, 0], new Uint8Array(200).fill(0x99), [0x3b]),
+};
+const sof = (marker: number) => bytes([0xff, 0xd8], [0xff, marker, 0, 11, 8, 0, 9, 0, 16, 1, 1, 0x11, 0], [0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0], [1, 2, 3], [0xff, 0xd9]);
 const webpL = (w: number, h: number) => {
   const bits = ((w - 1) & 0x3fff) | (((h - 1) & 0x3fff) << 14);
-  return riff([...text("VP8L"), 5, 0, 0, 0, 0x2f, bits & 255, (bits >>> 8) & 255, (bits >>> 16) & 255, (bits >>> 24) & 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  return riff([...text("VP8L"), 5, 0, 0, 0, 0x2f, bits & 255, (bits >>> 8) & 255, (bits >>> 16) & 255, (bits >>> 24) & 255, ...new Array(10).fill(0)]);
 };
 const webp = (w: number, h: number) => riff([...text("VP8 "), 10, 0, 0, 0, 0, 0, 0, 0x9d, 0x01, 0x2a, ...le16(w), ...le16(h), 0, 0]);
-const PNG = png(400, 300);
-const JPEG = jpeg(640, 480);
-const GIF = gif(16, 9);
-const WEBP = webpX(300, 200);
+const pngHeader = (w: number, h: number) => bytes(SIG, ihdr(w, h), chunk("IEND", []));
 
-describe("sniff and probe", () => {
+describe("sniff and probe (the header)", () => {
   test("the type from the first bytes", () => {
-    expect([PNG, JPEG, GIF, WEBP].map(sniff)).toEqual(["png", "jpg", "gif", "webp"]);
+    expect([PNG, JPEG, GIF, WEBP_LOSSY].map(sniff)).toEqual(["png", "jpg", "gif", "webp"]);
     expect(sniff(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeNull();
     expect(sniff(new TextEncoder().encode("RIFF\x10\x00\x00\x00WAVEfmt "))).toBeNull();
     expect(sniff(new Uint8Array())).toBeNull();
   });
 
   test("the size from the header of each format", () => {
-    expect(probe(PNG)).toEqual({ ext: "png", width: 400, height: 300 });
-    expect(probe(JPEG)).toEqual({ ext: "jpg", width: 640, height: 480 });
-    expect(probe(GIF)).toEqual({ ext: "gif", width: 16, height: 9 });
-    expect(probe(WEBP)).toEqual({ ext: "webp", width: 300, height: 200 });
+    expect(probe(PNG)).toEqual({ ext: "png", width: 40, height: 30 });
+    for (const p of [JPEG, GIF, WEBP_LOSSY, WEBP_LOSSLESS]) expect(probe(p)).toMatchObject({ width: 16, height: 9 });
+    expect(probe(WEBP_ALPHA)).toMatchObject({ ext: "webp", width: 16, height: 9 });
     expect(probe(webpL(7, 5))).toEqual({ ext: "webp", width: 7, height: 5 });
     expect(probe(webp(1080, 2400))).toEqual({ ext: "webp", width: 1080, height: 2400 });
   });
 
-  test("refuses what only starts like a picture, or is cut short", () => {
+  test("refuses what only starts like a picture, is cut short, or is a JPEG kind many decoders refuse", () => {
     expect(probe(bytes([0xff, 0xd8, 0xff], new Uint8Array(4000)))).toBeNull(); // JPEG magic, then zeros
     expect(probe(PNG.subarray(0, 40))).toBeNull(); // no IEND
     expect(probe(JPEG.subarray(0, JPEG.length - 2))).toBeNull(); // no EOI
     expect(probe(bytes([0xff, 0xd8], [0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0], [0xff, 0xd9]))).toBeNull(); // no frame header
-    expect(probe(WEBP.subarray(0, 28))).toBeNull();
+    expect(probe(WEBP_LOSSY.subarray(0, 28))).toBeNull();
     expect(probe(riff([...text("VP8Z"), 0, 0, 0, 0, ...new Array(20).fill(0)]))).toBeNull();
-    expect(probe(png(0, 10))).toBeNull();
+    expect(probe(pngHeader(0, 10))).toBeNull();
     expect(probe(GIF.subarray(0, 13))).toBeNull();
+    expect([0xc0, 0xc1, 0xc2].map((m) => probe(sof(m))?.width)).toEqual([16, 16, 16]);
+    for (const m of [0xc3, 0xc5, 0xc7, 0xc9, 0xca, 0xcb, 0xcf]) expect(probe(sof(m))).toBeNull(); // lossless, hierarchical, arithmetic
+  });
+});
+
+describe("pngComplete (a PNG to its last byte)", () => {
+  test("real PNGs pass: stored, palette, interlaced, 16-bit", async () => {
+    expect(await pngComplete(PNG)).toBe(true);
+    expect(await pngComplete(png(33, 17, { stored: true }))).toBe(true);
+    // ImageMagick, 13 × 7, Adam7: an 8-bit palette one and a 16-bit RGB one.
+    expect(await pngComplete(b64("iVBORw0KGgoAAAANSUhEUgAAAA0AAAAHCAMAAAGTqQe+AAAAFVBMVEX/AADVACuqAFWAAIBVAKorANUAAP9u5hlIAAAAKklEQVQI12NgAAMWIIAxGJgggIENAhigACrKAgZQSQZGZMDAjAwYWJEBADAOARKleVDzAAAAAElFTkSuQmCC"))).toBe(true);
+    expect(await pngComplete(b64("iVBORw0KGgoAAAANSUhEUgAAAA0AAAAHEAIAAAF7hbyYAAAAVUlEQVQoz62RwQnAMAwDT9Bpso/3yTz2PJkn/RVCGqpH72c4ZBlrTh60DBGQycZiHV1lQgQGAthDX1VHu6q+V1uS1UwjoJVT3zqxA/2vNNQKhvUHhxuypRsBKj5qJQAAAABJRU5ErkJggg=="))).toBe(true);
+  });
+
+  test("refuses cut-short data, bad CRCs, junk, and bytes after IEND", async () => {
+    expect(await pngComplete(png(40, 30, { idat: (d) => d.subarray(0, d.length / 2) }))).toBe(false); // the data ends early
+    expect(await pngComplete(png(40, 30, { idat: () => deflateSync(new Uint8Array(30 * (1 + 40 * 4) + 1)) }))).toBe(false); // more than promised
+    const bad = PNG.slice();
+    bad[40] = bad[40]! ^ 1; // inside IDAT: its CRC no longer matches
+    expect(await pngComplete(bad)).toBe(false);
+    expect(await pngComplete(CRAFTED.pngJunk)).toBe(false);
+    expect(await pngComplete(bytes(PNG, [0]))).toBe(false);
+    expect(await pngComplete(pngHeader(40, 30))).toBe(false); // no image data at all
+  });
+});
+
+describe.skipIf(!HAS_SIPS)("sipsDecode (macOS's decoder)", () => {
+  test("decodes real pictures of every type, not the crafted ones", async () => {
+    const dir = tmp();
+    const decodes = async (b: Uint8Array, name: string) => {
+      writeFileSync(join(dir, name), b);
+      return sipsDecode(join(dir, name));
+    };
+    for (const [name, b] of Object.entries({ "a.png": PNG, "a.jpg": JPEG, "a.gif": GIF, "a.webp": WEBP_LOSSY, "b.webp": WEBP_LOSSLESS, "c.webp": WEBP_ALPHA })) expect([name, await decodes(b, name)]).toEqual([name, true]);
+    for (const [name, b] of Object.entries(CRAFTED)) expect([name, await decodes(b, name)]).toEqual([name, false]);
+    expect(readdirSync(dir).filter((n) => n.includes("decoded"))).toEqual([]);
+  });
+
+  test("no decoder installed: null, so the header checks alone decide", async () => {
+    expect(await sipsDecode("/nowhere.png", null)).toBeNull();
   });
 });
 
 describe("Attachments", () => {
-  test("saves under random ids, private, and finds them again", () => {
+  test("saves under random ids, private, and finds them again", async () => {
     const a = new Attachments(tmp());
-    const one = a.save(PNG);
-    const two = a.save(PNG);
+    const one = await a.save(PNG);
+    const two = await a.save(PNG);
     if (!one.ok || !two.ok) throw new Error("not saved");
     expect(one).toEqual({ ok: true, id: expect.stringMatching(/^[0-9a-f]{32}$/), bytes: PNG.length, type: "image/png" });
     expect(one.id).not.toBe(two.id);
@@ -73,34 +141,55 @@ describe("Attachments", () => {
     expect(statSync(found.path).mode & 0o777).toBe(0o600);
     expect(statSync(a.dir).mode & 0o777).toBe(0o700);
     expect(a.idOf(found.path)).toBe(one.id);
-    expect(readdirSync(a.dir).some((n) => n.endsWith(".part"))).toBe(false);
+    expect(readdirSync(a.dir)).toHaveLength(2); // no upload leftovers
   });
 
-  test("refuses what isn't a picture, is damaged, too big, or too large for Claude", () => {
+  test("every type that decodes is kept", async () => {
     const a = new Attachments(tmp());
-    expect(a.save(new TextEncoder().encode("#!/bin/sh\nrm -rf ~"))).toMatchObject({ ok: false, status: 415 });
-    expect(a.save(bytes([0xff, 0xd8, 0xff], new Uint8Array(100)))).toEqual({ ok: false, status: 415, reason: "This isn't a PNG, JPEG, WebP or GIF picture, or the file is damaged" });
-    expect(a.save(png(400, 300, MAX_ATTACHMENT))).toMatchObject({ ok: false, status: 413 });
-    expect(a.save(png(8001, 600))).toEqual({ ok: false, status: 422, reason: "The picture is 8001×600 pixels; Claude takes at most 8000 on a side" });
-    expect(a.save(webpX(8000, 8000)).ok).toBe(true);
-    expect(readdirSync(a.dir)).toHaveLength(1);
+    for (const p of [JPEG, GIF, WEBP_LOSSY, WEBP_LOSSLESS, WEBP_ALPHA]) expect((await a.save(p)).ok).toBe(true);
   });
 
-  test("a full store makes room by deleting the oldest pictures", () => {
-    const one = png(10, 10, 1000);
+  test("refuses what isn't a picture, is damaged, too big, or too large for Claude", async () => {
+    const a = new Attachments(tmp());
+    const damaged = { ok: false as const, status: 415, reason: "This isn't a PNG, JPEG, WebP or GIF picture, or the file is damaged" };
+    expect(await a.save(new TextEncoder().encode("#!/bin/sh\nrm -rf ~"))).toEqual(damaged);
+    expect(await a.save(bytes([0xff, 0xd8, 0xff], new Uint8Array(100)))).toEqual(damaged);
+    expect(await a.save(png(40, 30, { idat: (d) => d.subarray(0, d.length - 9) }))).toEqual(damaged); // cut short, macOS would show it
+    expect(await a.save(new Uint8Array(MAX_ATTACHMENT + 1).fill(1))).toMatchObject({ ok: false, status: 413 });
+    expect(await a.save(pngHeader(8001, 600))).toEqual({ ok: false, status: 422, reason: "The picture is 8001×600 pixels; Claude takes at most 8000 on a side" });
+    expect(existsSync(a.dir)).toBe(false); // refused before anything is written
+  });
+
+  test.skipIf(!HAS_SIPS)("refuses the crafted files: headers that parse over data that doesn't decode", async () => {
+    const a = new Attachments(tmp());
+    for (const [name, b] of Object.entries(CRAFTED)) expect([name, (await a.save(b)).ok]).toEqual([name, false]);
+    expect(readdirSync(a.dir)).toEqual([]); // nothing kept, no leftovers
+  });
+
+  test("what the decoder refuses isn't kept; no decoder: the header checks decide", async () => {
+    const refusing = new Attachments(tmp(), { decode: async () => false });
+    expect(await refusing.save(JPEG)).toMatchObject({ ok: false, status: 415 });
+    expect(readdirSync(refusing.dir)).toEqual([]);
+    const none = new Attachments(tmp(), { decode: async () => null });
+    expect((await none.save(JPEG)).ok).toBe(true);
+  });
+
+  test("a full store makes room by deleting the oldest pictures", async () => {
+    const one = PNG;
     const a = new Attachments(tmp(), { maxTotal: one.length * 3 });
-    const ids = [0, 1, 2].map((i) => {
-      const s = a.save(one);
+    const ids: string[] = [];
+    for (const i of [0, 1, 2]) {
+      const s = await a.save(one);
       if (!s.ok) throw new Error("not saved");
       const t = Date.now() / 1000 - 3600 + i; // oldest first
       utimesSync(a.find(s.id)!.path, t, t);
-      return s.id;
-    });
+      ids.push(s.id);
+    }
     const t = Date.now() / 1000;
     utimesSync(a.find(ids[1]!)!.path, t, t); // newer than the third now
-    expect(a.save(one).ok).toBe(true);
+    expect((await a.save(one)).ok).toBe(true);
     expect(ids.map((id) => !!a.find(id))).toEqual([false, true, true]);
-    expect(a.save(png(10, 10, one.length * 3))).toMatchObject({ ok: false, status: 507 }); // never fits
+    expect(await a.save(png(120, 120))).toMatchObject({ ok: false, status: 507 }); // never fits
     expect(ids.map((id) => !!a.find(id))).toEqual([false, true, true]);
   });
 
@@ -111,18 +200,20 @@ describe("Attachments", () => {
     expect(a.idOf("/Users/demo/shop/0123456789abcdef0123456789abcdef.png")).toBeNull();
     expect(a.idOf(join(a.dir, "0123456789abcdef0123456789abcdef.svg"))).toBeNull();
     expect(a.idOf(join(a.dir, "sub", "0123456789abcdef0123456789abcdef.png"))).toBeNull();
+    expect(a.find(".upload-0123456789abcdef0123456789abcdef")).toBeNull();
   });
 
-  test("forgets and deletes pictures after 7 days", () => {
+  test("forgets and deletes pictures after 7 days, and upload leftovers after a minute", async () => {
     const a = new Attachments(tmp());
-    const s = a.save(JPEG);
+    const s = await a.save(JPEG);
     if (!s.ok) throw new Error("not saved");
     const path = a.find(s.id)!.path;
     const old = (Date.now() - 7 * 24 * 3600 * 1000 - 1000) / 1000;
     utimesSync(path, old, old);
     expect(a.find(s.id)).toBeNull();
-    writeFileSync(join(a.dir, "leftover.png.part"), "x");
-    utimesSync(join(a.dir, "leftover.png.part"), old, old);
+    const left = join(a.dir, ".upload-0123456789abcdef0123456789abcdef.png");
+    writeFileSync(left, "x");
+    utimesSync(left, Date.now() / 1000 - 120, Date.now() / 1000 - 120);
     a.sweep();
     expect(existsSync(path)).toBe(false);
     expect(readdirSync(a.dir)).toEqual([]);
@@ -168,21 +259,21 @@ describe("over HTTP", () => {
     expect((await upload(SHELL, PNG))[0]).toBe(404); // not an agent terminal
     const r = await fetch(`http://${m.base}/m/t/${T}/attach`, { method: "POST", body: PNG });
     expect(r.status).toBe(401);
-    const big = new Uint8Array(MAX_ATTACHMENT + 1);
-    big.set(PNG);
-    expect((await upload(T, big))[0]).toBe(413);
+    expect((await upload(T, bytes(PNG, new Uint8Array(MAX_ATTACHMENT))))[0]).toBe(413);
     expect((await upload(T, new Uint8Array()))[0]).toBe(400);
   });
 
   test("the real listener takes pictures up to the limit, also sent in chunks without a length", async () => {
-    // A screenshot-sized picture (over Bun's 1 MiB default body limit).
-    const shot = png(1080, 2400, 1_500_000);
+    // A screenshot-sized picture (over Bun's 1 MiB default body limit), and one at the limit.
+    const shot = png(640, 640, { stored: true });
+    expect(shot.length).toBeGreaterThan(1.5 * 1024 * 1024);
     expect((await upload(T, shot))[1]).toMatchObject({ bytes: shot.length, type: "image/png" });
-    const at = png(1080, 2400, MAX_ATTACHMENT - 100);
+    const at = png(1600, 1600, { stored: true });
+    expect(at.length).toBeGreaterThan(MAX_ATTACHMENT - 300_000);
     expect(at.length).toBeLessThanOrEqual(MAX_ATTACHMENT);
     expect((await upload(T, at))[0]).toBe(200);
     // Too big with a Content-Length: the bridge's own refusal, with a reason (not Bun's empty 413).
-    const [status, body] = await upload(T, png(10, 10, MAX_ATTACHMENT * 1.5));
+    const [status, body] = await upload(T, bytes(PNG, new Uint8Array(MAX_ATTACHMENT * 1.5)));
     expect([status, body.reason]).toEqual([413, "A picture can be at most 10 MB"]);
     // Chunked: no Content-Length for Bun's limit to check; the route's own cap stops it.
     const chunks = (n: number) =>

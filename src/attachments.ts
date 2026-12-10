@@ -4,8 +4,9 @@
 // 7 days after upload.
 
 import { randomBytes } from "crypto";
-import { chmodSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, join } from "path";
+import { createInflate, crc32 } from "zlib";
 
 export const MAX_ATTACHMENT = 10 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_SEND = 4;
@@ -15,6 +16,7 @@ const KEEP_MS = 7 * 24 * 3600 * 1000;
 const TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" } as const;
 type Ext = keyof typeof TYPES;
 const ID = /^[0-9a-f]{32}$/;
+const PART = ".upload-"; // a picture being checked; swept after a minute if left behind
 const FILE = /^([0-9a-f]{32})\.(png|jpg|webp|gif)$/;
 
 /** The picture's type from its first bytes; null when it is none of the four. */
@@ -80,11 +82,95 @@ function dimensions(ext: Ext, b: Uint8Array): { width: number; height: number } 
           continue;
         }
         if (m === 0xd9 || m === 0xda) return null; // the image data or the end before any frame header
-        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { height: v.getUint16(i + 5), width: v.getUint16(i + 7) };
+        // Baseline, extended and progressive Huffman only: lossless, hierarchical and arithmetic-coded
+        // frames are refused by many decoders.
+        if (m === 0xc0 || m === 0xc1 || m === 0xc2) return { height: v.getUint16(i + 5), width: v.getUint16(i + 7) };
+        if (m >= 0xc3 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return null;
         i += 2 + v.getUint16(i + 2);
       }
       return null;
     }
+  }
+}
+
+const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+const DEPTHS: Record<number, number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+
+/**
+ * A PNG checked to the last byte: every chunk's CRC, IHDR first, no unknown critical chunk, IEND
+ * last, and the image data inflating to exactly the size its header promises. macOS's decoder
+ * shows a PNG whose data is cut short (the rest grey), but Claude's API refuses it.
+ */
+export async function pngComplete(b: Uint8Array): Promise<boolean> {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const idat: Uint8Array[] = [];
+  let header: { w: number; h: number; depth: number; color: number; interlace: number } | null = null;
+  let palette = false;
+  let p = 8;
+  for (;;) {
+    if (p + 12 > b.length) return false;
+    const len = v.getUint32(p);
+    const type = String.fromCharCode(...b.subarray(p + 4, p + 8));
+    if (p + 12 + len > b.length || crc32(b.subarray(p + 4, p + 8 + len)) !== v.getUint32(p + 8 + len)) return false;
+    const data = b.subarray(p + 8, p + 8 + len);
+    p += 12 + len;
+    if (!header && type !== "IHDR") return false;
+    if (type === "IHDR") {
+      if (header || len !== 13) return false;
+      header = { w: v.getUint32(16), h: v.getUint32(20), depth: data[8]!, color: data[9]!, interlace: data[12]! };
+    } else if (type === "PLTE") palette = true;
+    else if (type === "IDAT") idat.push(data);
+    else if (type === "IEND") break;
+    else if (type.charCodeAt(0) < 97) return false; // an unknown critical chunk
+  }
+  if (p !== b.length || !header || !idat.length) return false;
+  const { w, h, depth, color, interlace } = header;
+  if (!DEPTHS[color]?.includes(depth) || interlace > 1 || (color === 3 && !palette)) return false;
+  const bits = depth * CHANNELS[color]!;
+  const rows = (pw: number, ph: number) => (pw && ph ? ph * (1 + Math.ceil((pw * bits) / 8)) : 0);
+  const pass = (x0: number, dx: number, y0: number, dy: number) => rows(Math.max(0, Math.ceil((w - x0) / dx)), Math.max(0, Math.ceil((h - y0) / dy)));
+  const expected = interlace
+    ? pass(0, 8, 0, 8) + pass(4, 8, 0, 8) + pass(0, 4, 4, 8) + pass(2, 4, 0, 4) + pass(0, 2, 2, 4) + pass(1, 2, 0, 2) + pass(0, 1, 1, 2)
+    : rows(w, h);
+  return (await inflated(idat, expected)) === expected;
+}
+
+/** How many bytes the zlib stream inflates to, counted without keeping them; -1 when it is broken
+ *  or cut short, expected + 1 as soon as it passes `expected`. */
+function inflated(parts: Uint8Array[], expected: number): Promise<number> {
+  return new Promise((resolve) => {
+    const z = createInflate();
+    let n = 0;
+    z.on("data", (d: Buffer) => {
+      n += d.length;
+      if (n > expected) z.destroy(), resolve(expected + 1);
+    });
+    z.on("error", () => resolve(-1));
+    z.on("end", () => resolve(n));
+    for (const part of parts) z.write(part);
+    z.end();
+  });
+}
+
+/** Decodes the file for real; true when it decodes, null when no decoder is installed. */
+export type Decoder = (path: string) => Promise<boolean | null>;
+
+const SIPS = Bun.which("sips");
+
+/** macOS's own image decoder (ImageIO, through `sips`), converting into a throwaway PNG. */
+export async function sipsDecode(path: string, sips = SIPS): Promise<boolean | null> {
+  if (!sips) return null;
+  const out = `${path}.decoded.png`;
+  try {
+    const p = Bun.spawn([sips, "-s", "format", "png", path, "--out", out], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const timer = setTimeout(() => p.kill(9), 15_000);
+    const code = await p.exited;
+    clearTimeout(timer);
+    return code === 0 && existsSync(out);
+  } catch {
+    return false;
+  } finally {
+    rmSync(out, { force: true });
   }
 }
 
@@ -97,29 +183,42 @@ export class Attachments {
   readonly dir: string;
   private maxTotal: number;
   private keepMs: number;
+  private decode: Decoder;
 
-  constructor(stateDir: string, o: { maxTotal?: number; keepMs?: number } = {}) {
+  constructor(stateDir: string, o: { maxTotal?: number; keepMs?: number; decode?: Decoder } = {}) {
     this.dir = join(stateDir, "attachments");
     this.maxTotal = o.maxTotal ?? MAX_TOTAL;
     this.keepMs = o.keepMs ?? KEEP_MS;
+    this.decode = o.decode ?? sipsDecode;
   }
 
-  /** Keeps the picture; refuses anything that isn't one of the four types, doesn't parse, or is too big. */
-  save(bytes: Uint8Array): Saved {
+  /**
+   * Keeps the picture; refuses anything that isn't one of the four types, doesn't parse or decode,
+   * or is too big. The header is the cheap first gate (and gives the size); a PNG is then checked
+   * to its last byte, and every picture is decoded by macOS before it is kept.
+   */
+  async save(bytes: Uint8Array): Promise<Saved> {
     if (bytes.length > MAX_ATTACHMENT) return { ok: false, status: 413, reason: `A picture can be at most ${MAX_ATTACHMENT / 1024 / 1024} MB` };
+    const damaged: Saved = { ok: false, status: 415, reason: "This isn't a PNG, JPEG, WebP or GIF picture, or the file is damaged" };
     const pic = probe(bytes);
-    if (!pic) return { ok: false, status: 415, reason: "This isn't a PNG, JPEG, WebP or GIF picture, or the file is damaged" };
+    if (!pic) return damaged;
     if (pic.width > MAX_SIDE || pic.height > MAX_SIDE)
       return { ok: false, status: 422, reason: `The picture is ${pic.width}×${pic.height} pixels; Claude takes at most ${MAX_SIDE} on a side` };
+    if (pic.ext === "png" && !(await pngComplete(bytes))) return damaged;
     this.sweep();
     if (!this.makeRoom(bytes.length)) return { ok: false, status: 507, reason: "The computer's folder for pictures is full; try again later" };
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     chmodSync(this.dir, 0o700);
     const id = randomBytes(16).toString("hex");
-    const file = join(this.dir, `${id}.${pic.ext}`);
-    // Written whole, then renamed, so Claude never reads half a picture.
-    writeFileSync(`${file}.part`, bytes, { mode: 0o600 });
-    renameSync(`${file}.part`, file);
+    // Written whole under a name nothing serves, decoded, then renamed: Claude never reads a
+    // half-written or undecodable picture.
+    const part = join(this.dir, `${PART}${id}.${pic.ext}`);
+    writeFileSync(part, bytes, { mode: 0o600 });
+    if ((await this.decode(part)) === false) {
+      rmSync(part, { force: true });
+      return damaged;
+    }
+    renameSync(part, join(this.dir, `${id}.${pic.ext}`));
     return { ok: true, id, bytes: bytes.length, type: TYPES[pic.ext] };
   }
 
@@ -170,7 +269,7 @@ export class Attachments {
     for (const name of this.names()) {
       const path = join(this.dir, name);
       try {
-        if (now - statSync(path).mtimeMs >= this.keepMs || (name.endsWith(".part") && now - statSync(path).mtimeMs > 60_000)) rmSync(path, { force: true });
+        if (now - statSync(path).mtimeMs >= this.keepMs || (name.startsWith(PART) && now - statSync(path).mtimeMs > 60_000)) rmSync(path, { force: true });
       } catch {}
     }
   }
