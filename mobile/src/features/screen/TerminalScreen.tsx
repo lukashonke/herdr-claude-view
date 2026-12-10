@@ -18,9 +18,11 @@ import { useConnection } from "@/state/connect";
 import { useAgent, useAgentGone, useSession } from "@/state/hooks";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
-import { AppBar, Banner, Icon, IconButton, Icons, Skeleton, StatusChip, Text, useIsWide } from "@/ui";
+import { AppBar, Banner, Icon, IconButton, Icons, Skeleton, StatusChip, Text } from "@/ui";
 import { ChatIcons } from "../chat/chatIcons";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
+import { PaneLead } from "../shell/ListPane";
+import { SpaceBar, useSpaceTabs } from "../shell/SpaceBar";
 
 const REFRESH_MS = 1000;
 const ZOOM_MIN = 0.55;
@@ -52,8 +54,9 @@ const KEYS: Key[] = [
 const DIALOG_KEYS: Key[] = [...KEYS.slice(0, 2), ...KEYS.filter((k) => /^[123yn]$/.test(k.label)), ...KEYS.slice(2).filter((k) => !/^[123yn]$/.test(k.label))];
 
 /**
- * `primary`: this is the agent's main view (no chat), so on a phone it has the back button to the
- * inbox and on a wide screen none. Otherwise it was opened from the chat and always goes back.
+ * `primary`: this is the agent's main view (no chat), so it leads with the back button to the
+ * inbox on a phone and the list toggle on a wide screen, under its space's bar and tabs when the
+ * space is known. Otherwise it was opened from the chat and always goes back.
  */
 export function TerminalScreen({ terminal, primary, note }: { terminal: string; primary?: boolean; note?: string | null }) {
   const connection = useConnection();
@@ -63,9 +66,11 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   // The chat under this view lets its watch go after a while, and its meta then ages: the
   // inbox's state is live.
   const meta = session.metaFresh ? session.meta : null;
-  const wide = useIsWide();
   const insets = useSafeAreaInsets();
   const colors = useColors();
+  // The agent's own view (no chat) gets its space's bar and tabs; opened from a chat, the plain bar.
+  const tabs = useSpaceTabs(terminal);
+  const space = primary ? tabs : null;
   const type = useTypeScale();
   const [screen, setScreen] = useState<ScreenText | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,34 +136,39 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }));
   const state = meta?.state ?? agent?.state ?? session.meta?.state ?? "unknown";
   const where = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
+  // An ended terminal with no last screen has nothing to zoom.
+  const zoomButtons =
+    gone && !screen ? undefined : (
+      <View className="flex-row">
+        <IconButton icon={ChatIcons.ZoomOut} label="Smaller text" disabled={zoom <= ZOOM_MIN} onPress={() => zoomBy(1 / ZOOM_STEP)} />
+        <IconButton icon={ChatIcons.ZoomIn} label="Larger text" disabled={zoom >= ZOOM_MAX} onPress={() => zoomBy(ZOOM_STEP)} />
+      </View>
+    );
 
   return (
     <View className="flex-1 bg-screen">
-      <AppBar
-        back={primary ? !wide : true}
-        subtitle={
-          <View className="min-w-0">
-            <Text variant="headline" numberOfLines={1} ellipsizeMode="middle">
-              {meta?.title || agent?.title || terminal}
-            </Text>
-            <View className="mt-0.5 flex-row items-center gap-2">
-              {!gone && <StatusChip state={state} size="sm" />}
-              <Text variant="caption" tone="muted" numberOfLines={1} className="shrink">
-                {[primary ? agent?.program : "Terminal", where].filter(Boolean).join(" · ")}
+      {space ? (
+        <SpaceBar terminal={terminal} space={space} right={zoomButtons} />
+      ) : (
+        <AppBar
+          back
+          lead={primary ? <PaneLead terminal={terminal} /> : undefined}
+          subtitle={
+            <View className="min-w-0">
+              <Text variant="headline" numberOfLines={1} ellipsizeMode="middle">
+                {meta?.title || agent?.title || terminal}
               </Text>
+              <View className="mt-0.5 flex-row items-center gap-2">
+                {!gone && <StatusChip state={state} size="sm" />}
+                <Text variant="caption" tone="muted" numberOfLines={1} className="shrink">
+                  {[primary ? agent?.program : "Terminal", where].filter(Boolean).join(" · ")}
+                </Text>
+              </View>
             </View>
-          </View>
-        }
-        right={
-          // An ended terminal with no last screen has nothing to zoom.
-          gone && !screen ? undefined : (
-            <View className="flex-row">
-              <IconButton icon={ChatIcons.ZoomOut} label="Smaller text" disabled={zoom <= ZOOM_MIN} onPress={() => zoomBy(1 / ZOOM_STEP)} />
-              <IconButton icon={ChatIcons.ZoomIn} label="Larger text" disabled={zoom >= ZOOM_MAX} onPress={() => zoomBy(ZOOM_STEP)} />
-            </View>
-          )
-        }
-      />
+          }
+          right={zoomButtons}
+        />
+      )}
       <ConnectionBanner className="mx-4 mb-2" />
       {gone ? (
         <Banner tone="neutral" title="This terminal has ended" message={screen ? "It is no longer in Herdr. Below is the last screen it showed." : "It is no longer in Herdr, so there is no screen to show."} className="mx-4 mb-2" />

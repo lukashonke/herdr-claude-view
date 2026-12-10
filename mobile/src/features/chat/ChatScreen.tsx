@@ -1,4 +1,5 @@
-// A Claude Code session as a chat: header (title, space · tab, state, Screen button), the feed
+// A Claude Code session as a chat: header (its space's bar and tabs, or title, space · tab and state
+// when the space isn't known; the Screen button), the feed
 // (virtualized; opens at the bottom, follows new content only while at the bottom), the blocked
 // card and the composer, which ride the keyboard. Renders full-screen on a phone and inside the
 // detail pane of the wide layout, so it sizes from its own layout, never the window.
@@ -16,11 +17,13 @@ import { useActive } from "@/lib/useActive";
 import { useConnection } from "@/state/connect";
 import { useAgent, useSession, useWatch } from "@/state/hooks";
 import { agentsStore, loadEarlier, patchAgent } from "@/state/stores";
-import { AppBar, Banner, Button, Icon, IconButton, Icons, Skeleton, StatusChip, Text, useIsWide } from "@/ui";
+import { AppBar, Banner, Button, Icon, IconButton, Icons, Skeleton, StatusChip, Text } from "@/ui";
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
+import { PaneLead } from "../shell/ListPane";
+import { SpaceBar, useSpaceTabs } from "../shell/SpaceBar";
 import { BlockedCard } from "./BlockedCard";
-import { clearPending, prunePending, toggleRow, useOpenRows, usePending } from "./chatStore";
+import { clearPending, prunePending, savedPlace, savePlace, toggleRow, useOpenRows, usePending, type Place } from "./chatStore";
 import { useChatKey } from "./useChatKey";
 import { Composer } from "./Composer";
 import { feed, unmatchedSends, type FeedEntry } from "./feed";
@@ -35,9 +38,6 @@ const AT_END_SLOP = 48;
 const RESTORE_MS = 1500;
 const RESTORE_RETRIES_MS = [50, 150, 300, 600, 1000, 1400];
 
-/** A row and how far into it the top of the screen is (0 = its top edge, 0.5 = halfway), or the
- *  very top of the list ("Show earlier" in view). */
-type Place = { key: string; fraction: number } | { key: null; fraction: 0 };
 
 export function ChatScreen({ terminal }: { terminal: string }) {
   useWatch(terminal, useIsFocused());
@@ -61,10 +61,10 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   const connection = useConnection();
   const agent = useAgent(terminal);
   const session = useSession(terminal);
-  const wide = useIsWide();
   const insets = useSafeAreaInsets();
   const meta = session.meta;
   const key = useChatKey(terminal);
+  const space = useSpaceTabs(terminal);
   const open = useOpenRows(key);
   const pending = usePending(key);
   const listRef = useRef<LegendListRef>(null);
@@ -199,6 +199,29 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
     if (end) setFresh(false);
   };
   const ready = session.loaded && width > 0;
+
+  // Back in a chat left earlier (a space's tabs switch chats in place): at the reader's old place.
+  // Leaving it saves the place; at the end there is none and the chat opens at the end as always.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!ready || resumed.current) return;
+    resumed.current = true;
+    const saved = savedPlace(key);
+    if (!saved) return;
+    place.current = saved;
+    restore.current = { ...saved, until: Date.now() + RESTORE_MS };
+    requestAnimationFrame(applyPlace);
+    RESTORE_RETRIES_MS.forEach((ms) => setTimeout(applyPlace, ms));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+  useEffect(
+    () => () => {
+      // Closed before it showed anything: keep what was saved.
+      if (resumed.current) savePlace(key, place.current);
+    },
+    [key],
+  );
+
   useEffect(() => {
     if (!ready) return;
     const st = listRef.current?.getState();
@@ -217,29 +240,34 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   // Never offer a dialog's options from a meta older than this watch: it may have been answered.
   const blocked = state === "blocked" && !!meta && session.metaFresh;
   const subtitle = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
+  const screenButton = <IconButton icon={Icons.Terminal} label="Show the terminal screen" onPress={showScreen} />;
 
   return (
     <View className="flex-1 bg-screen" onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
-      <AppBar
-        back={!wide}
-        elevated={elevated}
-        subtitle={
-          <View className="min-w-0">
-            <Text variant="headline" numberOfLines={1} ellipsizeMode="middle">
-              {meta?.title || agent?.title || terminal}
-            </Text>
-            <View className="mt-0.5 flex-row items-center gap-2">
-              <StatusChip state={state} size="sm" />
-              {!!subtitle && (
-                <Text variant="caption" tone="muted" numberOfLines={1} className="shrink">
-                  {subtitle}
-                </Text>
-              )}
+      {space ? (
+        <SpaceBar terminal={terminal} space={space} elevated={elevated} right={screenButton} />
+      ) : (
+        <AppBar
+          lead={<PaneLead terminal={terminal} />}
+          elevated={elevated}
+          subtitle={
+            <View className="min-w-0">
+              <Text variant="headline" numberOfLines={1} ellipsizeMode="middle">
+                {meta?.title || agent?.title || terminal}
+              </Text>
+              <View className="mt-0.5 flex-row items-center gap-2">
+                <StatusChip state={state} size="sm" />
+                {!!subtitle && (
+                  <Text variant="caption" tone="muted" numberOfLines={1} className="shrink">
+                    {subtitle}
+                  </Text>
+                )}
+              </View>
             </View>
-          </View>
-        }
-        right={<IconButton icon={Icons.Terminal} label="Show the terminal screen" onPress={showScreen} />}
-      />
+          }
+          right={screenButton}
+        />
+      )}
       <ConnectionBanner className="mx-4 mb-2" />
       <View className="flex-1" onLayout={onLayout}>
         {!session.loaded || width === 0 ? (
@@ -261,7 +289,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
                 initialScrollAtEnd
                 // Rows measure taller or shorter than estimated, and the dialog card can take
                 // height in the same frame: settle on the true end once everything is placed.
-                onReady={() => requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: false }))}
+                onReady={() => requestAnimationFrame(() => (restore.current ? applyPlace() : listRef.current?.scrollToEnd({ animated: false })))}
                 maintainScrollAtEnd={{ animated: false, on: { dataChange: true, itemLayout: true, layout: true } }}
                 maintainScrollAtEndThreshold={0.05}
                 maintainVisibleContentPosition

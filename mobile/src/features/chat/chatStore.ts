@@ -1,5 +1,6 @@
 // What the chat keeps per terminal while the app runs, so it survives leaving and reopening a
-// chat: the composer's draft, sends the transcript doesn't show yet, and which rows are open.
+// chat: the composer's draft, sends the transcript doesn't show yet, which rows are open, and
+// where the reader was (a space's tabs switch chats in place).
 // Keyed by computer and terminal (`chatKey`): terminal ids repeat across computers, and a draft
 // typed for one computer's t3 must never show up in, or be sent to, another's.
 // Memory only. No React Native imports.
@@ -69,9 +70,27 @@ export function clearPending(key: ChatKey) {
   chatUi.setState((s) => ({ pending: { ...s.pending, [key]: NONE } }));
 }
 
+/** A row and how far into it the top of the screen is (0 = its top edge, 0.5 = halfway), or the
+ *  very top of the list ("Show earlier" in view). */
+export type Place = { key: string; fraction: number } | { key: null; fraction: 0 };
+
+// Not state: read once when a chat opens, written when it closes.
+const places = new Map<ChatKey, Place>();
+
+/** Where the reader left a chat; null: at the end (where a chat opens anyway). */
+export function savePlace(key: ChatKey, place: Place | null) {
+  if (place) places.set(key, place);
+  else places.delete(key);
+}
+
+export function savedPlace(key: ChatKey): Place | null {
+  return places.get(key) ?? null;
+}
+
 /** Forget everything kept for one computer (it was removed). */
 export function forgetComputer(computer: string) {
   const prefix = `${computer}:`;
   const drop = <T,>(r: Readonly<Record<string, T>>) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith(prefix)));
   chatUi.setState((s) => ({ drafts: drop(s.drafts), pending: drop(s.pending), open: drop(s.open) }));
+  for (const k of places.keys()) if (k.startsWith(prefix)) places.delete(k);
 }
