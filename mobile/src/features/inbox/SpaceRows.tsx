@@ -1,5 +1,5 @@
 // The list grouped by space, like the desktop sidebar: a header per space (avatar, name, branch
-// with ahead/behind, the agent count) and two-line agent rows under it, each with a state
+// with ahead/behind; the agent count is only spoken) and two-line agent rows under it, each with a state
 // dot under the space's avatar. Also the space avatar the other views use, and the folded
 // "Hibernated" row at the end of the list.
 import { memo } from "react";
@@ -94,7 +94,8 @@ export function SpaceTitle({ space, look, git, variant = "body" }: { space: Spac
   );
 }
 
-/** What a screen reader says for a space: its name, git state and `extra` (the agent count). */
+/** What a screen reader says for a space: its name, git state and `extra` (the agent count, which
+ *  the list header doesn't show). */
 export function spaceLabel(space: SpaceInfo, git: boolean, ...extra: (string | null | false)[]): string {
   const tail = git ? gitTail(space) : null;
   return [space.name, tail?.where, tail?.ahead ? `${tail.ahead} ahead` : null, tail?.behind ? `${tail.behind} behind` : null, ...extra].filter(Boolean).join(", ");
@@ -128,9 +129,6 @@ export function SpaceHeader({ space, look, label, worktree, avatars, git, onPres
         )}
         <SpaceTitle space={space} look={look} git={git} />
       </View>
-      <Text variant="label" tone="subtle" numberOfLines={1} className="shrink-0 tabular-nums" style={{ opacity: look.dim ? 0.5 : 1 }}>
-        {label}
-      </Text>
     </Pressable>
   );
 }
