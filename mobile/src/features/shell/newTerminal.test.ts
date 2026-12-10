@@ -30,7 +30,8 @@ describe("a new terminal", () => {
   it("sends the Run line trimmed, or none", () => {
     expect(runLine("  claude  ")).toBe("claude");
     expect(runLine("   ")).toBeUndefined();
-    expect(runLine("x".repeat(600))).toHaveLength(500);
+    expect(runLine("x".repeat(1200))).toHaveLength(1000);
+    expect(runLine("cd web\nnpm run dev\r\n")).toBe("cd web npm run dev");
     expect(readRun(42)).toBe("");
     expect(readRun("claude")).toBe("claude");
   });

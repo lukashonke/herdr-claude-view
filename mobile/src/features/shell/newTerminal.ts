@@ -4,8 +4,8 @@
 
 /** How long the app waits for the new terminal to show up before it says so. */
 export const ARRIVE_MS = 15_000;
-/** The longest "Run" line kept. */
-export const RUN_MAX = 500;
+/** The longest "Run" line the bridge takes. */
+export const RUN_MAX = 1000;
 
 export type Launch =
   | { phase: "idle" }
@@ -38,9 +38,9 @@ export function check(l: Launch, has: (id: string) => boolean, now: number): Lau
   return l;
 }
 
-/** The "Run" line as sent: trimmed, nothing for blank. */
+/** The "Run" line as sent: one line (the bridge refuses line breaks), trimmed, nothing for blank. */
 export function runLine(text: string): string | undefined {
-  const t = text.trim().slice(0, RUN_MAX);
+  const t = text.replace(/[\r\n]+/g, " ").trim().slice(0, RUN_MAX);
   return t === "" ? undefined : t;
 }
 
