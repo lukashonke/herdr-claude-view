@@ -236,7 +236,13 @@ The shapes are in `src/protocol.ts` (`SendBody.attachments`, `Attachment`, `User
   that space, in the space's folder, without switching the desktop's view; it outlives the bridge.
 - It is in the `agents` frame at once (`program: "shell"`, `chat: false`, `state: "idle"`,
   `spaceId` set) for as long as it lives: open it in the Screen view; `send` and `keys` work on it.
-  When Claude Code starts in it, the same row becomes a normal agent with a chat.
+  Its title is its `name` when it has one. When Claude Code starts in it, the same row becomes a
+  normal agent (`program: "claude-code"`); like any new Claude session, `chat` turns true once the
+  first message has made a transcript.
+- `run` is typed once the shell shows its prompt (about a second after the response).
+- A dev bridge with `HERDR_CLAUDE_VIEW_WRITE_ALLOW` set refuses new terminals (403) except in
+  spaces listed as `space:<id>`; name the test terminal (`hcv-test-…`) and list that name too, so
+  `send` and `keys` reach it.
 
 **The app's own update**
 - `GET /m/app` → `AppBuild` (`{ version, versionCode, bytes, sha256, md5 }`) or 404
