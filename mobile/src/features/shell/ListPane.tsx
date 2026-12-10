@@ -21,11 +21,12 @@ import { motion } from "@/theme/tokens";
 import { IconButton, Icons, Text, useIsWide } from "@/ui";
 import { clampListWidth, collapseProgress, dragListWidth, listWidthRange, releaseListWidth, stepListWidth } from "./listWidth";
 
-/** The handle's own view, centered on the line. Narrow, so it covers only the list rows' and the
- *  chat's empty side padding; the gesture reaches further (HANDLE_SLOP) without taking taps. */
+/** Where a drag on the line may start: only on the chat's side of it (its empty side padding),
+ *  so a row's swipe starting at the list's right edge stays the row's. The line and its grip are
+ *  drawn centered on the line all the same. */
 const HANDLE = 12;
-/** How far past each side of the handle a drag may start: 12 + 2 × 16 = 44 dp. */
-const HANDLE_SLOP = 16;
+/** How far past the handle's view, into the chat, a drag may still start: 12 + 10 = 22 dp. */
+const HANDLE_SLOP = 10;
 
 /**
  * An agent (its chat or its screen) is open, so the list may be put away. Only the main stack's
@@ -123,7 +124,7 @@ function ListHandle({ width, progress, window, agentOpen }: { width: { value: nu
   const pan = usePanGesture({
     activeOffsetX: [-6, 6],
     failOffsetY: [-14, 14],
-    hitSlop: { horizontal: HANDLE_SLOP },
+    hitSlop: { right: HANDLE_SLOP },
     onActivate: () => {
       start.value = width.value;
       raw.value = width.value;
@@ -140,10 +141,10 @@ function ListHandle({ width, progress, window, agentOpen }: { width: { value: nu
       scheduleOnRN(release, raw.value);
     },
   });
-  const doubleTap = useTapGesture({ numberOfTaps: 2, hitSlop: { horizontal: HANDLE_SLOP }, onActivate: () => scheduleOnRN(reset) });
+  const doubleTap = useTapGesture({ numberOfTaps: 2, hitSlop: { right: HANDLE_SLOP }, onActivate: () => scheduleOnRN(reset) });
   const gesture = useCompetingGestures(pan, doubleTap);
 
-  const handleStyle = useAnimatedStyle(() => ({ left: width.value - HANDLE / 2 }));
+  const handleStyle = useAnimatedStyle(() => ({ left: width.value }));
   const lineStyle = useAnimatedStyle(() => ({ opacity: active.value }));
   const gripStyle = useAnimatedStyle(() => ({ height: 32 + 16 * active.value }));
   const gripColor = useAnimatedStyle(() => ({ opacity: 1 - active.value }));
@@ -174,13 +175,15 @@ function ListHandle({ width, progress, window, agentOpen }: { width: { value: nu
         ]}
         onAccessibilityAction={onAction}
         style={[{ position: "absolute", top: 0, bottom: 0, width: HANDLE }, handleStyle]}
-        className="items-center justify-center"
       >
-        {/* While dragging, the line lights up in the accent color and the grip grows. */}
-        <Animated.View style={[{ position: "absolute", top: 0, bottom: 0, width: 2, backgroundColor: colors.accent }, lineStyle]} />
-        <Animated.View style={[{ width: 6, borderRadius: 3, backgroundColor: colors.accent, overflow: "hidden" }, gripStyle]}>
-          <Animated.View style={[{ flex: 1, backgroundColor: colors["border-strong"] }, gripColor]} />
-        </Animated.View>
+        {/* While dragging, the line lights up in the accent color and the grip grows. Both are
+            centered on the line, the view's left edge. */}
+        <Animated.View style={[{ position: "absolute", top: 0, bottom: 0, left: -1, width: 2, backgroundColor: colors.accent }, lineStyle]} />
+        <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left: -3, width: 6, justifyContent: "center" }}>
+          <Animated.View style={[{ width: 6, borderRadius: 3, backgroundColor: colors.accent, overflow: "hidden" }, gripStyle]}>
+            <Animated.View style={[{ flex: 1, backgroundColor: colors["border-strong"] }, gripColor]} />
+          </Animated.View>
+        </View>
       </Animated.View>
     </GestureDetector>
   );
