@@ -183,7 +183,8 @@ For a phone on Tailscale:  herdr-claude-view listen tailscale && herdr-claude-vi
   console.log(link);
   console.log();
   if (rotate) console.log("New token: phones paired before must pair again. A running server picks it up within 5 s.");
-  console.log("Anyone with this link can type into your agents' terminals. Don't share it.");
+  console.log("Anyone with this link can read your agents' chats and terminals, type into them, and start new terminals:");
+  console.log("that is, run any command as you on this computer. Treat it like an SSH key; `pair --rotate` revokes it.");
   if (!(await answers(base)))
     console.error(`warning: nothing answers on ${base} from this machine. Start the server there: herdr-claude-view restart`);
 }
