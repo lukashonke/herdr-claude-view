@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
 import { spaceColors } from "@/theme/tokens";
-import { readSavedPrefs } from "./options";
+import { readSavedPrefs, setShowOption } from "./options";
 import { avatarLetter, colorForName, gitTail, lapseHold, pickWorkspace, setMatchMac, shownWorkspace, type WorkspacePrefs } from "./spaces";
 import { agentsInWorkspace, workspaceCounts, buildInbox, findRanges, matchAgent, parentsWithHelpers, sectionOf, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
 
@@ -122,9 +122,16 @@ describe("buildInbox, grouped by state", () => {
       agent({ terminal: "d", state: "done", unread: true }),
       agent({ terminal: "i", state: "idle" }),
     ];
-    expect(shape(byState(list, { filter: "needs" }).items)).toEqual(["# Needs you (1)", "h"]);
-    expect(shape(byState(list, { filter: "unread" }).items)).toEqual(["# Needs you (1)", "h", "# Done (1)", "d"]);
-    expect(byState(list, { filter: "unread" }).shown).toBe(2);
+    const chips = { show: { chips: true } };
+    expect(shape(byState(list, { filter: "needs", list: chips }).items)).toEqual(["# Needs you (1)", "h"]);
+    expect(shape(byState(list, { filter: "unread", list: chips }).items)).toEqual(["# Needs you (1)", "h", "# Done (1)", "d"]);
+    expect(byState(list, { filter: "unread", list: chips }).shown).toBe(2);
+  });
+
+  it("ignores the filter while the chips are hidden", () => {
+    const list = [agent({ terminal: "w", state: "working" }), agent({ terminal: "b", state: "blocked" })];
+    expect(byState(list, { filter: "needs" }).shown).toBe(2);
+    expect(byState(list, { filter: "needs", list: { show: { chips: false } } }).shown).toBe(2);
   });
 
   it("searches title, space, tab and cwd; every word must match; folded helpers open while searching", () => {
@@ -287,7 +294,7 @@ describe("buildInbox, grouped by space", () => {
   });
 
   it("hides spaces that have no agents left after filtering", () => {
-    const inbox = buildInbox(fleet(), { sidebar: sidebar(), filter: "needs" });
+    const inbox = buildInbox(fleet(), { sidebar: sidebar(), filter: "needs", list: { show: { chips: true } } });
     expect(shape(inbox.items)).toEqual(["@ shop (1 agent)", "shop2"]);
   });
 
@@ -392,7 +399,7 @@ describe("buildInbox, workspaces and show options", () => {
   it("adds a Hibernated row for the shown workspace when asked, never while filtering or searching", () => {
     const s = sidebar();
     expect(buildInbox(fleet(), { sidebar: s }).items.at(-1)?.type).toBe("agent");
-    const on = { sidebar: s, list: { show: { hibernated: true } } };
+    const on = { sidebar: s, list: { show: { hibernated: true, chips: true } } };
     expect(shape(buildInbox(fleet(), on).items).at(-1)).toBe("zz 1");
     expect(buildInbox(fleet(), on).hibernated.map((h) => h.name)).toEqual(["old"]);
     expect(buildInbox(fleet(), { ...on, list: { ...on.list, matchMac: false, workspace: "both" } }).hibernated).toHaveLength(2);
@@ -472,9 +479,9 @@ describe("the shown workspace", () => {
 });
 
 describe("saved prefs", () => {
-  it("opens prefs saved before List options grouped by space, keeping the filter and the folds", () => {
+  it("opens prefs saved before List options grouped by space, keeping the folds; the chips start hidden", () => {
     expect(readSavedPrefs({ filter: "needs", collapsed: ["p"] })).toEqual({
-      filter: "needs",
+      filter: "all",
       collapsed: ["p"],
       listWidth: null,
       listHidden: false,
@@ -484,8 +491,20 @@ describe("saved prefs", () => {
       groupBy: "space",
       sort: "priority",
       density: "comfortable",
-      show: { avatars: true, git: true, preview: true, helpers: true, idle: true, lowPriority: true, hibernated: false },
+      show: { avatars: true, git: true, preview: true, helpers: true, idle: true, lowPriority: true, hibernated: false, chips: false },
     });
+  });
+
+  it("keeps a saved filter only while the chips are shown", () => {
+    expect(readSavedPrefs({ filter: "unread", show: { chips: true } })).toMatchObject({ filter: "unread", show: { chips: true } });
+    expect(readSavedPrefs({ filter: "unread", show: { chips: false } })).toMatchObject({ filter: "all", show: { chips: false } });
+  });
+
+  it("drops the filter when the chips are hidden, and only then", () => {
+    const shown = readSavedPrefs({ filter: "needs", show: { chips: true } });
+    expect(setShowOption(shown, "idle", false)).toMatchObject({ filter: "needs", show: { idle: false, chips: true } });
+    expect(setShowOption(shown, "chips", false)).toMatchObject({ filter: "all", show: { chips: false } });
+    expect(setShowOption(readSavedPrefs({}), "chips", true)).toMatchObject({ filter: "all", show: { chips: true } });
   });
 
   it("falls back field by field on damaged or unknown values", () => {

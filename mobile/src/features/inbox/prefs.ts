@@ -9,7 +9,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import type { Sidebar } from "@/client/protocol";
 import type { InboxFilter } from "./model";
-import { PREFS_VERSION, readSavedPrefs, type ListOptions, type SavedPrefs, type ShowOptions } from "./options";
+import { PREFS_VERSION, readSavedPrefs, setShowOption, type ListOptions, type SavedPrefs, type ShowOptions } from "./options";
 import { lapseHold, pickWorkspace, setMatchMac, type WorkspaceChoice } from "./spaces";
 
 interface InboxPrefs extends SavedPrefs {
@@ -45,7 +45,7 @@ export const useInboxPrefs = create<InboxPrefs>()(
         if (next.length !== collapsed.length) set({ collapsed: next });
       },
       setOption: (key, value) => set({ [key]: value }),
-      setShow: (key, value) => set({ show: { ...get().show, [key]: value } }),
+      setShow: (key, value) => set(setShowOption(get(), key, value)),
       pickWorkspace: (sidebar, choice) => set(pickWorkspace(sidebar, workspacePrefs(get()), choice)),
       setMatchMac: (sidebar, on) => set(setMatchMac(sidebar, workspacePrefs(get()), on)),
       setListWidth: (listWidth) => set({ listWidth }),

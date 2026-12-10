@@ -91,6 +91,7 @@ export function ListOptionsSheet({ open, onClose }: { open: boolean; onClose: ()
         {show("idle", "Idle agents")}
         {show("lowPriority", "Low-priority spaces", p.matchMac ? "Shown dimmed, where the Mac has them" : undefined)}
         {show("hibernated", "Hibernated spaces", "A row at the end of the list")}
+        {show("chips", "Filter chips", "All, Needs you and Unread above the list")}
       </ScrollView>
     </Sheet>
   );

@@ -412,8 +412,18 @@ function SearchField() {
   );
 }
 
-/** Above the rows: the connection banner and the filter chips. */
+/** Above the rows: the connection banner and, when List options turn them on, the filter chips. */
 function ListTop() {
+  const chips = useInboxPrefs((s) => s.show.chips);
+  return (
+    <View>
+      <ConnectionBanner className="mx-4 mb-1 mt-1" />
+      {chips && <FilterChips />}
+    </View>
+  );
+}
+
+function FilterChips() {
   const filter = useInboxPrefs((s) => s.filter);
   const setFilter = useInboxPrefs((s) => s.setFilter);
   const all = useAgents().list;
@@ -427,14 +437,11 @@ function ListTop() {
     unread: list.filter((a) => a.unread).length,
   };
   return (
-    <View>
-      <ConnectionBanner className="mx-4 mb-1 mt-1" />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-4 pb-1 pt-1.5">
-        {(["all", "needs", "unread"] as const).map((f) => (
-          <Chip key={f} label={f === "all" ? FILTER_LABEL[f] : `${FILTER_LABEL[f]} ${counts[f]}`} selected={filter === f} onPress={() => setFilter(f)} />
-        ))}
-      </ScrollView>
-    </View>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-4 pb-1 pt-1.5">
+      {(["all", "needs", "unread"] as const).map((f) => (
+        <Chip key={f} label={f === "all" ? FILTER_LABEL[f] : `${FILTER_LABEL[f]} ${counts[f]}`} selected={filter === f} onPress={() => setFilter(f)} />
+      ))}
+    </ScrollView>
   );
 }
 

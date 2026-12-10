@@ -161,7 +161,7 @@ export function matchAgent(a: AgentSummary, tokens: readonly string[]): SearchMa
 // - "recent": pinned first, then the newest activity of anyone in the family.
 //
 // Search looks at every workspace and ignores the idle and low-priority toggles: a search is
-// for finding a thing that is hidden. The filter chips still apply.
+// for finding a thing that is hidden. The filter chips still apply (when the list shows them).
 
 export type InboxFilter = "all" | "needs" | "unread";
 
@@ -204,7 +204,7 @@ export type InboxItem =
       key: string;
       space: SpaceInfo;
       look: PriorityLook;
-      /** "3 agents". The tint and dimming already say the priority. */
+      /** "3 agents", for screen readers only; the header shows no count. */
       label: string;
       count: number;
       /** A worktree's space right under its checkout's (Match on): drawn indented, with a branch
@@ -313,12 +313,13 @@ export function workspaceCounts(agents: readonly AgentSummary[], sidebar: Sideba
 }
 
 export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions = {}): Inbox {
-  const filter = opts.filter ?? "all";
+  const o = resolveOptions(opts.list);
+  // With the chips hidden no filter may hold the list in secret.
+  const filter = o.show.chips ? (opts.filter ?? "all") : "all";
   const tokens = searchTokens(opts.query ?? "");
   const searching = tokens.length > 0;
   const collapsed = opts.collapsed ?? new Set<string>();
   const sidebar = opts.sidebar ?? null;
-  const o = resolveOptions(opts.list);
   const index = new SpaceIndex(sidebar);
   const workspace = shownWorkspace(sidebar, o);
   const spaceOf = new Map<string, SpaceInfo>();

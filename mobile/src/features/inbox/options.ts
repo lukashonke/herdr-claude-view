@@ -24,6 +24,8 @@ export interface ShowOptions {
   lowPriority: boolean;
   /** A folded "Hibernated" row at the end of the list. */
   hibernated: boolean;
+  /** The All / Needs you / Unread chips above the list. Off: the list shows every agent. */
+  chips: boolean;
 }
 
 export interface ListOptions {
@@ -46,11 +48,12 @@ export const DEFAULT_LIST_OPTIONS: ListOptions = {
   groupBy: "space",
   sort: "priority",
   density: "comfortable",
-  show: { avatars: true, git: true, preview: true, helpers: true, idle: true, lowPriority: true, hibernated: false },
+  show: { avatars: true, git: true, preview: true, helpers: true, idle: true, lowPriority: true, hibernated: false, chips: false },
 };
 
 /** What is saved on the phone. */
 export interface SavedPrefs extends ListOptions {
+  /** Always "all" while the chips are hidden. */
   filter: InboxFilter;
   /** Parents whose helpers are folded away. */
   collapsed: string[];
@@ -75,8 +78,10 @@ export function readSavedPrefs(saved: unknown): SavedPrefs {
   const s = (saved && typeof saved === "object" ? saved : {}) as Record<string, unknown>;
   const show = (s.show && typeof s.show === "object" ? s.show : {}) as Record<string, unknown>;
   const d = DEFAULT_LIST_OPTIONS;
+  const chips = bool(show.chips, d.show.chips);
   return {
-    filter: pick(s.filter, ["all", "needs", "unread"], "all"),
+    // A filter picked before the chips could be hidden must not stay on unseen.
+    filter: chips ? pick(s.filter, ["all", "needs", "unread"], "all") : "all",
     collapsed: Array.isArray(s.collapsed) ? s.collapsed.filter((p): p is string => typeof p === "string") : [],
     listWidth: readListWidth(s.listWidth),
     listHidden: bool(s.listHidden, false),
@@ -94,6 +99,13 @@ export function readSavedPrefs(saved: unknown): SavedPrefs {
       idle: bool(show.idle, d.show.idle),
       lowPriority: bool(show.lowPriority, d.show.lowPriority),
       hibernated: bool(show.hibernated, d.show.hibernated),
+      chips,
     },
   };
+}
+
+/** A List options toggle flipped. Hiding the chips drops their filter, so the list never stays
+ *  filtered out of sight. */
+export function setShowOption(prefs: Pick<SavedPrefs, "show" | "filter">, key: keyof ShowOptions, value: boolean): Pick<SavedPrefs, "show" | "filter"> {
+  return { show: { ...prefs.show, [key]: value }, filter: key === "chips" && !value ? "all" : prefs.filter };
 }
