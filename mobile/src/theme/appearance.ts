@@ -1,7 +1,9 @@
 // Runtime side of the theme: applies the Settings (theme mode, text size) to Uniwind, and gives
 // components the raw token values for places a className can't reach (icon colors, the status
 // bar, Reanimated styles).
+import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo } from "react";
+import { Appearance as RNAppearance } from "react-native";
 import { Uniwind, useUniwind } from "uniwind";
 
 import { useSettings } from "@/state/settings";
@@ -14,6 +16,13 @@ export function useApplyAppearance() {
   useEffect(() => {
     Uniwind.setTheme(theme);
   }, [theme]);
+  // Uniwind switches React Native's color scheme, and Android then applies the window's theme
+  // again, which puts the status bar icons back to that theme's default after <StatusBar> set
+  // them (and <StatusBar> doesn't send an unchanged style twice). Set them again once it landed.
+  useEffect(() => {
+    const sub = RNAppearance.addChangeListener(({ colorScheme }) => StatusBar.setStyle(colorScheme === "dark" ? "light" : "dark"));
+    return () => sub.remove();
+  }, []);
   useEffect(() => {
     const vars = textVariables(textSize);
     Uniwind.updateCSSVariables("light", vars);
