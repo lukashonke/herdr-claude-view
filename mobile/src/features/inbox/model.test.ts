@@ -184,6 +184,9 @@ describe("statusLine", () => {
     expect(statusLine({ state: "working", kind: null, msg: null, preview: null }).text).toBe("Working…");
     expect(statusLine({ state: "done", kind: null, msg: null, preview: "All green" }).text).toBe("All green");
     expect(statusLine({ state: "error", kind: null, msg: "Overloaded", preview: null })).toEqual({ lead: "Error", leadTone: "error", text: "Overloaded" });
+    // A shell started from the phone runs no agent: no "No reply yet", whatever its state.
+    expect(statusLine({ program: "shell", state: "idle", kind: null, msg: null, preview: null }).text).toBe("No agent running");
+    expect(statusLine({ program: "shell", state: "idle", kind: null, msg: null, preview: null }, { preview: false }).text).toBe("No agent running");
   });
 });
 

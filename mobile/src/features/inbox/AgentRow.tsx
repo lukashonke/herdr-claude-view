@@ -8,7 +8,8 @@ import { Pressable, View } from "react-native";
 import type { AgentSummary } from "@/client/protocol";
 import { relativeTime, spokenTime } from "@/lib/time";
 import { useColors } from "@/theme/appearance";
-import { Icon, Icons, StatusDot, Text, type IconComponent } from "@/ui";
+import { Icon, Icons, Text, type IconComponent } from "@/ui";
+import { AgentDot } from "./AgentDot";
 import { placeLine, statusLine, type PriorityLook, type Range, type SearchMatch } from "./model";
 import { Highlight } from "./Highlight";
 import type { Density } from "./options";
@@ -49,7 +50,7 @@ export function ProgramIcon({ agent, size, ring, space, outlined = false }: { ag
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
       >
-        <StatusDot state={agent.state} size={dot} />
+        <AgentDot agent={agent} size={dot} />
       </View>
     </View>
   );

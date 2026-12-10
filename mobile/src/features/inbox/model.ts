@@ -60,8 +60,9 @@ export interface StatusLine {
 
 /** What the row's status line says: for blocked the reason and herdr's message, for working the
  *  message, otherwise the start of the last reply (or, with `preview` off, just the state). */
-export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "preview">, opts: { preview?: boolean } = {}): StatusLine {
+export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "preview"> & Partial<Pick<AgentSummary, "program">>, opts: { preview?: boolean } = {}): StatusLine {
   const msg = a.msg?.trim() || null;
+  if (isShell(a)) return { lead: null, leadTone: null, text: msg ?? "No agent running" };
   const preview = opts.preview === false ? null : a.preview?.trim() || null;
   if (opts.preview === false && (a.state === "done" || a.state === "idle")) return { lead: null, leadTone: null, text: a.state === "done" ? "Finished" : "Idle" };
   if (a.state === "blocked") return { lead: a.kind ? KIND_LABEL[a.kind] : "Needs you", leadTone: "blocked", text: msg };
@@ -69,6 +70,11 @@ export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "pre
   if (a.state === "working") return { lead: null, leadTone: null, text: msg ?? "Working…" };
   if (a.state === "unknown") return { lead: null, leadTone: null, text: preview ?? msg ?? "Status unknown" };
   return { lead: null, leadTone: null, text: preview ?? msg ?? (a.state === "done" ? "Finished" : "No reply yet") };
+}
+
+/** A terminal started from the phone that runs no agent (yet): a plain shell. */
+export function isShell(a: Partial<Pick<AgentSummary, "program">>): boolean {
+  return a.program === "shell";
 }
 
 /** "shop · api", or null when the agent has neither. */

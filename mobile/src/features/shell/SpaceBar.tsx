@@ -6,7 +6,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { priorityLook } from "@/features/inbox/model";
+import { AgentDot } from "@/features/inbox/AgentDot";
+import { isShell, priorityLook } from "@/features/inbox/model";
 import { useListOptions } from "@/features/inbox/prefs";
 import { besideCandidate, spaceTabs, type SpaceTab, type SpaceTabs } from "@/features/inbox/spaceTabs";
 import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows";
@@ -133,7 +134,7 @@ function TabStrip({ terminal, tabs }: { terminal: string; tabs: SpaceTab[] }) {
 
 function Tab({ tab, open, onPress, onBeside, onLayout }: { tab: SpaceTab; open: boolean; onPress: () => void; onBeside?: () => void; onLayout: (e: LayoutChangeEvent) => void }) {
   const a = tab.agent;
-  const label = [tab.helper ? "Helper" : null, a.title, STATE_LABEL[a.state], a.unread && !open ? "unread" : null].filter(Boolean).join(", ");
+  const label = [tab.helper ? "Helper" : null, a.title, isShell(a) ? "terminal, no agent running" : STATE_LABEL[a.state], a.unread && !open ? "unread" : null].filter(Boolean).join(", ");
   return (
     <Pressable
       accessibilityRole="tab"
@@ -147,7 +148,7 @@ function Tab({ tab, open, onPress, onBeside, onLayout }: { tab: SpaceTab; open: 
       className="h-11 flex-row items-center gap-1.5 rounded-t-md px-3 active:bg-surface-2"
     >
       {tab.helper && <Icon icon={Icons.CornerDownRight} size={13} tone="fg-subtle" />}
-      <StatusDot state={a.state} size={7} />
+      <AgentDot agent={a} size={7} />
       <Text variant="label" weight={open ? "semibold" : "medium"} tone={open ? "default" : "muted"} numberOfLines={1} style={{ maxWidth: TAB_MAX }}>
         {a.title}
       </Text>

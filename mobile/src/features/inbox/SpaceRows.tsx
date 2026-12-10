@@ -8,7 +8,8 @@ import { Pressable, View } from "react-native";
 import type { AgentSummary } from "@/client/protocol";
 import { relativeTime, spokenTime } from "@/lib/time";
 import { useColors, useTypeScale } from "@/theme/appearance";
-import { Icon, Icons, StatusDot, Text } from "@/ui";
+import { Icon, Icons, Text } from "@/ui";
+import { AgentDot } from "./AgentDot";
 import type { TextRole } from "@/theme/tokens";
 import { Highlight } from "./Highlight";
 import { placeLine, statusLine, type PriorityLook, type Range, type SearchMatch } from "./model";
@@ -196,7 +197,7 @@ export const SpaceAgentRow = memo(function SpaceAgentRow({ agent, look, depth, h
           </>
         )}
         <View style={{ position: "absolute", left: dotX, top: dotTop }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <StatusDot state={agent.state} size={SPACE_ROW.dot} />
+          <AgentDot agent={agent} size={SPACE_ROW.dot} />
         </View>
       </View>
       <View className="min-w-0 flex-1" style={{ opacity: look.dim ? 0.5 : 1 }}>
