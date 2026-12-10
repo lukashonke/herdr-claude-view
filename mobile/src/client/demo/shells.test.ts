@@ -33,7 +33,7 @@ describe("a terminal started from the phone, in the demo", () => {
     const id = r.ok ? r.terminal : "";
     expect(row(id)).toBeUndefined();
     await vi.advanceTimersByTimeAsync(SHELL_ARRIVES_MS);
-    expect(row(id)).toMatchObject({ program: "shell", chat: false, state: "idle", spaceId: shop.id, cwd: "/Users/demo/shop" });
+    expect(row(id)).toMatchObject({ program: "shell", chat: false, state: "idle", spaceId: shop.id, cwd: "/Users/demo/shop", title: "shop" });
     const screen = await done(demo.screen(id));
     expect(screen.text).toContain("~/shop % ");
   });

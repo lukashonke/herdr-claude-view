@@ -17,14 +17,15 @@ export function nextShellId(agents: readonly AgentSummary[], handedOut: Readonly
   return `t${n}`;
 }
 
-/** The row of a shell just started in `space`, in the folder of the space's other terminals. */
+/** The row of a shell just started in `space`, in the folder of the space's other terminals.
+ *  Titled as the bridge does: its name, else its folder's name. */
 export function shellAgent(terminal: string, space: SpaceSummary, agents: readonly AgentSummary[], name: string | undefined, now: number): AgentSummary {
   const cwd = agents.find((a) => a.spaceId === space.id && a.cwd)?.cwd ?? `/Users/demo/${space.name}`;
   return {
     terminal,
     program: "shell",
     chat: false,
-    title: name ?? "shell",
+    title: name ?? (cwd.split("/").filter(Boolean).pop() || space.name),
     space: space.name,
     spaceId: space.id,
     tab: name ?? null,
