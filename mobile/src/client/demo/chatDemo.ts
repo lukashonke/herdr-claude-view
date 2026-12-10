@@ -7,6 +7,7 @@
 // Nothing here comes from a real session.
 import type { AgentSummary, Prompt } from "../protocol";
 import { turn, type TurnBuilder, type Turn } from "./build";
+import { DEMO_PICTURE } from "./pictures";
 
 const MIN = 60_000;
 
@@ -219,7 +220,7 @@ export function chatDemoSessions(now: number): Record<string, { turns: Turn[] }>
       turns: [
         turn(now - 20 * MIN, (t) =>
           t
-            .user("The CSV importer accepts files with a BOM but then reads the first column name wrong. Fix it.")
+            .user("The CSV importer accepts files with a BOM but then reads the first column name wrong. Fix it.", undefined, { attachments: [DEMO_PICTURE.csv], pasted: 1 })
             .tool("Read", { file_path: "/Users/demo/core/import/csv.ts" }, "const header = lines[0].split(',');")
             .tool("Edit", { file_path: "/Users/demo/core/import/csv.ts", old_string: "const header = lines[0].split(',');", new_string: "const header = stripBom(lines[0]).split(',');" }, "The file has been updated.")
             .text("Fixed: the header line now has its BOM removed before it is split.")

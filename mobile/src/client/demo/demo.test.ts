@@ -264,4 +264,63 @@ describe("DemoConnection", () => {
     await vi.advanceTimersByTimeAsync(5);
     expect(await refused).toEqual({ ok: false, reason: "The program is waiting for an answer in the terminal" });
   });
+
+  it("uploads pictures with progress, fails every third once, and sends them with or without text", async () => {
+    demo.start();
+    demo.watch("t7");
+    await vi.advanceTimersByTimeAsync(600);
+    const file = (n: number) => ({ uri: `file:///demo/${n}.png`, type: "image/png", bytes: 120_000 });
+    const progress: number[] = [];
+    const first = demo.attach("t7", file(1), (f) => progress.push(f));
+    await vi.advanceTimersByTimeAsync(1300);
+    const a = await first;
+    expect(a).toMatchObject({ ok: true, picture: { type: "image/png", bytes: 120_000 } });
+    expect(progress.at(-1)).toBe(1);
+    expect(progress).toEqual([...progress].sort());
+
+    const second = demo.attach("t7", file(2));
+    const third = demo.attach("t7", file(3));
+    await vi.advanceTimersByTimeAsync(1300);
+    expect((await second).ok).toBe(true);
+    expect(await third).toEqual({ ok: false, reason: "The connection dropped during the upload" });
+    const retry = demo.attach("t7", file(3));
+    await vi.advanceTimersByTimeAsync(1300);
+    const r = await retry;
+    expect(r.ok).toBe(true);
+
+    const ids = [a, r].map((x) => (x.ok ? x.picture.id : ""));
+    expect(demo.pictureSource(ids[0]!)).toEqual({ uri: "file:///demo/1.png" });
+    const sent = demo.send("t7", "", { attachments: ids });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await sent).toEqual({ ok: true, working: false });
+    expect(getSession("t7").blocks.at(-1)).toMatchObject({ kind: "user", text: "", images: 2, attachments: ids });
+  });
+
+  it("refuses pictures the bridge would refuse", async () => {
+    demo.start();
+    await vi.advanceTimersByTimeAsync(400);
+    const big = demo.attach("t7", { uri: "file:///big.jpg", type: "image/jpeg", bytes: 11 * 1024 * 1024 });
+    const pdf = demo.attach("t7", { uri: "file:///a.pdf", type: "application/pdf", bytes: 10 });
+    const shell = demo.attach("t6", { uri: "file:///a.png", type: "image/png", bytes: 10 });
+    const unknown = demo.send("t7", "look", { attachments: ["nope"] });
+    const empty = demo.send("t7", "  ");
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await big).toEqual({ ok: false, reason: "The picture is bigger than 10 MB" });
+    expect((await pdf).ok).toBe(false);
+    expect(await shell).toEqual({ ok: false, reason: "Pictures can only go to Claude Code" });
+    expect((await unknown).ok).toBe(false);
+    expect((await empty).ok).toBe(false);
+  });
+
+  it("has a desktop-pasted picture and phone pictures in the transcripts, loadable through the app's map", async () => {
+    const withMap = new DemoConnection(storeSink, { liveUpdates: false, latencyMs: 1, pictures: { "demo-csv": { uri: "asset:/csv.png" } } });
+    withMap.start();
+    withMap.watch("t21");
+    await vi.advanceTimersByTimeAsync(600);
+    const user = getSession("t21").blocks.find((b) => b.kind === "user" && b.images > 0);
+    expect(user).toMatchObject({ images: 2, attachments: ["demo-csv"] });
+    expect(withMap.pictureSource("demo-csv")).toEqual({ uri: "asset:/csv.png" });
+    expect(withMap.pictureSource("demo-gone")).toBeNull();
+    withMap.stop();
+  });
 });

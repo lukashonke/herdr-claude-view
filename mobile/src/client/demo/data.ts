@@ -4,6 +4,7 @@
 // a blocked agent with a readable prompt and one without, and a live session (see liveLedger.ts).
 import type { AgentSummary, Prompt, Screen, Sidebar } from "../protocol";
 import { turn, type Turn } from "./build";
+import { DEMO_PICTURE } from "./pictures";
 
 export const DEMO_MACHINE = "demo-mac";
 
@@ -413,7 +414,7 @@ export function demoSessions(now: number): Record<string, { turns: Turn[]; pendi
           .done(48_000),
       ),
       turn(now - 12 * MIN, (t) => {
-        t.user("The checkout total ignores coupon codes since yesterday's release. Can you find out why and fix it?")
+        t.user("The checkout total ignores coupon codes since yesterday's release. Can you find out why and fix it?", undefined, { attachments: [DEMO_PICTURE.checkout] })
           .thinking(3800)
           .tool("Bash", { command: "git log --oneline -5 -- src/checkout", description: "Recent checkout commits" }, "a41c9e2 Move totals into a pure function\n7d02b11 Add free-shipping threshold\n19fe0aa Format prices with Intl")
           .tool("Grep", { pattern: "applyCoupon", path: "/Users/demo/shop/src" }, "src/checkout/totals.ts\nsrc/checkout/cart.ts")

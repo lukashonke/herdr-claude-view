@@ -2,12 +2,13 @@
 // Pair screen, and how screens are built and screenshotted without a bridge. It behaves like the
 // bridge: watch sends the latest turns with a history cursor, writes change agent state, and one
 // agent (t2) keeps working on a timer so live updates can be seen.
-import type { Connection, ConnectionSink } from "../connection";
+import type { AttachResult, Connection, ConnectionSink, PictureFile, PictureSource } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta, Sidebar } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
 import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON, type DemoDraft } from "./chatDemo";
 import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, demoSidebar } from "./data";
 import { ledgerTurn } from "./liveLedger";
+import { DEMO_MAX_BYTES } from "./pictures";
 
 /** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
 const PAGE_TURNS = 2;
@@ -15,6 +16,10 @@ const LIVE_STEP_MS = 2600;
 const LATENCY_MS = 180;
 /** The bridge presses an answer's key after herdr's quiet wait; the dialog closes this much later. */
 const ANSWER_SETTLE_MS = 1500;
+
+/** How long a demo upload takes. */
+const UPLOAD_MS = 1200;
+const UPLOAD_STEPS = 6;
 
 /** What the hidden demo controls can stage, for screenshots of the inbox's states. */
 export type DemoScenario = "offline" | "denied" | "empty" | "crowd" | "slow-start" | "switch-workspace" | "no-sidebar";
@@ -45,10 +50,21 @@ export class DemoConnection implements Connection {
   private drafts = new Map<string, DemoDraft>();
   /** Answers pressed but not yet taken by the dialog. */
   private answering = new Set<string>();
+  /** Pictures attached in this run: id -> the file on the phone. */
+  private readonly attached = new Map<string, string>();
+  private uploads = 0;
+  /** Files whose first upload was made to fail, so the failed state can be seen. */
+  private readonly failedOnce = new Set<string>();
 
   constructor(
     private readonly sink: ConnectionSink,
-    private readonly opts: { liveUpdates?: boolean; latencyMs?: number } = {},
+    private readonly opts: {
+      liveUpdates?: boolean;
+      latencyMs?: number;
+      /** Where the demo transcripts' pictures load from (bundled files), by id. */
+      pictures?: Readonly<Record<string, PictureSource>>;
+      uploadMs?: number;
+    } = {},
   ) {}
 
   start() {
@@ -172,9 +188,15 @@ export class DemoConnection implements Connection {
     return { ...screen, text: rows.slice(0, Math.max(screen.rows, rows.length)).join("\n"), rows: Math.max(screen.rows, rows.length) };
   }
 
-  async send(terminal: string, text: string, opts?: { overDraft?: boolean }): Promise<Gate> {
+  async send(terminal: string, text: string, opts?: { overDraft?: boolean; attachments?: string[] }): Promise<Gate> {
     await this.delay();
     const agent = this.agent(terminal);
+    const attachments = opts?.attachments ?? [];
+    if (attachments.length) {
+      if (agent && !agent.chat) return { ok: false, reason: "Pictures can only go to Claude Code" };
+      if (attachments.length > 4) return { ok: false, reason: "At most 4 pictures go with one message" };
+      if (attachments.some((id) => !this.attached.has(id))) return { ok: false, reason: "A picture expired on the bridge. Remove it and attach it again." };
+    } else if (!text.trim()) return { ok: false, reason: "The message is empty" };
     // Programs other than Claude Code get herdr's own guards only, as on the bridge.
     if (agent && !agent.chat) {
       if (agent.state === "blocked") return { ok: false, reason: "The program is waiting for an answer in the terminal" };
@@ -187,15 +209,47 @@ export class DemoConnection implements Connection {
     // As on the bridge: a send replaces a suggestion, and is appended to typed text.
     this.drafts.delete(terminal);
     const t = new TurnBuilder(Date.now());
-    t.user(opts?.overDraft && draft && !draft.suggestion ? draft.text + text : text);
+    t.user(opts?.overDraft && draft && !draft.suggestion ? draft.text + text : text, undefined, { attachments });
     this.append(terminal, t.ops, true);
+    const looked = attachments.length === 1 ? "look at the picture and " : attachments.length ? `look at the ${attachments.length} pictures and ` : "";
     this.setState(terminal, "working", { msg: "Thinking" });
     this.later(1200, () => this.append(terminal, new TurnBuilder(Date.now()).thinking(1100).ops));
     this.later(2600, () => {
-      this.append(terminal, new TurnBuilder(Date.now()).text(`This is the demo, so nothing ran. On a real machine Claude would now work on:\n\n> ${text}`).notice("Worked for 3s", "duration").ops);
+      const ask = text.trim() ? `:\n\n> ${text}` : ".";
+      this.append(terminal, new TurnBuilder(Date.now()).text(`This is the demo, so nothing ran. On a real machine Claude would now ${looked}work on it${ask}`).notice("Worked for 3s", "duration").ops);
       this.setState(terminal, "done", { msg: null, unread: true, preview: "This is the demo, so nothing ran." });
     });
     return { ok: true, working: gate.working };
+  }
+
+  async attach(terminal: string, file: PictureFile, onProgress?: (fraction: number) => void): Promise<AttachResult> {
+    await this.delay();
+    const agent = this.agent(terminal);
+    if (!agent) return { ok: false, reason: "No such terminal" };
+    if (!agent.chat) return { ok: false, reason: "Pictures can only go to Claude Code" };
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return { ok: false, reason: "Only PNG, JPEG, WebP and GIF pictures can be sent" };
+    if (file.bytes > DEMO_MAX_BYTES) return { ok: false, reason: "The picture is bigger than 10 MB" };
+    // Every third new picture fails once, so the failed state and its retry can be seen.
+    const failNow = !this.failedOnce.has(file.uri) && ++this.uploads % 3 === 0;
+    const ms = this.opts.uploadMs ?? UPLOAD_MS;
+    const steps = failNow ? UPLOAD_STEPS / 2 : UPLOAD_STEPS;
+    for (let i = 1; i <= steps; i++) {
+      await new Promise<void>((res) => this.later(ms / UPLOAD_STEPS, res));
+      if (!this.running) return { ok: false, reason: "Not connected" };
+      onProgress?.(i / UPLOAD_STEPS);
+    }
+    if (failNow) {
+      this.failedOnce.add(file.uri);
+      return { ok: false, reason: "The connection dropped during the upload" };
+    }
+    const id = `demo-a${this.attached.size + 1}`;
+    this.attached.set(id, file.uri);
+    return { ok: true, picture: { id, bytes: file.bytes, type: file.type } };
+  }
+
+  pictureSource(id: string): PictureSource | null {
+    const uri = this.attached.get(id);
+    return uri ? { uri } : (this.opts.pictures?.[id] ?? null);
   }
 
   async interrupt(terminal: string): Promise<ActionResult> {
