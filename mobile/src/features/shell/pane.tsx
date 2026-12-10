@@ -9,7 +9,7 @@ import { switchingTab } from "@/features/chat/chatStore";
 import { routes } from "@/navigation";
 import { useIsWide } from "@/ui";
 import { usePanes } from "./paneStore";
-import { openSecond, twoPanesFit } from "./panes";
+import { agentOf, openSecond, twoPanesFit } from "./panes";
 import { pagesAbove } from "./stack";
 
 export interface PaneNav {
@@ -107,14 +107,3 @@ export function useFirstTerminal(): string | null {
   return last.current;
 }
 
-/** The agent of a main-stack path, null for the empty pane, undefined for any other route. */
-function agentOf(path: string): string | null | undefined {
-  if (path === "/") return null;
-  const m = /^\/t\/([^/]+)(?:\/screen)?$/.exec(path);
-  if (!m) return undefined;
-  try {
-    return decodeURIComponent(m[1]!);
-  } catch {
-    return m[1]!;
-  }
-}

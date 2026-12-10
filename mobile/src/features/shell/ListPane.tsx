@@ -4,6 +4,7 @@
 // width; the line between the two panes resizes them. Widths and hidden state are saved (inbox
 // prefs, pane store). The list is only hidden while an agent is open: the empty pane has nothing
 // to show without it. Two panes and the list share the window by the rules in panes.ts.
+import { usePathname } from "expo-router";
 import { useEffect, useRef, type ReactNode } from "react";
 import { BackHandler, View, type AccessibilityActionEvent } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
@@ -26,7 +27,7 @@ import { NewTerminalSheet } from "./NewTerminalSheet";
 import { SecondPaneProvider, useFirstTerminal } from "./pane";
 import { useListHidden, useSecondShown } from "./paneLead";
 import { usePanes } from "./paneStore";
-import { afterFirstOpens, backStep, dragSecondWidth, listRoom, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
+import { afterFirstOpens, backStep, dragSecondWidth, listRoom, onPanes, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
 
 /**
  * The main layout's frame. Narrow: just `children` (the stack). Wide: the list, the stack beside
@@ -111,9 +112,15 @@ function usePaneRules(first: string | null, two: boolean) {
     if (second && first) usePanes.getState().setFirst(first);
   }, [second, first]);
 
+  // Registered after the navigator's own Back handling, so this runs first: leave Back to a page
+  // that floats over the panes (Settings, a picture).
+  const path = usePathname();
+  const panesOnTop = useRef(true);
+  panesOnTop.current = onPanes(path);
   useEffect(() => {
     if (!two) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!panesOnTop.current) return false;
       const { second: now, setSecond, setSecondScreen } = usePanes.getState();
       const step = backStep(now, true);
       if (step === "second-screen") setSecondScreen(false);

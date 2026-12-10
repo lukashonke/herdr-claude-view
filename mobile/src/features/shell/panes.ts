@@ -147,3 +147,23 @@ export function restorePanes(saved: SavedPanes, exists: (terminal: string) => bo
   if (openFirst && openFirst !== first) return null;
   return { first, second };
 }
+
+// ------------------------------------------------------------------ routes
+
+/** Whether `path` is a page of the panes (the list's empty pane, an agent's chat or screen), not a
+ *  page that floats over them (Settings, Pair, a picture). */
+export function onPanes(path: string): boolean {
+  return agentOf(path) !== undefined;
+}
+
+/** The agent of a main-stack path, null for the empty pane, undefined for any other route. */
+export function agentOf(path: string): string | null | undefined {
+  if (path === "/") return null;
+  const m = /^\/t\/([^/]+)(?:\/screen)?$/.exec(path);
+  if (!m) return undefined;
+  try {
+    return decodeURIComponent(m[1]!);
+  } catch {
+    return m[1]!;
+  }
+}

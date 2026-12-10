@@ -1,21 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  afterFirstOpens,
-  backStep,
-  dragSecondWidth,
-  listFitsBesideTwo,
-  listRoom,
-  openSecond,
-  PANE_MIN,
-  readSavedPanes,
-  readSplit,
-  releaseSplit,
-  restorePanes,
-  secondWidth,
-  stepSplit,
-  twoPanesFit,
-} from "./panes";
+import { afterFirstOpens, agentOf, backStep, dragSecondWidth, listFitsBesideTwo, listRoom, onPanes, openSecond, PANE_MIN, readSavedPanes, readSplit, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
 import { clampListWidth } from "./listWidth";
 
 const chat = (terminal: string) => ({ terminal, screen: false });
@@ -111,5 +96,18 @@ describe("remembered panes", () => {
     expect(restorePanes(saved, (t) => t !== "b", null)).toBeNull();
     expect(restorePanes(saved, (t) => t !== "a", null)).toBeNull();
     expect(restorePanes({ ...saved, second: chat("a") }, all, null)).toBeNull();
+  });
+});
+
+describe("which route is a page of the panes", () => {
+  it("knows the empty pane, an agent's chat and screen, and the pages that float over them", () => {
+    expect(agentOf("/")).toBeNull();
+    expect(agentOf("/t/t7")).toBe("t7");
+    expect(agentOf("/t/t%207/screen")).toBe("t 7");
+    expect(agentOf("/settings")).toBeUndefined();
+    expect(onPanes("/t/t7/screen")).toBe(true);
+    expect(onPanes("/settings")).toBe(false);
+    expect(onPanes("/picture")).toBe(false);
+    expect(onPanes("/pair")).toBe(false);
   });
 });
