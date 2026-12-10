@@ -89,6 +89,13 @@ export interface Palette {
 
   /** Dimmed backdrop behind sheets and dialogs. */
   backdrop: string;
+
+  /** Pictures: the full-screen viewer's background and its controls (dark in both themes, as
+   *  photos read best on black), and the dim over a thumbnail that shows its upload state. */
+  viewer: string;
+  "viewer-fg": string;
+  "viewer-control": string;
+  scrim: string;
 }
 
 const light: Palette = {
@@ -152,6 +159,11 @@ const light: Palette = {
   "avatar-fg": "#FFFFFF",
 
   backdrop: "rgba(10, 10, 14, 0.32)",
+
+  viewer: "#000000",
+  "viewer-fg": "#FFFFFF",
+  "viewer-control": "rgba(255, 255, 255, 0.16)",
+  scrim: "rgba(0, 0, 0, 0.48)",
 };
 
 const dark: Palette = {
@@ -215,6 +227,11 @@ const dark: Palette = {
   "avatar-fg": "#FFFFFF",
 
   backdrop: "rgba(0, 0, 0, 0.56)",
+
+  viewer: "#000000",
+  "viewer-fg": "#FFFFFF",
+  "viewer-control": "rgba(255, 255, 255, 0.16)",
+  scrim: "rgba(0, 0, 0, 0.56)",
 };
 
 export const palettes: Readonly<Record<Appearance, Palette>> = { light, dark };

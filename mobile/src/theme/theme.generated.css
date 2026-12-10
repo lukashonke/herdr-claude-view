@@ -82,6 +82,10 @@
       --color-git-behind: #BE185D;
       --color-avatar-fg: #FFFFFF;
       --color-backdrop: rgba(10, 10, 14, 0.32);
+      --color-viewer: #000000;
+      --color-viewer-fg: #FFFFFF;
+      --color-viewer-control: rgba(255, 255, 255, 0.16);
+      --color-scrim: rgba(0, 0, 0, 0.48);
     }
     @variant dark {
       --color-screen: #0B0B0D;
@@ -137,6 +141,10 @@
       --color-git-behind: #F28FB5;
       --color-avatar-fg: #FFFFFF;
       --color-backdrop: rgba(0, 0, 0, 0.56);
+      --color-viewer: #000000;
+      --color-viewer-fg: #FFFFFF;
+      --color-viewer-control: rgba(255, 255, 255, 0.16);
+      --color-scrim: rgba(0, 0, 0, 0.56);
     }
   }
 }
