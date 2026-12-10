@@ -1,5 +1,5 @@
 // The list grouped by space, like the desktop sidebar: a header per space (avatar, name, branch
-// with ahead/behind, a count or its priority) and two-line agent rows under it, each with a state
+// with ahead/behind, the agent count) and two-line agent rows under it, each with a state
 // dot under the space's avatar. Also the space avatar the other views use, and the folded
 // "Hibernated" row at the end of the list.
 import { memo } from "react";
@@ -65,14 +65,51 @@ export function SpaceAvatar({ space, size, outlined }: { space: SpaceInfo; size:
   );
 }
 
-export function SpaceHeader({ space, look, label, worktree, avatars, git }: { space: SpaceInfo; look: PriorityLook; label: string; worktree: boolean; avatars: boolean; git: boolean }) {
+/** A space's name and, as on the desktop, `repo · branch` and ahead/behind after it. The tail gives
+ *  way first, then the name; the counts stay. */
+export function SpaceTitle({ space, look, git, variant = "body" }: { space: SpaceInfo; look: PriorityLook; git: boolean; variant?: "body" | "headline" }) {
   const colors = useColors();
   const tail = git ? gitTail(space) : null;
   return (
-    <View
-      accessibilityRole="header"
-      accessibilityLabel={[space.name, worktree ? "worktree" : null, tail?.where, tail?.ahead ? `${tail.ahead} ahead` : null, tail?.behind ? `${tail.behind} behind` : null, label].filter(Boolean).join(", ")}
-      className="min-h-10 flex-row items-center bg-screen pb-1 pt-3"
+    <>
+      <Text variant={variant} weight="semibold" tone={look.high ? "error" : "default"} numberOfLines={1} style={{ flexShrink: 1 }}>
+        {space.name}
+      </Text>
+      {!!tail?.where && (
+        <Text variant="caption" mono tone="subtle" numberOfLines={1} className="ml-2 min-w-0" style={{ flexShrink: 100 }}>
+          {tail.where}
+        </Text>
+      )}
+      {!!tail && tail.ahead > 0 && (
+        <Text variant="caption" style={{ color: colors["git-ahead"] }} className="ml-1.5 shrink-0 tabular-nums">
+          ↑{tail.ahead}
+        </Text>
+      )}
+      {!!tail && tail.behind > 0 && (
+        <Text variant="caption" style={{ color: colors["git-behind"] }} className="ml-1.5 shrink-0 tabular-nums">
+          ↓{tail.behind}
+        </Text>
+      )}
+    </>
+  );
+}
+
+/** What a screen reader says for a space: its name, git state and `extra` (the agent count). */
+export function spaceLabel(space: SpaceInfo, git: boolean, ...extra: (string | null | false)[]): string {
+  const tail = git ? gitTail(space) : null;
+  return [space.name, tail?.where, tail?.ahead ? `${tail.ahead} ahead` : null, tail?.behind ? `${tail.behind} behind` : null, ...extra].filter(Boolean).join(", ");
+}
+
+/** A space's header in the list. A tap opens the space on the agent that most needs the person. */
+export function SpaceHeader({ space, look, label, worktree, avatars, git, onPress }: { space: SpaceInfo; look: PriorityLook; label: string; worktree: boolean; avatars: boolean; git: boolean; onPress?: (space: SpaceInfo) => void }) {
+  return (
+    <Pressable
+      accessibilityRole={onPress ? "button" : "header"}
+      accessibilityLabel={spaceLabel(space, git, worktree && "worktree", label)}
+      accessibilityHint={onPress ? "Opens the space" : undefined}
+      disabled={!onPress}
+      onPress={onPress && (() => onPress(space))}
+      className="min-h-10 flex-row items-center bg-screen pb-1 pt-3 active:bg-surface-2"
       style={{ paddingLeft: SPACE_ROW.gutter + (worktree ? SPACE_ROW.worktreeIndent : 0), paddingRight: SPACE_ROW.gutter, gap: SPACE_ROW.gap }}
     >
       <View style={{ opacity: look.dim ? 0.5 : 1 }} className="min-w-0 flex-1 flex-row items-center" pointerEvents="none">
@@ -89,30 +126,12 @@ export function SpaceHeader({ space, look, label, worktree, avatars, git }: { sp
             </View>
           )
         )}
-        {/* As on the desktop, `repo · branch` gives way first, then the name; the counts stay. */}
-        <Text variant="body" weight="semibold" tone={look.high ? "error" : "default"} numberOfLines={1} style={{ flexShrink: 1 }}>
-          {space.name}
-        </Text>
-        {!!tail?.where && (
-          <Text variant="caption" mono tone="subtle" numberOfLines={1} className="ml-2 min-w-0" style={{ flexShrink: 100 }}>
-            {tail.where}
-          </Text>
-        )}
-        {!!tail && tail.ahead > 0 && (
-          <Text variant="caption" style={{ color: colors["git-ahead"] }} className="ml-1.5 shrink-0 tabular-nums">
-            ↑{tail.ahead}
-          </Text>
-        )}
-        {!!tail && tail.behind > 0 && (
-          <Text variant="caption" style={{ color: colors["git-behind"] }} className="ml-1.5 shrink-0 tabular-nums">
-            ↓{tail.behind}
-          </Text>
-        )}
+        <SpaceTitle space={space} look={look} git={git} />
       </View>
       <Text variant="label" tone="subtle" numberOfLines={1} className="shrink-0 tabular-nums" style={{ opacity: look.dim ? 0.5 : 1 }}>
         {label}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 

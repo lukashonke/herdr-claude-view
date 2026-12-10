@@ -18,7 +18,6 @@ import { openAgent, routes } from "@/navigation";
 import { getConnection } from "@/state/connect";
 import { useAgents, useConnectionStatus, useSidebar } from "@/state/hooks";
 import { useMachines } from "@/state/machines";
-import { agentsStore, patchAgent } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
 import { AppBar, Chip, EmptyState, Icon, IconButton, Icons, Skeleton, Text, useIsWide } from "@/ui";
@@ -31,8 +30,10 @@ import { ListOptionsSheet } from "./ListOptionsSheet";
 import { MachineSwitcher, useCanSwitchMachine } from "./MachineSwitcher";
 import { agentsInWorkspace, buildInbox, FILTER_LABEL, needsYou, parentsWithHelpers, placeLine, summaryLine, workspaceCounts, type InboxFilter, type InboxItem, type SectionId } from "./model";
 import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
+import { markRead } from "./markRead";
 import { HibernatedRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
-import { hasWorkspaces, WORKSPACE_LABEL, type WorkspaceChoice } from "./spaces";
+import { spaceEntry } from "./spaceTabs";
+import { hasWorkspaces, WORKSPACE_LABEL, type SpaceInfo, type WorkspaceChoice } from "./spaces";
 import { SwipeRow, type SwipeAction } from "./SwipeRow";
 import { WorkspaceSwitch } from "./WorkspaceSwitch";
 
@@ -102,29 +103,28 @@ function InboxView() {
     if (received) pruneCollapsed(parentsWithHelpers(list));
   }, [received, list, pruneCollapsed]);
 
-  const markRead = useCallback((a: AgentSummary) => {
-    if (!a.unread) return;
-    patchAgent(a.terminal, { unread: false });
-    // The bridge can keep it unread (writes not allowed, an error): show it unread again.
-    const undo = () => {
-      if (agentsStore.getState().byTerminal[a.terminal]?.unread === false) patchAgent(a.terminal, { unread: true });
-    };
-    getConnection()
-      ?.seen(a.terminal)
-      .then((r) => r.ok || undo(), undo);
-  }, []);
-
   const open = useCallback(
-    (a: AgentSummary, view: "chat" | "screen" = a.chat ? "chat" : "screen") => {
-      // The chat marks itself read when it opens; the screen view doesn't.
-      if (view === "screen") markRead(a);
-      openAgent(a.terminal, { wide, chat: view === "chat", replace: wide && !!selectedParam });
+    (a: AgentSummary, view: "chat" | "screen" = "chat") => {
+      // An agent's own page is its chat, or its screen when it has no chat (under its space's
+      // tabs either way). The screen of an agent with a chat is a page over the chat.
+      const page = view === "screen" && a.chat;
+      // The agent's own page marks it read when it opens; the screen over a chat doesn't.
+      if (page) markRead(a);
+      openAgent(a.terminal, { wide, chat: !page, replace: wide && !!selectedParam });
     },
-    [markRead, wide, selectedParam],
+    [wide, selectedParam],
   );
 
-  const actions = useMemo<AgentActions>(() => ({ open, markRead }), [open, markRead]);
+  const actions = useMemo<AgentActions>(() => ({ open, markRead }), [open]);
   const onPress = useCallback((a: AgentSummary) => open(a), [open]);
+  // Every agent of the space counts, also those the filter, search or options hide.
+  const openSpace = useCallback(
+    (space: SpaceInfo) => {
+      const a = spaceEntry(list, sidebar, space.key);
+      if (a) open(a);
+    },
+    [list, sidebar, open],
+  );
   const onLongPress = useCallback((a: AgentSummary) => {
     haptic("select");
     setSheetFor(a.terminal);
@@ -133,7 +133,7 @@ function InboxView() {
   const renderItem = useCallback(
     ({ item, index }: LegendListRenderItemProps<InboxItem>) => {
       if (item.type === "section") return <SectionHeader section={item.section} title={item.title} count={item.count} />;
-      if (item.type === "space") return <SpaceHeader space={item.space} look={item.look} label={item.label} worktree={item.worktree} avatars={options.show.avatars} git={options.show.git} />;
+      if (item.type === "space") return <SpaceHeader space={item.space} look={item.look} label={item.label} worktree={item.worktree} avatars={options.show.avatars} git={options.show.git} onPress={openSpace} />;
       if (item.type === "hibernated") return <HibernatedRow count={item.count} onPress={() => setHibernatedOpen(true)} />;
       if (item.type === "helpers") {
         const fold = () => {
@@ -191,7 +191,7 @@ function InboxView() {
         </SwipeRow>
       );
     },
-    [byTerminal, bySpace, inbox.items, markRead, now, onLongPress, onPress, options, selected, toggleCollapsed],
+    [byTerminal, bySpace, inbox.items, now, onLongPress, onPress, openSpace, options, selected, toggleCollapsed],
   );
 
   const body = (() => {
