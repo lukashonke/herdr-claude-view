@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CHECK_INTERVAL_MS, classifyCheck, demoBuild, parseAppBuild, shouldCheck, sizeText, updateStep, wantsAttention, type AppBuild, type UpdateState } from "./model";
+import { CHECK_INTERVAL_MS, classifyCheck, demoBuild, downloadReason, parseAppBuild, shouldCheck, sizeText, updateStep, wantsAttention, type AppBuild, type UpdateState } from "./model";
 
 const build = (versionCode = 5, sha = "a"): AppBuild => ({ version: `0.4.${versionCode - 4}`, versionCode, bytes: 1000, sha256: sha.repeat(64), md5: "b".repeat(32) });
 const json = (b: AppBuild) => JSON.stringify(b);
@@ -118,6 +118,19 @@ describe("updateStep", () => {
 
   it("reset forgets the last computer", () => {
     expect(updateStep({ phase: "ready", build: build() }, { type: "reset" })).toEqual({ phase: "idle" });
+  });
+});
+
+describe("downloadReason", () => {
+  const native = (cause: string) => `Call to function 'FileSystemDownloadTask.start' has been rejected.\n→ Caused by: Unable to download a file: ${cause}`;
+  it("names the cause instead of the native wrapper", () => {
+    expect(downloadReason(native("Failed to connect to /127.0.0.1:7843"))).toBe("Lost the connection to the computer.");
+    expect(downloadReason(native("timeout"))).toBe("Lost the connection to the computer.");
+    expect(downloadReason(native("HTTP 404"))).toBe("The computer no longer offers this build.");
+    expect(downloadReason(native("HTTP 401"))).toBe("The computer refused the app's token.");
+    expect(downloadReason(native("HTTP 500"))).toBe("The computer answered HTTP 500.");
+    expect(downloadReason(native("write failed: ENOSPC (No space left on device)"))).toBe("The phone is out of storage.");
+    expect(downloadReason("Call to function 'FileSystemDownloadTask.start' has been rejected.")).toBe("The download stopped before it finished.");
   });
 });
 

@@ -89,7 +89,7 @@ function describe(s: UpdateState, computer: string, demo: boolean): RowView | nu
     case "installing":
       return demo
         ? { title: `Installing ${s.build.version}`, subtitle: "In the demo nothing is installed. On a computer, Android's installer opens here.", busy: true }
-        : { title: `Installing ${s.build.version}`, subtitle: "Tap Update in Android's installer. The app restarts on the new version, still paired.", busy: true };
+        : { title: `Installing ${s.build.version}`, subtitle: "Tap Update in Android's installer, then Open. The app closes while it installs and keeps your computers.", busy: true };
     case "ready":
       return {
         title: `Install ${s.build.version}`,

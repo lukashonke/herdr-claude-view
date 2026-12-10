@@ -165,6 +165,21 @@ export function wantsAttention(s: UpdateState): boolean {
 }
 
 /** "48.1 MB" / "820 kB". */
+/** A failed download's native error, as one sentence for the row. expo-file-system rejects with
+ *  "Call to function … has been rejected." and puts the cause ("Unable to download a file: HTTP
+ *  404", "…: Failed to connect to …") on a later line. */
+export function downloadReason(message: string): string {
+  const m = message.toLowerCase();
+  const http = /http (\d{3})/.exec(m)?.[1];
+  if (http === "401" || http === "403") return "The computer refused the app's token.";
+  if (http === "404") return "The computer no longer offers this build.";
+  if (http) return `The computer answered HTTP ${http}.`;
+  if (/no space|enospc|disk full/.test(m)) return "The phone is out of storage.";
+  if (/connect|unknownhost|unreachable|timed? ?out|timeout|network|reset|closed|unexpected end/.test(m))
+    return "Lost the connection to the computer.";
+  return "The download stopped before it finished.";
+}
+
 export function sizeText(bytes: number): string {
   if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1000))} kB`;

@@ -11,7 +11,7 @@ import { create } from "zustand";
 
 import { connectionStore } from "@/state/stores";
 import { getToken, useMachines, type Active } from "@/state/machines";
-import { classifyCheck, demoBuild, type AppBuild, type CheckReason, type UpdateState } from "./model";
+import { classifyCheck, demoBuild, downloadReason, type AppBuild, type CheckReason, type UpdateState } from "./model";
 import { Updater, type DownloadedFile, type Installer, type UpdateSource } from "./updater";
 
 const APK_TYPE = "application/vnd.android.package-archive";
@@ -90,10 +90,7 @@ class BridgeUpdateSource implements UpdateSource {
 }
 
 function downloadError(e: unknown): string {
-  const text = e instanceof Error ? e.message : String(e);
-  // Native messages can be long stack-like strings; the first line says enough.
-  const first = text.split("\n")[0]?.trim() ?? "";
-  return first ? `The download stopped (${first.length > 90 ? `${first.slice(0, 89)}…` : first})` : "The download stopped";
+  return downloadReason(e instanceof Error ? e.message : String(e));
 }
 
 const androidInstaller: Installer = {
