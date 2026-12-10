@@ -203,7 +203,7 @@ the machine's name.
   `<random id>.<ext>` (128 random bits) in `$HERDR_CLAUDE_VIEW_STATE/attachments` (folder 0700,
   files 0600), never in a project, so git never sees it, and deleted 7 days after upload; when
   the 500 MB store is full, the oldest pictures make room. The listeners take request bodies up
-  to just over 10 MiB; every route also caps what it reads itself (a chunked body has no length
+  to 20 MiB, so a picture somewhat over its limit still gets a reason; every route also caps what it reads itself (a chunked body has no length
   for the listener to check), JSON requests at 256 KiB. A send that names
   pictures pastes their paths alone on one line before the text: Claude Code turns such a line
   into attached images, as if they were pasted at the desktop, with no permission prompt and no

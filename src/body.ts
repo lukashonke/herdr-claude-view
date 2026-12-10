@@ -4,8 +4,9 @@
 
 import { MAX_ATTACHMENT } from "./attachments.ts";
 
-/** The listeners' limit: a picture and some room for its request. */
-export const MAX_BODY = MAX_ATTACHMENT + 64 * 1024;
+/** The listeners' limit: twice the largest picture, so a picture somewhat over its limit still
+ *  reaches the route and gets its reason (Bun's own refusal is an empty 413). */
+export const MAX_BODY = 2 * MAX_ATTACHMENT;
 /** A JSON request (send, keys, answer, a new terminal): far above the longest message. */
 export const MAX_JSON = 256 * 1024;
 

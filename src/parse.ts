@@ -36,6 +36,7 @@ export interface TranscriptOptions {
 export class Transcript {
   private nodes: Node[] = [];
   private byId = new Map<string, Node>();
+  private byPrompt = new Map<string, Node>(); // a prompt with pictures, by Claude Code's promptId
   private shown = new Set<string>();
   customTitle = "";
   aiTitle = "";
@@ -82,6 +83,7 @@ export class Transcript {
       }
       this.nodes.push(node);
       this.byId.set(node.uuid, node);
+      if (typeof e.promptId === "string" && !e.isMeta && node.ops.some(isUser)) this.byPrompt.set(e.promptId, node);
       added.add(node);
     }
 
@@ -100,9 +102,11 @@ export class Transcript {
   }
 
   /**
-   * Claude Code writes, right after a prompt with pictures pasted as file paths, a meta line that
-   * names those files ("[Image: source: <path>]"), in the prompt's order. The prompt's user block
-   * gets the phone's ones as `attachments`; the node whose block changed is returned.
+   * Claude Code writes, after a prompt with pictures pasted as file paths, a meta line that names
+   * those files ("[Image: source: <path>]"), in the prompt's order. It carries the prompt's
+   * `promptId`; its parent is the prompt, or (on a session's first prompt) the context lines that
+   * follow it. The prompt's user block gets the phone's ones as `attachments`; the node whose block
+   * changed is returned.
    */
   private picturesOf(e: any): Node | null {
     if (!this.o.attachmentOf || e.type !== "user" || !e.isMeta || !Array.isArray(e.message?.content)) return null;
@@ -113,7 +117,10 @@ export class Transcript {
       const id = this.o.attachmentOf(path);
       if (id) ids.push(id);
     }
-    const owner = typeof e.parentUuid === "string" ? this.byId.get(e.parentUuid) : undefined;
+    let owner = typeof e.promptId === "string" ? this.byPrompt.get(e.promptId) : undefined;
+    // Without a promptId: the nearest ancestor that holds a user message.
+    let n = typeof e.parentUuid === "string" ? this.byId.get(e.parentUuid) : undefined;
+    for (let i = 0; !owner && n && i < 50; i++, n = n.parent ? this.byId.get(n.parent) : undefined) if (n.ops.some(isUser)) owner = n;
     const user = owner?.ops.find(isUser);
     if (!ids.length || user?.op !== "block" || user.block.kind !== "user" || !user.block.images) return null;
     user.block.attachments = ids.slice(0, user.block.images);

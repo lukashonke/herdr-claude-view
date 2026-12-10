@@ -182,7 +182,7 @@ describe("over HTTP", () => {
     expect(at.length).toBeLessThanOrEqual(MAX_ATTACHMENT);
     expect((await upload(T, at))[0]).toBe(200);
     // Too big with a Content-Length: the bridge's own refusal, with a reason (not Bun's empty 413).
-    const [status, body] = await upload(T, png(10, 10, MAX_ATTACHMENT));
+    const [status, body] = await upload(T, png(10, 10, MAX_ATTACHMENT * 1.5));
     expect([status, body.reason]).toEqual([413, "A picture can be at most 10 MB"]);
     // Chunked: no Content-Length for Bun's limit to check; the route's own cap stops it.
     const chunks = (n: number) =>
@@ -259,6 +259,17 @@ describe("the transcript", () => {
     expect(users(r.ops)).toEqual([{ kind: "user", id: "u1", text: "what are these?", images: 2, attachments: [A, B] }]);
     expect(r.again).toEqual([]);
     expect(JSON.stringify(r.ops)).not.toContain("iVBOR");
+  });
+
+  test("a session's first prompt: context lines between it and the source line", () => {
+    const tr = new Transcript({ attachmentOf: idOf });
+    const context = (uuid: string, parent: string) => JSON.stringify({ type: "attachment", uuid, parentUuid: parent, attachment: { type: "environment" } });
+    const withPrompt = (line: string, promptId: string) => JSON.stringify({ ...JSON.parse(line), promptId });
+    const r = tr.push([withPrompt(prompt("u1", "[Image #1]first", 1), "p1"), context("c1", "u1"), context("c2", "c1"), withPrompt(sources("m1", "c2", [`${dir}/${A}.png`]), "p1")]);
+    expect(users(r.ops)).toEqual([{ kind: "user", id: "u1", text: "first", images: 1, attachments: [A] }]);
+    // No promptId (an older Claude Code): the nearest prompt up the chain.
+    const old = new Transcript({ attachmentOf: idOf }).push([prompt("u1", "[Image #1]first", 1), context("c1", "u1"), sources("m1", "c1", [`${dir}/${B}.jpg`])]);
+    expect(users(old.ops)[0].attachments).toEqual([B]);
   });
 
   test("pasted at the desktop: counted, no ids", () => {
