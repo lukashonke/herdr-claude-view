@@ -23,6 +23,15 @@ export type { Block, Op, Tone } from "./parse.ts";
 
 export type ProtocolVersion = 1;
 
+/**
+ * What this bridge can do beyond protocol 1, in `hello` and `Health`. An app shows a feature's
+ * controls only when its name is listed; an older bridge sends no `features` at all (treat as []).
+ * "pictures": attach, attachments, SendBody.attachments, UserBlock.attachments.
+ * "terminals": POST /m/terminals and "shell" rows in `agents`.
+ * "app": GET /m/app and /m/app/apk (a build may still be absent: 404).
+ */
+export type Feature = "pictures" | "terminals" | "app";
+
 // ------------------------------------------------------------------ agents (the inbox)
 
 export type AgentState = "idle" | "working" | "done" | "blocked" | "error" | "unknown";
@@ -171,7 +180,7 @@ export type ClientFrame =
   | { type: "ping" };
 
 export type ServerFrame =
-  | { type: "hello"; protocol: ProtocolVersion; machine: string; server: string }
+  | { type: "hello"; protocol: ProtocolVersion; machine: string; server: string; features?: Feature[] }
   /** Sent instead of `hello`; the socket closes after it. */
   | { type: "denied"; reason: string }
   /** The whole inbox. Sent after `hello` and again whenever anything in it changes. */
@@ -247,6 +256,8 @@ export interface Health {
   protocol: ProtocolVersion;
   machine: string;
   server: string;
+  /** Absent on bridges before 0.4.0. */
+  features?: Feature[];
 }
 
 /** The terminal's visible screen as plain text, for agents without a chat view and for dialogs

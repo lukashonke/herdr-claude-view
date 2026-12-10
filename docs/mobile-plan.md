@@ -215,6 +215,10 @@ no layout jumps when rows fold. `mobile/DESIGN.md` records the tokens and rules 
 The shapes are in `src/protocol.ts` (`SendBody.attachments`, `Attachment`, `UserBlock`,
 `NewTerminalBody`, `NewTerminal`, `AppBuild`, the HTTP comment block). Behavior the app must handle:
 
+**Which bridge can do what**: `hello.features` and `Health.features` list `"pictures"`,
+`"terminals"` and `"app"`. Show a feature's controls only when it is listed; an older bridge sends
+no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
+
 **Pictures**
 - Upload each picture with `POST /m/t/:id/attach` (raw bytes, at most 10 MiB, PNG/JPEG/WebP/GIF
   read from the bytes; 413 / 415 otherwise), then `send` with `attachments: [id, ...]` (at most 4;

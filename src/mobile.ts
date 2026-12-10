@@ -12,7 +12,7 @@ import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hcError, hcOn, isLocal, json } from "./hc.ts";
 import { clearDraft, MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
-import type { ActionResult, Attachment, ClientFrame, Health, KeyName, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
+import type { ActionResult, Attachment, ClientFrame, Feature, Health, KeyName, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 import { safely } from "./safe.ts";
 import { SidebarSource } from "./sidebar.ts";
@@ -22,6 +22,7 @@ import { blockedState, Sessions } from "./session.ts";
 export const PROTOCOL = 1 as const;
 export const SERVER = "herdr-claude-view";
 export const MACHINE = hostname().replace(/\.local$/, "");
+export const FEATURES: Feature[] = ["pictures", "terminals", "app"];
 const AUTH_WAIT = 5000;
 const MAX_WATCHES = 8;
 /** The largest frame a client may send: Bun closes a socket that sends more, before buffering it all.
@@ -153,7 +154,7 @@ export class Mobile {
       });
 
     return {
-      "/m/health": guard(() => Response.json({ ok: true, protocol: PROTOCOL, machine: MACHINE, server: SERVER } satisfies Health)),
+      "/m/health": guard(() => Response.json({ ok: true, protocol: PROTOCOL, machine: MACHINE, server: SERVER, features: FEATURES } satisfies Health)),
       "/m/ws": (req: Request, server: { upgrade(req: Request, o: { data: MobileSocketData }): boolean }) => {
         // The token comes in the first frame; refuse foreign hosts and web pages before upgrading.
         const bad = refuseOrigin(req, this.hosts, true);
@@ -398,7 +399,7 @@ export class Mobile {
       this.pending.delete(ws);
       if (this.sockets.size - this.pending.size > MAX_PHONES) return this.deny(ws, `at most ${MAX_PHONES} connections at once`, CLOSE.busy);
       ws.data.token = token;
-      this.send(ws, { type: "hello", protocol: PROTOCOL, machine: MACHINE, server: SERVER });
+      this.send(ws, { type: "hello", protocol: PROTOCOL, machine: MACHINE, server: SERVER, features: FEATURES });
       ws.data.stopInbox = this.inbox.subscribe((agents) => {
         this.send(ws, { type: "agents", agents });
         // The sidebar after the first agents frame, then whenever it changes.
