@@ -4,7 +4,7 @@
 // vanishing, so a format change shows up on screen. Metadata lines (titles aside) are ignored.
 
 export type Block =
-  | { kind: "user"; id: string; text: string; images: number; from?: string; ts?: string }
+  | { kind: "user"; id: string; text: string; images: number; attachments?: string[]; from?: string; ts?: string }
   | { kind: "command"; id: string; name: string; args: string; ts?: string }
   | { kind: "text"; id: string; text: string; ts?: string }
   | { kind: "thinking"; id: string; text: string; ms?: number }

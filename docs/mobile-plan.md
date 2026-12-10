@@ -209,3 +209,41 @@ no layout jumps when rows fold. `mobile/DESIGN.md` records the tokens and rules 
   then `... bun src/cli.ts pair --url` for the link. To resolve older sessions, link
   `<scratch>/terminals` to `~/.local/state/herdr-claude-view/terminals`. `scripts/mobile-smoke.ts`
   is a scripted phone for checking a bridge.
+
+## 0.4.0: pictures, new terminals, the app's own update (bridge side)
+
+The shapes are in `src/protocol.ts` (`SendBody.attachments`, `Attachment`, `UserBlock`,
+`NewTerminalBody`, `NewTerminal`, `AppBuild`, the HTTP comment block). Behavior the app must handle:
+
+**Pictures**
+- Upload each picture with `POST /m/t/:id/attach` (raw bytes, at most 10 MiB, PNG/JPEG/WebP/GIF
+  read from the bytes; 413 / 415 otherwise), then `send` with `attachments: [id, ...]` (at most 4;
+  `text` may be empty then). Only Claude Code terminals take pictures (409 elsewhere).
+- How Claude gets them: the bridge keeps each picture in its own state folder
+  (`~/.local/state/herdr-claude-view/attachments/<id>.<ext>`, never in a project) and pastes the
+  files' paths, alone on the first line, above the text. Claude Code turns a pasted line of image
+  paths into attached images (`[Image #1]`), the same as a picture pasted at the desktop: no
+  permission prompt and no Read tool, also in manual mode (checked on Claude Code 2.1.345).
+- In the chat, that turn's `user` block has `images` (all pictures) and `attachments` (the ids of
+  the phone's ones, in order); thumbnails from `GET /m/attachments/:aid` with the token header.
+  Pictures pasted at the desktop are counted in `images` only: draw a plain placeholder.
+  Claude Code records which file a picture came from one transcript line after the prompt, so a
+  live user block can arrive a second time with the same id and `attachments` set: replace it.
+- Pictures are deleted 7 days after upload; an old chat then shows a broken thumbnail (404).
+
+**New terminal in a space**
+- `POST /m/terminals { space, run?, name? }` → `{ terminal }`. A plain shell in a new desktop tab of
+  that space, in the space's folder, without switching the desktop's view; it outlives the bridge.
+- It is in the `agents` frame at once (`program: "shell"`, `chat: false`, `state: "idle"`,
+  `spaceId` set) for as long as it lives: open it in the Screen view; `send` and `keys` work on it.
+  When Claude Code starts in it, the same row becomes a normal agent with a chat.
+
+**The app's own update**
+- `GET /m/app` → `AppBuild` (`{ version, versionCode, bytes, sha256, md5 }`) or 404
+  `{ ok: false, reason }`; `GET /m/app/apk` → the file with Content-Length.
+- Source: `mobile/dist/herdr-chat.apk` next to the bridge's code (override with
+  `HERDR_CLAUDE_VIEW_APP_DIR`), offered only while it matches its sidecar
+  `mobile/dist/herdr-chat.json`, which the release build writes with exactly the `AppBuild` shape:
+  `{ "version": "0.4.0", "versionCode": 5, "bytes": 45123456, "sha256": "<64 hex>", "md5": "<32 hex>" }`.
+  Write the sidecar after the APK (a rename into place), so the bridge never pairs a new APK with
+  an old sidecar for long; a mismatch only means "no build" until both agree.

@@ -17,7 +17,7 @@
 //          exactly `http://<Host>`, which React Native's WebSocket always sends. Anything else: 403.
 //   Frames are JSON text, one message per frame.
 
-import type { Op } from "./parse.ts";
+import type { Block, Op } from "./parse.ts";
 
 export type { Block, Op, Tone } from "./parse.ts";
 
@@ -30,11 +30,15 @@ export type AgentState = "idle" | "working" | "done" | "blocked" | "error" | "un
 /** Why a blocked agent waits, when herdr-core knows. */
 export type BlockKind = "permission" | "question" | "auth" | null;
 
-/** One live terminal that runs a coding agent, as the inbox shows it. */
+/** One live terminal that runs a coding agent, as the inbox shows it. Also a terminal started from
+ *  the phone (POST /m/terminals) while it lives, even before an agent runs in it: then `program` is
+ *  "shell", `chat` false, `state` "idle", and it takes `send` and `keys` like any terminal. Once
+ *  Claude Code starts in it, it is a normal agent row. */
 export interface AgentSummary {
   /** herdr-core address on the bridge's machine, such as "t7". The id in every other call. */
   terminal: string;
-  /** herdr-core's program key: "claude-code", "codex", … */
+  /** herdr-core's program key: "claude-code", "codex", …; "shell" for a phone-started terminal
+   *  that runs no agent (yet). */
   program: string;
   /** True when the chat view works for it (Claude Code with a transcript). Else: screen view only. */
   chat: boolean;
@@ -206,6 +210,36 @@ export type ServerFrame =
 //      Empties Claude's input box. Only when the gate reports a `draft` and Claude isn't working
 //      (Esc would interrupt it). Grey suggestion only: nothing to clear, ok. Typed text: cleared
 //      and checked on the screen; a menu that opened instead is closed again and reported.
+//
+// Pictures (0.4.0). Upload each one, then name them in a send:
+// POST /m/t/:id/attach     raw image bytes     -> Attachment  (Claude Code terminals only)
+//      The body is the file itself, at most 10 MiB (10485760 bytes). Its type is read from its first
+//      bytes, never from Content-Type: PNG, JPEG, WebP or GIF, else 415. 413 too big, 409 not a
+//      Claude Code terminal, 507 the computer's picture folder is full. The picture is kept on the
+//      computer (in the bridge's state folder, never in a project) for 7 days, then deleted.
+// GET  /m/attachments/:aid                     -> the picture's bytes, with its image Content-Type
+//      For thumbnails, with the same Authorization header. 404 when unknown or expired.
+// SendBody.attachments: up to 4 ids. Text may then be empty. Claude Code gets each picture as an
+//      attached image ("[Image #1]" in its box), exactly as if it was pasted at the desktop: no
+//      permission prompt, nothing written into the project. 404 when an id is unknown or expired
+//      (upload again), 409 when the terminal isn't Claude Code.
+//      In the chat, the user block of that turn carries `attachments` (see UserBlock below).
+//
+// New terminals (0.4.0):
+// POST /m/terminals        NewTerminalBody     -> NewTerminal
+//      A plain shell in a new tab of that space on the desktop (the space's folder as its working
+//      directory), started without switching what the desktop shows. It outlives the bridge. It
+//      is in the next `agents` frame as a "shell" row (see AgentSummary) until it ends. With
+//      `run`: that line is typed into the shell once it is ready (the response doesn't wait).
+//      400 bad body, 404 no such open space, 409 `name` taken, 403 refused by the write
+//      allowlist, 502 herdr couldn't start it.
+//
+// The app's own update (0.4.0, Android):
+// GET  /m/app                                  -> AppBuild, or 404 `{ ok: false, reason }` when
+//      the computer has no build to offer (none built, or the file doesn't match its sidecar).
+// GET  /m/app/apk                              -> the APK, application/vnd.android.package-archive,
+//      with Content-Length. Check its sha256 against AppBuild before installing. 404 as above.
+//
 // Errors: a JSON `{ ok: false, reason }` body with a 4xx/5xx status.
 
 export interface Health {
@@ -224,9 +258,55 @@ export interface Screen {
 }
 
 export interface SendBody {
+  /** May be "" (or only spaces) when `attachments` has at least one id. */
   text: string;
   /** Send even though Claude's input box shows text (Gate.draft). Every other check stays. */
   overDraft?: boolean;
+  /** Attachment ids from POST /m/t/:id/attach, at most 4, in the order to show them. */
+  attachments?: string[];
+}
+
+/** The answer to POST /m/t/:id/attach. `type` is the sniffed one: "image/png", "image/jpeg",
+ *  "image/webp" or "image/gif". `id` is random (32 hex characters), not derived from anything. */
+export interface Attachment {
+  id: string;
+  bytes: number;
+  type: string;
+}
+
+/** A user message in the chat: the `user` Block. `images` counts every picture in the turn.
+ *  `attachments` (0.4.0): the ids of the ones sent from the phone, in order; load them from
+ *  GET /m/attachments/:aid. The other `images - attachments.length` were pasted at the desktop:
+ *  there is nothing to load, show a plain "image" placeholder. The "[Image #N]" markers Claude
+ *  Code puts in the text are removed. A block can arrive again with the same id once its
+ *  pictures are known: replace it in place. */
+export type UserBlock = Extract<Block, { kind: "user" }>;
+
+export interface NewTerminalBody {
+  /** A space id from the `sidebar` frame (SpaceSummary.id): open, not hibernated. */
+  space: string;
+  /** One line typed into the shell once it is ready, at most 1000 characters, no line breaks. */
+  run?: string;
+  /** herdr name for the terminal, 1-32 of a-z 0-9 - _, unique among live terminals. The desktop
+   *  tab gets it as its name too (best effort). Without it the desktop numbers the tab. */
+  name?: string;
+}
+
+/** The terminal started by POST /m/terminals: its address, the id for every other call. */
+export interface NewTerminal {
+  terminal: string;
+}
+
+/** The Android build the computer offers (GET /m/app). It is the release build's sidecar
+ *  (mobile/dist/herdr-chat.json, the same shape), offered only while the APK's size and hashes
+ *  match it. Install it when `versionCode` is higher than the installed one. */
+export interface AppBuild {
+  version: string;
+  versionCode: number;
+  bytes: number;
+  /** Lowercase hex. */
+  sha256: string;
+  md5: string;
 }
 
 export interface AnswerBody {
