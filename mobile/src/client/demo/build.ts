@@ -1,7 +1,6 @@
 // Small builders for the invented demo sessions. A session is a list of turns; a turn starts at
 // a human prompt and is a list of display ops (the same `Op` the bridge sends).
 import type { Block, Op, Tone } from "../protocol";
-import type { UserBlockWithPictures } from "../userPictures";
 
 let seq = 0;
 const nextId = (p: string) => `${p}${(++seq).toString(36)}`;
@@ -24,7 +23,7 @@ export class TurnBuilder {
   /** A prompt; `attachments` are picture ids sent from the phone, `pasted` pictures pasted at the desktop. */
   user(text: string, from?: string, pictures?: { attachments?: string[]; pasted?: number }) {
     const attachments = pictures?.attachments ?? [];
-    const block: UserBlockWithPictures = { kind: "user", id: nextId("u"), text, images: attachments.length + (pictures?.pasted ?? 0), ts: this.ts(), ...(from ? { from } : {}), ...(attachments.length ? { attachments } : {}) };
+    const block: Block = { kind: "user", id: nextId("u"), text, images: attachments.length + (pictures?.pasted ?? 0), ts: this.ts(), ...(from ? { from } : {}), ...(attachments.length ? { attachments } : {}) };
     return this.block(block);
   }
   command(name: string, args = "") {

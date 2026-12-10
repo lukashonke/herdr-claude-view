@@ -346,8 +346,7 @@ export class BridgeConnection implements Connection {
 
   send(terminal: string, text: string, opts?: { overDraft?: boolean; attachments?: string[] }): Promise<Gate> {
     // A closed gate comes back as 409 with the Gate as the body: that is an answer, not an error.
-    // `attachments` is the bridge's 0.4.0 field; older bridges ignore it (attach fails first there).
-    const body: SendBody & { attachments?: string[] } = { text };
+    const body: SendBody = { text };
     if (opts?.overDraft) body.overDraft = true;
     if (opts?.attachments?.length) body.attachments = opts.attachments;
     return this.request<Gate>("POST", `/m/t/${encodeURIComponent(terminal)}/send`, body, [409]);

@@ -6,6 +6,7 @@ import Archive from "lucide-react-native/icons/archive";
 import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import ArrowUp from "lucide-react-native/icons/arrow-up";
+import Camera from "lucide-react-native/icons/camera";
 import Check from "lucide-react-native/icons/check";
 import CheckCheck from "lucide-react-native/icons/check-check";
 import CheckCircle from "lucide-react-native/icons/circle-check";
@@ -24,6 +25,10 @@ import EyeOff from "lucide-react-native/icons/eye-off";
 import FlaskConical from "lucide-react-native/icons/flask-conical";
 import GitBranch from "lucide-react-native/icons/git-branch";
 import Folder from "lucide-react-native/icons/folder";
+import ImageIcon from "lucide-react-native/icons/image";
+import ImageOff from "lucide-react-native/icons/image-off";
+import ImagePlus from "lucide-react-native/icons/image-plus";
+import Images from "lucide-react-native/icons/images";
 import Inbox from "lucide-react-native/icons/inbox";
 import Info from "lucide-react-native/icons/info";
 import Laptop from "lucide-react-native/icons/laptop";
@@ -59,6 +64,7 @@ export const Icons = {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  Camera,
   Check,
   CheckCheck,
   CheckCircle,
@@ -77,6 +83,10 @@ export const Icons = {
   FlaskConical,
   Folder,
   GitBranch,
+  Image: ImageIcon,
+  ImageOff,
+  ImagePlus,
+  Images,
   Inbox,
   Info,
   Laptop,
