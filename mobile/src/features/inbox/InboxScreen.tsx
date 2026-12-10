@@ -228,6 +228,8 @@ function InboxView() {
         // Low rather than high: Legend List pools containers from it, and short space headers and
         // two-line rows would otherwise run the pool dry.
         estimatedItemSize={bySpace ? 40 : 64}
+        // Rows keep local state (swipe position, pressed look): a reused row must start fresh.
+        recycleItems={false}
         showImmediately
         stickyHeaderIndices={inbox.stickyIndices}
         // The rows on screen change with the open agents too, also while the list was put away.
