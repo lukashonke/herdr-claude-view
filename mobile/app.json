@@ -2,7 +2,7 @@
   "expo": {
     "name": "Herdr Chat",
     "slug": "herdr-chat",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "scheme": "herdrchat",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -12,14 +12,15 @@
       "bundleIdentifier": "dev.honke.herdrchat",
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "Herdr Chat uses the camera to scan the pairing QR code.",
+        "NSCameraUsageDescription": "Herdr Chat uses the camera to scan the pairing QR code and to take pictures for your agents.",
         "NSLocalNetworkUsageDescription": "Herdr Chat connects to the Herdr bridge on your computer over your local network or tailnet.",
         "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true, "NSAllowsLocalNetworking": true }
       }
     },
     "android": {
       "package": "dev.honke.herdrchat",
-      "versionCode": 3,
+      "versionCode": 4,
+      "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
       "userInterfaceStyle": "automatic",
       "adaptiveIcon": {
         "backgroundColor": "#4F46E5",
@@ -79,6 +80,14 @@
         }
       ],
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Herdr Chat lets you pick pictures to send to your agents.",
+          "cameraPermission": "Herdr Chat uses the camera to scan the pairing QR code and to take pictures for your agents.",
+          "microphonePermission": false
+        }
+      ],
       ["expo-dev-client", { "addGeneratedScheme": false }],
       "./plugins/withAndroidDevSchemeDebugOnly.cjs",
       "./plugins/withAndroidReleaseSigning.cjs",
