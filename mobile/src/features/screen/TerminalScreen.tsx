@@ -21,7 +21,7 @@ import { fonts } from "@/theme/tokens";
 import { AppBar, Banner, Icon, IconButton, Icons, Skeleton, StatusChip, Text } from "@/ui";
 import { ChatIcons } from "../chat/chatIcons";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
-import { PaneLead } from "../shell/ListPane";
+import { PaneLead } from "../shell/paneLead";
 import { usePane } from "../shell/pane";
 import { SpaceBar, useSpaceTabs } from "../shell/SpaceBar";
 

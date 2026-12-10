@@ -19,7 +19,7 @@ import { agentsStore, loadEarlier, patchAgent } from "@/state/stores";
 import { AppBar, Banner, Button, Icon, IconButton, Icons, Skeleton, StatusChip, Text } from "@/ui";
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
-import { PaneLead } from "../shell/ListPane";
+import { PaneLead } from "../shell/paneLead";
 import { usePane } from "../shell/pane";
 import { SpaceBar, useSpaceTabs } from "../shell/SpaceBar";
 import { BlockedCard } from "./BlockedCard";

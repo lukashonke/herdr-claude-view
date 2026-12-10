@@ -32,7 +32,7 @@ import { agentsInWorkspace, buildInbox, FILTER_LABEL, needsYou, parentsWithHelpe
 import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
 import { markRead } from "./markRead";
 import { HibernatedRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
-import { useSecondShown } from "../shell/ListPane";
+import { useSecondShown } from "../shell/paneLead";
 import { usePanes } from "../shell/paneStore";
 import { spaceEntry } from "./spaceTabs";
 import { hasWorkspaces, WORKSPACE_LABEL, type SpaceInfo, type WorkspaceChoice } from "./spaces";

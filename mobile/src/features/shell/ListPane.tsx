@@ -4,8 +4,7 @@
 // width; the line between the two panes resizes them. Widths and hidden state are saved (inbox
 // prefs, pane store). The list is only hidden while an agent is open: the empty pane has nothing
 // to show without it. Two panes and the list share the window by the rules in panes.ts.
-import { router } from "expo-router";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { BackHandler, View, type AccessibilityActionEvent } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
@@ -14,45 +13,19 @@ import { scheduleOnRN } from "react-native-worklets";
 
 import { InboxPane } from "@/features/inbox/InboxScreen";
 import { useInboxPrefs } from "@/features/inbox/prefs";
-import { needYouElsewhere } from "@/features/inbox/spaceTabs";
 import { haptic } from "@/lib/haptics";
 import { openAgent } from "@/navigation";
 import { useAgents } from "@/state/hooks";
 import { useColors } from "@/theme/appearance";
 import { motion } from "@/theme/tokens";
-import { IconButton, Icons, Text, useIsWide } from "@/ui";
+import { useIsWide } from "@/ui";
 import { ChatScreen } from "../chat/ChatScreen";
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { clampListWidth, collapseProgress, dragListWidth, listWidthRange, releaseListWidth, stepListWidth } from "./listWidth";
-import { SecondPaneProvider, useFirstTerminal, usePane } from "./pane";
+import { SecondPaneProvider, useFirstTerminal } from "./pane";
+import { useListHidden, useSecondShown } from "./paneLead";
 import { usePanes } from "./paneStore";
-import { afterFirstOpens, backStep, dragSecondWidth, listFitsBesideTwo, listRoom, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
-
-/** An agent (its chat or its screen) is open in the first pane, so the list may be put away. */
-export function useAgentOpen(): boolean {
-  return useFirstTerminal() !== null;
-}
-
-/** The second pane is on screen: wide enough for two, an agent beside an agent. */
-export function useSecondShown(): boolean {
-  const wide = useIsWide();
-  const window = useSafeAreaFrame().width;
-  const second = usePanes((s) => s.second);
-  const agentOpen = useAgentOpen();
-  return wide && twoPanesFit(window) && !!second && agentOpen;
-}
-
-/** Why the list is put away, if it is: the person hid it, or two panes leave it no room. */
-export function useListHidden(): "hidden" | "no-room" | null {
-  const wide = useIsWide();
-  const window = useSafeAreaFrame().width;
-  const hidden = useInboxPrefs((s) => s.listHidden);
-  const agentOpen = useAgentOpen();
-  const two = useSecondShown();
-  if (!wide || !agentOpen) return null;
-  if (two && !listFitsBesideTwo(window)) return "no-room";
-  return hidden ? "hidden" : null;
-}
+import { afterFirstOpens, backStep, dragSecondWidth, listRoom, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
 
 /**
  * The main layout's frame. Narrow: just `children` (the stack). Wide: the list, the stack beside
@@ -362,52 +335,5 @@ function SecondPane({ terminal, screen, window, listWidth, listShown }: { termin
         </Animated.View>
       </GestureDetector>
     </>
-  );
-}
-
-/**
- * Left of an open agent's header. In the second pane: close the pane. Narrow: back to the list.
- * Wide: shows or hides the list; while hidden it carries the number of agents that need the
- * person, except those on screen.
- */
-export function PaneLead({ terminal }: { terminal: string }) {
-  const wide = useIsWide();
-  const pane = usePane().pane;
-  if (pane === "second") return <IconButton icon={Icons.X} label="Close this agent" onPress={() => usePanes.getState().setSecond(null)} />;
-  if (!wide) return <IconButton icon={Icons.ChevronLeft} size={24} label="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))} />;
-  return <ListToggle terminal={terminal} />;
-}
-
-function ListToggle({ terminal }: { terminal: string }) {
-  const why = useListHidden();
-  const hidden = why !== null;
-  const setListHidden = useInboxPrefs((s) => s.setListHidden);
-  const second = usePanes((s) => s.second?.terminal);
-  const { list } = useAgents();
-  const waiting = useMemo(() => (hidden ? needYouElsewhere(list, terminal, second) : 0), [hidden, list, terminal, second]);
-  const label = hidden ? `Show the list${waiting > 0 ? `, ${waiting} ${waiting === 1 ? "agent needs" : "agents need"} you` : ""}` : "Hide the list";
-  const toggle = () => {
-    if (!hidden) return setListHidden(true);
-    // Two agents leave the list no room: it comes back in the second agent's place.
-    if (why === "no-room") usePanes.getState().setSecond(null);
-    setListHidden(false);
-  };
-  return (
-    <View>
-      <IconButton
-        icon={Icons.PanelLeft}
-        label={label}
-        hint={why === "no-room" ? "Closes the agent on the right" : undefined}
-        tone={hidden ? "fg" : "fg-muted"}
-        onPress={toggle}
-      />
-      {waiting > 0 && (
-        <View pointerEvents="none" className="absolute right-0.5 top-1 h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-screen bg-blocked px-1">
-          <Text variant="micro" weight="semibold" tone="on-blocked" maxFontSizeMultiplier={1.2} className="tabular-nums">
-            {waiting > 99 ? "99+" : waiting}
-          </Text>
-        </View>
-      )}
-    </View>
   );
 }

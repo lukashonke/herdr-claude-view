@@ -13,7 +13,7 @@ import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows"
 import { haptic } from "@/lib/haptics";
 import { useAgents, useSidebar } from "@/state/hooks";
 import { Icon, IconButton, Icons, STATE_LABEL, StatusDot, Text } from "@/ui";
-import { PaneLead, useSecondShown } from "./ListPane";
+import { PaneLead, useSecondShown } from "./paneLead";
 import { openBeside, useCanOpenBeside, usePane } from "./pane";
 
 /** The open agent's space and its tabs, or null for the plain header. Follows live changes. */
