@@ -2,7 +2,7 @@
 // top and a tab per agent of the space under it. A tab switches the agent in place: the route's
 // terminal changes, nothing is pushed, so Back still returns to the list. Each chat keeps its own
 // draft and scroll position (chatStore). An agent outside any known space keeps the plain header.
-import { router } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -14,7 +14,9 @@ import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows"
 import { haptic } from "@/lib/haptics";
 import { useAgents, useSidebar } from "@/state/hooks";
 import { Icon, Icons, STATE_LABEL, StatusDot, Text } from "@/ui";
+import { switchingTab } from "@/features/chat/chatStore";
 import { PaneLead } from "./ListPane";
+import { pagesAbove } from "./stack";
 
 /** The open agent's space and its tabs, or null for the plain header. Follows live changes. */
 export function useSpaceTabs(terminal: string): SpaceTabs | null {
@@ -51,6 +53,8 @@ export function SpaceBar({ terminal, space, right, elevated }: { terminal: strin
 }
 
 function TabStrip({ terminal, tabs }: { terminal: string; tabs: SpaceTab[] }) {
+  const router = useRouter();
+  const navigation = useNavigation();
   const scroll = useRef<ScrollViewInstance>(null);
   const spots = useRef(new Map<string, { x: number; width: number }>());
   const [view, setView] = useState({ width: 0, x: 0 });
@@ -79,9 +83,16 @@ function TabStrip({ terminal, tabs }: { terminal: string; tabs: SpaceTab[] }) {
   };
 
   const pick = (tab: SpaceTab) => {
-    if (tab.agent.terminal === terminal) return;
+    const target = tab.agent.terminal;
+    if (target === terminal) return;
     haptic("select");
-    router.setParams({ terminal: tab.agent.terminal });
+    // The agent's page is already lower in the stack (this page was opened over it): go back to
+    // it rather than show the same agent twice.
+    const stack = navigation.getState();
+    const above = stack ? pagesAbove(stack.routes, stack.index, target) : null;
+    if (above) return router.dismiss(above);
+    switchingTab(target);
+    router.setParams({ terminal: target });
   };
 
   return (
