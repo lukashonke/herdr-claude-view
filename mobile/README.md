@@ -30,14 +30,17 @@ Tailscale app signed in on the phone). The bridge is part of the desktop ⌘I se
    ```
 
    The link under the code should start `herdrchat://pair?url=http%3A%2F%2F100.`. Anyone with it
-   can type into your agents; `pair --rotate` makes a new token and unpairs every phone.
+   can read your agents' chats and terminals, type into them, and start new terminals: that is,
+   run any command as you on this computer. Treat it like an SSH key; `pair --rotate` makes a new
+   token and unpairs every phone.
 3. **Install the app**: `mobile/dist/herdr-chat.apk` (build it with `npm run android:release` in
    `mobile/`). Either `adb install -r mobile/dist/herdr-chat.apk` with the phone on USB and USB
    debugging on, or copy the file to the phone and open it there (Android asks once to allow
    installs from that app). It is signed with your own release key (see
    [Release signing](#release-signing)), so a newer build installs over it and keeps the pairing.
 4. **Pair**: open Herdr Chat, tap **Scan the QR code**, scan the code from step 2, tap **Pair**.
-   Or paste the `herdrchat://pair?...` link into the field under the button.
+   Or paste the `herdrchat://pair?...` link into the field under the button. The phone keeps the
+   token in its secure storage; a lost phone is a leaked key, so run `pair --rotate`.
 
 To take the phone API off the tailnet again: `herdr-claude-view listen off`, then `restart`.
 
