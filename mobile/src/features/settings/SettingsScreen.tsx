@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { Alert, View } from "react-native";
 
 import { forgetComputer } from "@/features/chat/chatStore";
+import { UpdateRow } from "@/features/update/UpdateRow";
 import { haptic } from "@/lib/haptics";
 import { untilText } from "@/lib/time";
 import { goHome, routes } from "@/navigation";
@@ -32,6 +33,9 @@ export function SettingsScreen() {
   const textSize = useSettings((s) => s.textSize);
   const haptics = useSettings((s) => s.haptics);
   const set = useSettings((s) => s.set);
+  const status = useConnectionStatus();
+  const activeName =
+    status.kind === "online" ? status.machine : (machines.find((m) => active?.kind === "machine" && m.id === active.id)?.name ?? "This computer");
 
   return (
     <Screen scroll back title="Settings" contentClassName="gap-7 pt-3">
@@ -77,6 +81,7 @@ export function SettingsScreen() {
 
       <ListSection title="About">
         <ListRow title="Version" trailing={`${Application.nativeApplicationVersion ?? "dev"} (${Application.nativeBuildVersion ?? "0"})`} />
+        <UpdateRow computer={activeName} />
         <ListRow title="Bridge protocol" trailing="1" />
       </ListSection>
     </Screen>

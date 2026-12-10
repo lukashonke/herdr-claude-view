@@ -17,6 +17,7 @@ import CircleStop from "lucide-react-native/icons/circle-stop";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import CodeXml from "lucide-react-native/icons/code-xml";
 import Copy from "lucide-react-native/icons/copy";
+import Download from "lucide-react-native/icons/download";
 import CornerDownRight from "lucide-react-native/icons/corner-down-right";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import EyeOff from "lucide-react-native/icons/eye-off";
@@ -40,6 +41,7 @@ import Search from "lucide-react-native/icons/search";
 import SearchX from "lucide-react-native/icons/search-x";
 import Send from "lucide-react-native/icons/send";
 import Settings from "lucide-react-native/icons/settings";
+import ShieldCheck from "lucide-react-native/icons/shield-check";
 import Sparkle from "lucide-react-native/icons/sparkle";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
@@ -68,6 +70,7 @@ export const Icons = {
   ClipboardPaste,
   CodeXml,
   Copy,
+  Download,
   CornerDownRight,
   Ellipsis,
   EyeOff,
@@ -91,6 +94,7 @@ export const Icons = {
   SearchX,
   Send,
   Settings,
+  ShieldCheck,
   Sparkle,
   Sparkles,
   SlidersHorizontal,

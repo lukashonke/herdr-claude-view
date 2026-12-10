@@ -9,6 +9,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { useUpdateLifecycle } from "@/features/update/runtime";
 import { useConnectionLifecycle } from "@/state/connect";
 import { loadMachines, useMachines } from "@/state/machines";
 import { useSettings } from "@/state/settings";
@@ -31,6 +32,7 @@ export default function RootLayout() {
   }, []);
   useApplyAppearance();
   useConnectionLifecycle();
+  useUpdateLifecycle();
 
   const ready = hydrated && machinesLoaded;
   useEffect(() => {
