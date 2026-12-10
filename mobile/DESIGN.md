@@ -20,7 +20,7 @@ native `thumbColor`), use `useColors()` from `src/theme/appearance.ts`.
 | `border`, `border-strong`, `separator` | Card outlines; focused fields; hairlines between rows. |
 | `fg`, `fg-muted`, `fg-subtle`, `fg-inverse` | Primary text; secondary text; hints and timestamps; text on `fg`. |
 | `accent`, `accent-fg`, `accent-soft`, `accent-text` | Primary buttons; text on them; selected rows; links and accent text on `screen`. |
-| `working`, `done`, `blocked`, `error`, `idle` | Agent state. Each has `-soft` (chip background) and `-text` (readable on `screen` and on its `-soft`). |
+| `working`, `done`, `blocked`, `error`, `idle` | Agent state. Each has `-soft` (chip background) and `-text` (readable on `screen` and on its `-soft`). `blocked-fg` is text on a solid `blocked` fill (the hidden list's count badge). |
 | `control`, `thumb` | The selected segment of a segmented control; the switch thumb. |
 | `bubble`, `bubble-fg` | The person's own chat messages. |
 | `code-bg`, `code-fg`, `inline-code-bg`, `hl-*` | Code blocks, inline code, syntax colors. |
@@ -77,7 +77,11 @@ something from text, such as a row height, use `useTypeScale()` and never a hard
 3. Safe areas come from `Screen`/`AppBar` and are never hand-padded. The screen background
    continues under the edge-to-edge status and navigation bars.
 4. Wide layout starts at 700 dp (`WIDE_BREAKPOINT`, `useIsWide()`). It shows the list pane
-   (380 dp) and the detail pane. Screens must not assume they fill the window.
+   and the detail pane. The list is 380 dp (`LIST_PANE_WIDTH`) until the person drags the line
+   between the panes: 280 dp at least, and never so wide that the detail pane gets under
+   360 dp. A double tap on the line restores 380, and letting go well left of the minimum
+   (under 200 dp) hides the list. The toggle at the top left of an open agent's header hides
+   and shows it. Screens must not assume they fill the window.
 5. Haptics go through `haptic()` in `src/lib/haptics.ts`, which respects the setting. Use `tap`
    for presses, `select` for toggles and segment changes, and `success`, `warning` or `error`
    for outcomes.
@@ -85,9 +89,30 @@ something from text, such as a row height, use `useTypeScale()` and never a hard
    Size 20 in rows and bars, 16 inline.
 7. Copy is plain and short and names the real thing: "Pair a computer", not "Add endpoint".
 
+## The agent header
+
+An open agent whose space the desktop knows gets the space bar (`src/features/shell/SpaceBar.tsx`)
+instead of a title:
+
+- **Top row**: the lead button (back on a phone, the list toggle on a wide screen), the space's
+  avatar and name with the list header's rules (high priority tinted, lowered dimmed, `repo ·
+  branch` and ahead/behind only where unusual), and the view's actions on the right.
+- **Tabs**: one per agent of the space, helpers right after their parent with a `↳` mark. A tab
+  is the state dot, the title (cut at 240 dp) and the unread dot. The open tab is `fg` semibold
+  over a 2 dp accent line; the others are `fg-muted`. The strip scrolls sideways and keeps the
+  open tab in view. The order never follows state, so a tab never moves under the finger.
+- The bar always ends in a hairline (the tabs need a floor). It turns `border-strong` once
+  content scrolls under it.
+
+An agent in no known space keeps the plain bar: title, state chip and "space · tab".
+
+While the list is hidden, the toggle carries an amber badge (`blocked` with `blocked-fg`) with the
+number of agents that need the person, the open one left out.
+
 ## Primitives (`src/ui`)
 
 `Text`, `Button` (primary, secondary, ghost, danger, contrast; sizes md and sm), `IconButton`,
 `ListRow` and `ListSection`, `Card`, `Chip`, `StatusDot` and `StatusChip`, `Banner`, `Skeleton`
 and `SkeletonRow`, `Segmented`, `Switch`, `TextField`, `EmptyState`, `Sheet` (a bottom sheet,
-centered on wide screens), and `Screen` and `AppBar`.
+centered on wide screens), and `Screen` and `AppBar` (its `lead` slot takes the list toggle in
+the back button's place).

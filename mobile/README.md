@@ -132,9 +132,11 @@ global.css                Uniwind entry and font utilities
 src/app/                  routes (expo-router), thin: each file renders a feature screen
   _layout.tsx             providers, theme, splash, root Stack
   (main)/_layout.tsx      redirects to /pair when nothing is paired; wide list + detail layout
+                          (the frame, drag handle and list toggle are features/shell/ListPane.tsx)
   (main)/index.tsx        Inbox          (main)/t/[terminal]/index.tsx   Chat
   (main)/t/[terminal]/screen.tsx Screen  pair.tsx, settings.tsx
-src/features/             screens: pair, settings, inbox, chat, screen
+src/features/             screens: pair, settings, inbox, chat, screen; shell (the wide frame,
+                          the agent header's space bar and tabs, the connection banner)
 src/ui/                   design system primitives, see DESIGN.md
 src/theme/                tokens.ts (source of truth), generated CSS, appearance hooks
 src/client/               Connection interface, BridgeConnection, reconnect state machine,
@@ -179,8 +181,38 @@ saved ones of any older shape. `prefs.ts` persists them.
   until the Mac switches. Search always looks at both.
 - **No sidebar** (older bridge, or Herdr's state unreadable): spaces by name, a color from the
   name, no workspaces.
+- **A tap on a space's header** opens the space on the agent that most needs you (Needs you,
+  Done, Working, Idle, then the newest), whatever the list's filter, search or options hide
+  (`spaceEntry` in `spaceTabs.ts`).
 
-Screenshots: `docs/screenshots/mobile/{light,dark}-inbox.png` and `{light,dark}-list-options.png`.
+## Inside a space
+
+An open agent whose space the desktop knows (chat, or the screen of an agent without a chat) shows
+the space on top: avatar, name, branch, and a tab per agent of the space (`spaceTabs` in
+`src/features/inbox/spaceTabs.ts`, drawn by `src/features/shell/SpaceBar.tsx`). The tabs keep a
+fixed order (pinned, then the bridge's order, helpers after their parent) so they never jump
+when states change, and they ignore the list's search, chips and options. A tab switches the
+agent in place (`router.setParams`): no animation, nothing pushed, so Back returns to the list.
+Each chat keeps its draft and where you were reading (`savePlace` in `chatStore.ts`). Agents in
+no known space keep the plain header.
+
+## The wide layout
+
+On 700 dp and wider (an unfolded Fold) the list sits left of the open agent
+(`src/features/shell/ListPane.tsx`, pure rules in `listWidth.ts`):
+
+- **Resize**: drag the line between the panes. The list is 280 dp at least and leaves the agent
+  360 dp; a saved width is clamped to the window, so folding or rotating never breaks the
+  layout. A double tap restores the default 380 dp. Letting go under 200 dp hides the list.
+  TalkBack can adjust it too ("List width", with Wider, Narrower, Restore and Hide actions).
+- **Hide**: the list toggle at the top left of the agent's header. While hidden it carries an
+  amber count of the agents that need you (both workspaces, the open one left out). The list
+  only hides while an agent is open; back on the empty pane it shows again and stays.
+- Width and hidden state are saved with the list's prefs.
+
+Screenshots: `docs/screenshots/mobile/{light,dark}-inbox.png`, `{light,dark}-list-options.png`,
+`{light,dark}-wide.png` (a space open beside the list), `{light,dark}-wide-collapsed.png` (the list
+hidden) and `{light,dark}-chat-{folded,unfolded}.png` (a chat with its space's tabs).
 
 ## Where the next work goes
 

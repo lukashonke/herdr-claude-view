@@ -113,8 +113,9 @@ Screens
    token per machine in secure storage. Shows connection state and errors plainly.
 2. **Inbox**: by default grouped by space, like the desktop sidebar (`sidebar` frame): a header
    per space with its colored letter avatar, name, `repo · branch` and ahead/behind, and the agent
-   count (priority shows only as the tint); two-line agent rows under it (state dot, title, status or preview,
-   time, unread dot). Worktree spaces sit under their checkout. A Default / Personal switch under
+   count (priority shows only as the tint); two-line agent rows under it (state dot, title,
+   status or preview, time, unread dot). A tap on a space's header opens the space on the agent
+   that most needs you. Worktree spaces sit under their checkout. A Default / Personal switch under
    the header follows the desktop's workspace; an amber dot marks the other one when an agent
    there needs you. **List options** (sliders button): match the Mac's sidebar (its order and
    priority styling, and its workspace) or not; workspace Default / Personal / Both; group by
@@ -134,7 +135,10 @@ Screens
    - Thinking rows, notices (compaction, errors), slash commands.
    - "Show earlier" pages history. Opens at the bottom; stays at the bottom only if already there;
      a jump-to-bottom button otherwise.
-   - Header: title, state chip, and a button to the Screen view.
+   - Header: inside a known space, the space bar (avatar, name, branch) with a tab per agent of
+     the space in a fixed order; a tab switches the agent in place (Back still returns to the
+     list) and each chat keeps its draft and place. Outside a known space: title, state chip and
+     "space · tab". Both have a button to the Screen view.
    - **Composer**: grows to 6 lines; send; while working the send button queues (label says so)
      and a stop button interrupts (with a confirm). When the gate is closed, the field is off
      and the reason shows.
@@ -146,6 +150,9 @@ Screens
 5. **Settings**: machines, theme (system/light/dark), text size, haptics, about.
 
 Wide screens (unfolded Fold, tablets): at ≥ 700 dp wide, inbox on the left and chat on the right.
+The line between them can be dragged (the list 280 dp at least, the chat 360 dp at least; a double
+tap restores 380 dp), and the list can be hidden for a full-width agent (the toggle at the top
+left of the agent's header, or letting go of the line under 200 dp). Both are remembered.
 
 Demo mode: with no machine paired, "Try the demo" runs the whole app on bundled invented data
 (a fake connection that implements the same client interface). This is also how screens are
