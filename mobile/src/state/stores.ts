@@ -4,7 +4,7 @@
 import { createStore } from "zustand/vanilla";
 
 import { RequestError, type ConnectionSink, type ConnectionStatus } from "@/client/connection";
-import type { AgentSummary, Sidebar } from "@/client/protocol";
+import type { AgentSummary, Feature, Sidebar } from "@/client/protocol";
 import {
   applyOps,
   emptySession,
@@ -22,9 +22,12 @@ import type { OpsPage } from "@/client/protocol";
 
 export interface ConnectionStore {
   status: ConnectionStatus;
+  /** What the bridge can do, from its last hello. Kept while it reconnects, so controls don't
+   *  blink away and back; cleared with the connection (resetLiveData). */
+  features: readonly Feature[];
 }
 
-export const connectionStore = createStore<ConnectionStore>(() => ({ status: { kind: "idle" } }));
+export const connectionStore = createStore<ConnectionStore>(() => ({ status: { kind: "idle" }, features: [] }));
 
 // ------------------------------------------------------------------ agents (the inbox)
 
@@ -154,7 +157,7 @@ export async function loadEarlier(terminal: string, fetchPage: (before: string) 
 
 /** Clear everything the last connection left (switching machines, unpairing). */
 export function resetLiveData() {
-  connectionStore.setState({ status: { kind: "idle" } });
+  connectionStore.setState({ status: { kind: "idle" }, features: [] });
   agentsStore.setState({ list: [], byTerminal: {}, received: false });
   sidebarStore.setState({ sidebar: null });
   sessionsStore.setState({ byTerminal: {} });
@@ -162,7 +165,7 @@ export function resetLiveData() {
 }
 
 export const storeSink: ConnectionSink = {
-  status: (status) => connectionStore.setState({ status }),
+  status: (status) => connectionStore.setState(status.kind === "online" ? { status, features: status.features } : { status }),
   agents: (list) => setAgents(list),
   sidebar: (sidebar) => sidebarStore.setState({ sidebar }),
   session: (terminal, info) => updateSession(terminal, (s) => withInfo(s, info)),

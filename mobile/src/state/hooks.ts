@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 
 import type { ConnectionStatus } from "@/client/connection";
-import type { AgentSummary, Sidebar } from "@/client/protocol";
+import type { AgentSummary, Feature, Sidebar } from "@/client/protocol";
 import { useConnection } from "./connect";
 import { GraceWatch } from "./graceWatch";
 import { emptySession, type SessionState } from "./session";
@@ -11,6 +11,12 @@ import { agentsStore, connectionStore, holdSession, markMetaStale, sessionsStore
 
 export function useConnectionStatus(): ConnectionStatus {
   return useStore(connectionStore, (s) => s.status);
+}
+
+/** Whether the connected bridge can do `feature` (false before the first hello, and on a bridge
+ *  from before 0.4.0). */
+export function useFeature(feature: Feature): boolean {
+  return useStore(connectionStore, (s) => s.features.includes(feature));
 }
 
 export function useAgents(): AgentsStore {

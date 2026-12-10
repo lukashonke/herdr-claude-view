@@ -1,12 +1,13 @@
 // The connection's life cycle as a pure state machine: events in, next state and side effects
 // out. BridgeConnection runs the effects (open/close the socket, timers); tests drive it directly.
 import type { ConnectionStatus } from "./connection";
+import type { Feature } from "./protocol";
 
 export type LinkState =
   | { phase: "stopped" }
   /** Socket opening, or open and waiting for `hello`. */
   | { phase: "connecting"; attempt: number }
-  | { phase: "online"; machine: string; server: string; since: number }
+  | { phase: "online"; machine: string; server: string; features: readonly Feature[]; since: number }
   /** Waiting for the backoff timer before the next try. */
   | { phase: "waiting"; attempt: number; retryAt: number; reason: string }
   /** The bridge refused the token: stay down until a new pairing replaces this connection. */
@@ -15,7 +16,7 @@ export type LinkState =
 export type LinkEvent =
   | { type: "start" }
   | { type: "stop" }
-  | { type: "hello"; machine: string; server: string }
+  | { type: "hello"; machine: string; server: string; features: readonly Feature[] }
   | { type: "denied"; reason: string }
   /** The socket closed, failed, timed out, or stopped answering pings. */
   | { type: "lost"; reason: string }
@@ -62,7 +63,7 @@ export function step(state: LinkState, event: LinkEvent, env: LinkEnv): { state:
       return event.type === "start" ? { state: { phase: "connecting", attempt: 0 }, effects: [{ type: "open" }] } : same;
     case "connecting":
       if (event.type === "hello")
-        return { state: { phase: "online", machine: event.machine, server: event.server, since: env.now }, effects: [] };
+        return { state: { phase: "online", machine: event.machine, server: event.server, features: event.features, since: env.now }, effects: [] };
       if (event.type === "lost") return wait(state.attempt + 1, event.reason, env);
       return same; // wake/timer/start while a try is under way: let it finish
     case "online":
@@ -98,7 +99,7 @@ export function toStatus(state: LinkState): ConnectionStatus {
     case "connecting":
       return { kind: "connecting", attempt: state.attempt };
     case "online":
-      return { kind: "online", machine: state.machine, server: state.server, since: state.since };
+      return { kind: "online", machine: state.machine, server: state.server, features: state.features, since: state.since };
     case "waiting":
       return { kind: "offline", reason: state.reason, attempt: state.attempt, retryAt: state.retryAt };
     case "denied":

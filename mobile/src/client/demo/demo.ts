@@ -9,7 +9,12 @@ import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSes
 import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, demoSidebar } from "./data";
 import { ledgerTurn } from "./liveLedger";
 import { DEMO_MAX_BYTES } from "./pictures";
+import type { NewTerminalResult } from "../connection";
+import type { Feature } from "../protocol";
+import { CLAUDE_STARTS_MS, nextShellId, SHELL_ARRIVES_MS, shellAgent, shellScreen, startsClaude } from "./shells";
 
+/** The demo plays a current bridge. */
+const DEMO_FEATURES: readonly Feature[] = ["pictures", "terminals", "app"];
 /** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
 const PAGE_TURNS = 2;
 const LIVE_STEP_MS = 2600;
@@ -55,6 +60,8 @@ export class DemoConnection implements Connection {
   private uploads = 0;
   /** Files whose first upload was made to fail, so the failed state can be seen. */
   private readonly failedOnce = new Set<string>();
+  /** Terminals started from the phone (newTerminal). */
+  private readonly shells = new Set<string>();
 
   constructor(
     private readonly sink: ConnectionSink,
@@ -77,7 +84,7 @@ export class DemoConnection implements Connection {
     this.drafts = new Map(Object.entries(CHAT_DRAFTS));
     this.sink.status({ kind: "connecting", attempt: 0 });
     this.later(this.startDelayMs, () => {
-      this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
+      this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", features: DEMO_FEATURES, since: Date.now() });
       this.emitAgents();
       this.sink.sidebar(this.sidebar);
       for (const terminal of this.watched.keys()) this.sendSession(terminal);
@@ -146,7 +153,7 @@ export class DemoConnection implements Connection {
     this.offline = false;
     this.sink.status({ kind: "connecting", attempt });
     this.later(700, () => {
-      this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", since: Date.now() });
+      this.sink.status({ kind: "online", machine: DEMO_MACHINE, server: "demo", features: DEMO_FEATURES, since: Date.now() });
       this.emitAgents();
       this.sink.sidebar(this.sidebar);
     });
@@ -177,6 +184,7 @@ export class DemoConnection implements Connection {
   async screen(terminal: string): Promise<Screen> {
     await this.delay();
     const agent = this.agent(terminal);
+    if (agent && this.shells.has(terminal)) return shellScreen(agent, this.typed.get(terminal) ?? []);
     const screen = demoScreen(terminal, agent?.title ?? terminal, !!agent?.chat);
     const typed = this.typed.get(terminal);
     if (!typed?.length) return screen;
@@ -198,8 +206,10 @@ export class DemoConnection implements Connection {
       // As the bridge: 404 for an id it no longer has (kept 7 days).
       if (attachments.some((id) => !this.attached.has(id))) throw new RequestError("A picture is no longer on the computer. Tap it to upload it again.", 404);
     } else if (!text.trim()) return { ok: false, reason: "The message is empty" };
+    // Claude Code started in a phone's terminal: the first message makes its transcript, the chat.
+    if (agent && !agent.chat && agent.program === "claude-code" && this.shells.has(terminal)) this.firstTranscript(terminal);
     // Programs other than Claude Code get herdr's own guards only, as on the bridge.
-    if (agent && !agent.chat) {
+    if (agent && !this.agent(terminal)?.chat) {
       if (agent.state === "blocked") return { ok: false, reason: "The program is waiting for an answer in the terminal" };
       this.typed.set(terminal, [...(this.typed.get(terminal) ?? []), text]);
       return { ok: true, working: agent.state === "working" };
@@ -342,7 +352,32 @@ export class DemoConnection implements Connection {
     return { ok: true };
   }
 
+  async newTerminal(space: string, opts?: { run?: string; name?: string }): Promise<NewTerminalResult> {
+    await this.delay();
+    if (!this.running || this.offline) return { ok: false, reason: "Not connected to the computer" };
+    const sp = this.sidebar?.spaces.find((x) => x.id === space);
+    if (!sp) return { ok: false, reason: "That space isn't open on the computer" };
+    if (opts?.name && this.agents.some((a) => a.tab === opts.name && this.shells.has(a.terminal))) return { ok: false, reason: `A terminal named ${opts.name} is already running` };
+    const terminal = nextShellId(this.agents, this.shells);
+    this.shells.add(terminal);
+    // As on the bridge: the answer first, the row with a later agents frame.
+    this.later(SHELL_ARRIVES_MS, () => {
+      this.agents = [...this.agents, shellAgent(terminal, sp, this.agents, opts?.name, Date.now())];
+      this.emitAgents();
+      if (!opts?.run) return;
+      this.typed.set(terminal, [opts.run]);
+      if (startsClaude(opts.run)) this.later(CLAUDE_STARTS_MS, () => this.patch(terminal, { program: "claude-code", since: Date.now() }));
+    });
+    return { ok: true, terminal };
+  }
+
   // ---------------------------------------------------------------- internals
+
+  private firstTranscript(terminal: string) {
+    this.sessions[terminal] = { turns: [] };
+    this.patch(terminal, { chat: true });
+    this.sendSession(terminal);
+  }
 
   private pageTurns(terminal: string) {
     return CHAT_PAGE_TURNS[terminal] ?? PAGE_TURNS;

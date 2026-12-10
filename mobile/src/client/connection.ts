@@ -4,6 +4,7 @@
 import type {
   ActionResult,
   AgentSummary,
+  Feature,
   Gate,
   KeyName,
   Op,
@@ -18,7 +19,8 @@ export type ConnectionStatus =
   | { kind: "idle" }
   /** Opening the socket or waiting for `hello`. `attempt` 0 is the first try. */
   | { kind: "connecting"; attempt: number }
-  | { kind: "online"; machine: string; server: string; since: number }
+  /** `features`: what this bridge can do beyond protocol 1 (empty for a bridge before 0.4.0). */
+  | { kind: "online"; machine: string; server: string; features: readonly Feature[]; since: number }
   /** Lost or never reached; the next try is at `retryAt` (ms since epoch). */
   | { kind: "offline"; reason: string; attempt: number; retryAt: number }
   /** The bridge refused the token. No retries until the machine is paired again. */
@@ -60,6 +62,9 @@ export interface PictureSource {
   headers?: Record<string, string>;
 }
 
+/** The answer to newTerminal: the new terminal's id, or why it wasn't started. */
+export type NewTerminalResult = { ok: true; terminal: string } | { ok: false; reason: string };
+
 export interface Connection {
   readonly kind: "bridge" | "demo";
   /** Open the connection and keep it open (reconnecting) until stop(). */
@@ -89,6 +94,10 @@ export interface Connection {
   answer(terminal: string, option: string): Promise<ActionResult>;
   keys(terminal: string, keys: KeyName[]): Promise<ActionResult>;
   seen(terminal: string): Promise<ActionResult>;
+  /** Start a plain shell in a new desktop tab of an open space (`run` is typed into it once it is
+   *  ready). It shows up in the agents list on its own, a moment later. Refusals and network
+   *  failures resolve with `ok: false` and a reason to show. */
+  newTerminal(space: string, opts?: { run?: string; name?: string }): Promise<NewTerminalResult>;
 }
 
 /** A failed HTTP call: network down, bad status, or a body that is not what was expected. */

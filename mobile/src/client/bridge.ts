@@ -2,13 +2,14 @@
 // repo root). No React Native imports: the platform pieces (WebSocket, fetch, timers) come in
 // through BridgeDeps, so the unit tests can drive it with fakes. App lifecycle (foreground,
 // network change) is wired outside, in src/state/lifecycle.ts, which calls reconnectNow().
-import { RequestError, type AttachResult, type Connection, type ConnectionSink, type PictureFile, type PictureSource } from "./connection";
+import { RequestError, type AttachResult, type Connection, type ConnectionSink, type NewTerminalResult, type PictureFile, type PictureSource } from "./connection";
 import type {
   ActionResult,
   ClientFrame,
   Gate,
   Health,
   KeyName,
+  NewTerminalBody,
   OpsPage,
   Screen,
   SendBody,
@@ -269,7 +270,8 @@ export class BridgeConnection implements Connection {
     const sink = this.options.sink;
     switch (frame.type) {
       case "hello":
-        return this.dispatch({ type: "hello", machine: frame.machine, server: frame.server });
+        // A bridge before 0.4.0 lists no features.
+        return this.dispatch({ type: "hello", machine: frame.machine, server: frame.server, features: frame.features ?? [] });
       case "denied":
         // Not final by itself: the close that follows carries the code that decides.
         this.deniedReason = frame.reason;
@@ -394,6 +396,19 @@ export class BridgeConnection implements Connection {
     return this.action(terminal, "seen");
   }
 
+  async newTerminal(space: string, opts?: { run?: string; name?: string }): Promise<NewTerminalResult> {
+    const body: NewTerminalBody = { space };
+    if (opts?.run) body.run = opts.run;
+    if (opts?.name) body.name = opts.name;
+    try {
+      return newTerminalResult(await this.request<unknown>("POST", "/m/terminals", body, "any-json"));
+    } catch (e) {
+      // No JSON reason: a bridge from before 0.4.0 has no such route.
+      if (e instanceof RequestError && e.status === 404) return { ok: false, reason: "This computer's bridge is too old to start terminals. Update it." };
+      return { ok: false, reason: e instanceof RequestError ? e.message : errorText(e) };
+    }
+  }
+
   /** Write calls answer `{ ok: false, reason }` with a 4xx when refused: return it as a result. */
   private action(terminal: string, name: string, body?: unknown): Promise<ActionResult> {
     return this.request<ActionResult>("POST", `/m/t/${encodeURIComponent(terminal)}/${name}`, body ?? {}, "any-json");
@@ -456,6 +471,14 @@ export async function bridgeRequest<T>(
   if (okStatus && json !== undefined) return json as T;
   const reason = isResult(json) && !json.ok ? json.reason : `HTTP ${res.status}`;
   throw new RequestError(res.status === 401 || res.status === 403 ? `Not allowed: ${reason}` : reason, res.status);
+}
+
+/** The bridge's answer to POST /m/terminals: `{ terminal }`, or `{ ok: false, reason }`. */
+export function newTerminalResult(json: unknown): NewTerminalResult {
+  const v = json as { terminal?: unknown } | null;
+  if (v && typeof v.terminal === "string" && v.terminal) return { ok: true, terminal: v.terminal };
+  if (isResult(json) && !json.ok) return { ok: false, reason: json.reason || "Herdr didn't start the terminal." };
+  return { ok: false, reason: "The bridge gave an answer the app doesn't understand." };
 }
 
 /** The bridge's answer to an upload: the picture's id, or its reason for refusing it. */

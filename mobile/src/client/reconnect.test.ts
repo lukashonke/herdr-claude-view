@@ -23,7 +23,7 @@ describe("step", () => {
     let r = step({ phase: "stopped" }, { type: "start" }, env);
     expect(r.state).toEqual({ phase: "connecting", attempt: 0 });
     expect(r.effects).toEqual([{ type: "open" }]);
-    r = step(r.state, { type: "hello", machine: "mac", server: "1" }, env);
+    r = step(r.state, { type: "hello", machine: "mac", server: "1", features: [] }, env);
     expect(r.state).toMatchObject({ phase: "online", machine: "mac", since: 1000 });
   });
 
@@ -43,7 +43,7 @@ describe("step", () => {
   });
 
   it("losing a good link retries fast, from attempt 1", () => {
-    const r = step({ phase: "online", machine: "m", server: "s", since: 0 }, { type: "lost", reason: "x" }, env);
+    const r = step({ phase: "online", machine: "m", server: "s", features: [], since: 0 }, { type: "lost", reason: "x" }, env);
     expect(r.state).toMatchObject({ phase: "waiting", attempt: 1, retryAt: 1000 + 375 });
     expect(r.effects).toEqual([{ type: "close" }, { type: "schedule", ms: 375 }]);
   });
@@ -52,7 +52,7 @@ describe("step", () => {
     const w = step({ phase: "waiting", attempt: 5, retryAt: 9e9, reason: "x" }, { type: "wake" }, env);
     expect(w.state).toEqual({ phase: "connecting", attempt: 5 });
     expect(w.effects).toEqual([{ type: "cancelTimer" }, { type: "open" }]);
-    const o = step({ phase: "online", machine: "m", server: "s", since: 0 }, { type: "wake" }, env);
+    const o = step({ phase: "online", machine: "m", server: "s", features: [], since: 0 }, { type: "wake" }, env);
     expect(o.effects).toEqual([{ type: "probe" }]);
   });
 
@@ -183,6 +183,18 @@ describe("BridgeConnection", () => {
     expect(h.statuses.map((s) => s.kind)).toEqual(["connecting", "online"]);
     h.last().frame({ type: "agents", agents: [] });
     expect(h.agents).toHaveLength(1);
+  });
+
+  it("reports what the bridge can do, and nothing for a bridge before 0.4.0", () => {
+    const h = harness();
+    h.conn.start();
+    h.last().open();
+    h.last().frame({ type: "hello", protocol: 1, machine: "mac", server: "0.4", features: ["pictures", "terminals"] });
+    expect(h.statuses.at(-1)).toMatchObject({ kind: "online", features: ["pictures", "terminals"] });
+    h.last().drop("network");
+    h.advance(60_000);
+    h.hello();
+    expect(h.statuses.at(-1)).toMatchObject({ kind: "online", features: [] });
   });
 
   it("re-sends every watch after a reconnect, and unwatch only when the last holder releases", () => {
