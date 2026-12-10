@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { LIST_PANE_WIDTH } from "@/theme/tokens";
-import { clampListWidth, collapseProgress, dragListWidth, listWidthRange, readListWidth, releaseListWidth, stepListWidth } from "./listPane";
+import { clampListWidth, collapseProgress, dragListWidth, listWidthRange, readListWidth, releaseListWidth, stepListWidth } from "./listWidth";
 
 // The fold's unfolded window and a narrow wide one (700 dp, the wide layout's threshold).
 const UNFOLDED = 984;

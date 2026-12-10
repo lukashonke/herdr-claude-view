@@ -1,7 +1,7 @@
 // The List options sheet's settings, their defaults, and how older saved settings are read. No
 // React Native here, so vitest covers it (prefs.ts persists them).
 import type { Workspace } from "@/client/protocol";
-import { readListWidth } from "../shell/listPane";
+import { readListWidth } from "../shell/listWidth";
 import type { InboxFilter } from "./model";
 import type { WorkspaceChoice } from "./spaces";
 
