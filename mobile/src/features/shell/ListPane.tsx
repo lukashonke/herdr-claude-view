@@ -4,7 +4,7 @@
 // the inbox prefs. The list is only hidden while an agent is open: the empty pane has nothing to
 // show without it.
 import { router, usePathname } from "expo-router";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { View, type AccessibilityActionEvent } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -27,9 +27,16 @@ const HANDLE = 12;
 /** How far past each side of the handle a drag may start: 12 + 2 × 16 = 44 dp. */
 const HANDLE_SLOP = 16;
 
-/** An agent (its chat or its screen) is open, so the list may be put away. */
+/**
+ * An agent (its chat or its screen) is open, so the list may be put away. Only the main stack's
+ * routes count: Settings and Pair float over it on a wide screen, and the agent under them stays
+ * open.
+ */
 export function useAgentOpen(): boolean {
-  return usePathname().startsWith("/t/");
+  const path = usePathname();
+  const open = useRef(path.startsWith("/t/"));
+  if (path === "/" || path.startsWith("/t/")) open.current = path.startsWith("/t/");
+  return open.current;
 }
 
 /** The list is put away: wide, the person hid it, and an agent is open. */
