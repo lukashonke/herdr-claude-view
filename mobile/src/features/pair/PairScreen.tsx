@@ -116,7 +116,7 @@ export function PairScreen() {
             <Banner key={w.title} tone="warning" title={w.title} message={w.message} />
           ))}
           <Text variant="label" tone="muted">
-            You'll be able to read its agents, type into them and start new terminals on it.
+            You'll be able to read its agents, type into them and start new terminals.
           </Text>
           {check.phase === "failed" && <Banner tone="error" title={check.title} message={check.message} />}
           <View className="flex-row gap-2">
