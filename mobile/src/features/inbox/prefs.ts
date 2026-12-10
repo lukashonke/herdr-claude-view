@@ -1,6 +1,7 @@
-// Inbox view state. The filter, the folded helper groups and the List options are remembered
-// across launches; the search lives only in memory, but outside any screen, so it survives
-// folding the phone (the list moves between the phone screen and the wide layout's left pane).
+// Inbox view state. The filter, the folded helper groups, the List options and the wide layout's
+// list width and hidden state are remembered across launches; the search lives only in memory,
+// but outside any screen, so it survives folding the phone (the list moves between the phone
+// screen and the wide layout's left pane).
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -21,6 +22,8 @@ interface InboxPrefs extends SavedPrefs {
   /** The workspace switch, or the sheet's Workspace row. */
   pickWorkspace(sidebar: Sidebar | null, choice: WorkspaceChoice): void;
   setMatchMac(sidebar: Sidebar | null, on: boolean): void;
+  setListWidth(width: number | null): void;
+  setListHidden(hidden: boolean): void;
   /** The desktop's sidebar changed: a hold made on the phone ends when the desktop switches. */
   sidebarChanged(sidebar: Sidebar | null): void;
 }
@@ -45,6 +48,8 @@ export const useInboxPrefs = create<InboxPrefs>()(
       setShow: (key, value) => set({ show: { ...get().show, [key]: value } }),
       pickWorkspace: (sidebar, choice) => set(pickWorkspace(sidebar, workspacePrefs(get()), choice)),
       setMatchMac: (sidebar, on) => set(setMatchMac(sidebar, workspacePrefs(get()), on)),
+      setListWidth: (listWidth) => set({ listWidth }),
+      setListHidden: (listHidden) => set({ listHidden }),
       sidebarChanged: (sidebar) => {
         const now = workspacePrefs(get());
         const next = lapseHold(sidebar, now);
@@ -56,7 +61,19 @@ export const useInboxPrefs = create<InboxPrefs>()(
       name: "inbox.v1",
       version: PREFS_VERSION,
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: ({ filter, collapsed, matchMac, workspace, base, groupBy, sort, density, show }): SavedPrefs => ({ filter, collapsed, matchMac, workspace, base, groupBy, sort, density, show }),
+      partialize: ({ filter, collapsed, listWidth, listHidden, matchMac, workspace, base, groupBy, sort, density, show }): SavedPrefs => ({
+        filter,
+        collapsed,
+        listWidth,
+        listHidden,
+        matchMac,
+        workspace,
+        base,
+        groupBy,
+        sort,
+        density,
+        show,
+      }),
       // Any saved shape, old or damaged, is read field by field (options.ts); nothing throws.
       migrate: (saved) => readSavedPrefs(saved),
       merge: (saved, current) => ({ ...current, ...readSavedPrefs(saved) }),

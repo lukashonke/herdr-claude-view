@@ -275,7 +275,8 @@ interface Family {
   newest: number;
 }
 
-const byUrgency = (a: AgentSummary, b: AgentSummary) => RANK[sectionOf(a)] - RANK[sectionOf(b)] || b.since - a.since;
+/** Most urgent first (Needs you, Done, Working, Idle), then the newest. */
+export const byUrgency = (a: AgentSummary, b: AgentSummary) => RANK[sectionOf(a)] - RANK[sectionOf(b)] || b.since - a.since;
 const byNewest = (a: AgentSummary, b: AgentSummary) => b.since - a.since;
 
 function resolveOptions(o: InboxOptions["list"]): ListOptions {

@@ -1,6 +1,7 @@
 // The List options sheet's settings, their defaults, and how older saved settings are read. No
 // React Native here, so vitest covers it (prefs.ts persists them).
 import type { Workspace } from "@/client/protocol";
+import { readListWidth } from "../shell/listPane";
 import type { InboxFilter } from "./model";
 import type { WorkspaceChoice } from "./spaces";
 
@@ -53,6 +54,11 @@ export interface SavedPrefs extends ListOptions {
   filter: InboxFilter;
   /** Parents whose helpers are folded away. */
   collapsed: string[];
+  /** The wide layout's list width as dragged; null: never dragged (the default width). Clamped
+   *  to the window when used, so it may be wider than the current window allows. */
+  listWidth: number | null;
+  /** The wide layout's list is put away (only while an agent is open). */
+  listHidden: boolean;
 }
 
 export const PREFS_VERSION = 1;
@@ -72,6 +78,8 @@ export function readSavedPrefs(saved: unknown): SavedPrefs {
   return {
     filter: pick(s.filter, ["all", "needs", "unread"], "all"),
     collapsed: Array.isArray(s.collapsed) ? s.collapsed.filter((p): p is string => typeof p === "string") : [],
+    listWidth: readListWidth(s.listWidth),
+    listHidden: bool(s.listHidden, false),
     matchMac: bool(s.matchMac, d.matchMac),
     workspace: pick(s.workspace, ["default", "personal", "both"], d.workspace),
     base: s.base === "default" || s.base === "personal" ? s.base : null,

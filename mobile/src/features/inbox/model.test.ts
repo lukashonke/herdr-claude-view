@@ -476,6 +476,8 @@ describe("saved prefs", () => {
     expect(readSavedPrefs({ filter: "needs", collapsed: ["p"] })).toEqual({
       filter: "needs",
       collapsed: ["p"],
+      listWidth: null,
+      listHidden: false,
       matchMac: true,
       workspace: "default",
       base: null,
@@ -491,6 +493,8 @@ describe("saved prefs", () => {
     expect(p).toMatchObject({ filter: "all", collapsed: ["a"], groupBy: "state", sort: "priority", base: null, show: { idle: false, avatars: true, hibernated: false } });
     expect(readSavedPrefs(null)).toEqual(readSavedPrefs({}));
     expect(readSavedPrefs("garbage").groupBy).toBe("space");
+    expect(readSavedPrefs({ listWidth: 12, listHidden: "yes" })).toMatchObject({ listWidth: null, listHidden: false });
+    expect(readSavedPrefs({ listWidth: 455, listHidden: true })).toMatchObject({ listWidth: 455, listHidden: true });
   });
 });
 

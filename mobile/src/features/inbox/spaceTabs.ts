@@ -1,0 +1,73 @@
+// Inside a space: the tab strip on top of an open agent, and which agent a tap on a space's header
+// in the list opens. Pure. Both read every agent of the space: the list's search, chips and
+// "hide idle"-style options shape the list, not the space.
+import type { AgentSummary, Sidebar } from "@/client/protocol";
+import { byUrgency, needsYou } from "./model";
+import { SpaceIndex, type SpaceInfo } from "./spaces";
+
+export interface SpaceTab {
+  agent: AgentSummary;
+  /** Sits right after its parent's tab. */
+  helper: boolean;
+}
+
+export interface SpaceTabs {
+  space: SpaceInfo;
+  tabs: SpaceTab[];
+}
+
+/**
+ * The space of `terminal` and a tab per agent in it, or null when the desktop's sidebar doesn't
+ * know that space (no sidebar yet, or an agent outside any space): the chat then keeps its plain
+ * header.
+ *
+ * The order stays put while agents change state, so a tab never moves under the finger: pinned
+ * agents first, then the bridge's order (herdr-core's, oldest terminal first; new ones join at the
+ * end). Each helper follows its parent, helpers of helpers flattened under the top one, as in the
+ * list.
+ */
+export function spaceTabs(agents: readonly AgentSummary[], sidebar: Sidebar | null, terminal: string, index = new SpaceIndex(sidebar)): SpaceTabs | null {
+  const open = agents.find((a) => a.terminal === terminal);
+  if (!open) return null;
+  const space = index.of(open);
+  if (!space.known) return null;
+  const members = agents.filter((a) => index.of(a).key === space.key);
+  const byTerminal = new Map(members.map((a) => [a.terminal, a]));
+  const rootOf = (a: AgentSummary): AgentSummary => {
+    const seen = new Set([a.terminal]);
+    let cur = a;
+    while (cur.parent && byTerminal.has(cur.parent) && !seen.has(cur.parent)) {
+      cur = byTerminal.get(cur.parent)!;
+      seen.add(cur.terminal);
+    }
+    return cur;
+  };
+  const helpers = new Map<string, AgentSummary[]>();
+  const heads: AgentSummary[] = [];
+  for (const a of members) {
+    const root = rootOf(a);
+    if (root === a) heads.push(a);
+    else helpers.set(root.terminal, [...(helpers.get(root.terminal) ?? []), a]);
+  }
+  // A stable sort: pinned to the front, the rest keep the bridge's order.
+  heads.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  const tabs: SpaceTab[] = [];
+  for (const head of heads) {
+    tabs.push({ agent: head, helper: false });
+    for (const h of helpers.get(head.terminal) ?? []) tabs.push({ agent: h, helper: true });
+  }
+  return { space, tabs };
+}
+
+/** The agent a tap on a space's header opens: the one that most needs the person (Needs you,
+ *  then Done, Working, Idle), the newest of those. Null for a space without agents. */
+export function spaceEntry(agents: readonly AgentSummary[], sidebar: Sidebar | null, spaceKey: string, index = new SpaceIndex(sidebar)): AgentSummary | null {
+  const members = agents.filter((a) => index.of(a).key === spaceKey);
+  return members.sort((a, b) => byUrgency(a, b) || a.terminal.localeCompare(b.terminal))[0] ?? null;
+}
+
+/** Agents that need the person, in any workspace, except the one on screen: the hidden list's
+ *  badge, so nothing waits unseen while the list is put away. */
+export function needYouElsewhere(agents: readonly AgentSummary[], open: string | null): number {
+  return agents.reduce((n, a) => n + Number(a.terminal !== open && needsYou(a)), 0);
+}
