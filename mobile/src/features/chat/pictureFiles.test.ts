@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { addPending, addPicture, chatKey, chatUi, prunePending, removePicture, restorePictures, takePictures, updatePending, updatePicture } from "./chatStore";
+import { addPending, addPicture, chatKey, chatUi, prunePending, removePicture, restorePictures, setUnfinished, takePictures, updatePending, updatePicture } from "./chatStore";
 import { deleteUnusedPictures } from "./pictureFiles";
 import type { DraftPicture } from "./pictures";
 
@@ -13,7 +13,7 @@ describe("deleting picture copies nobody needs", () => {
   let stop: () => void;
   beforeEach(() => {
     vi.useFakeTimers();
-    chatUi.setState({ drafts: {}, pictures: {}, pending: {}, open: {} });
+    chatUi.setState({ drafts: {}, pictures: {}, pending: {}, open: {}, unfinished: {} });
     removed = [];
     stop = deleteUnusedPictures((uri) => removed.push(uri), (uri) => uri.startsWith("file:///cache/"), 2000);
   });
@@ -51,6 +51,19 @@ describe("deleting picture copies nobody needs", () => {
     restorePictures(key, sent);
     vi.advanceTimersByTime(5000);
     expect(removed).toEqual([]);
+  });
+
+  it("keeps an unfinished send's pictures until it is dismissed", () => {
+    addPicture(key, pic("a"));
+    const sent = takePictures(key);
+    addPending(key, { id: "s1", text: "look", state: "sending", baseline: 0, pictures: sent.map((p) => ({ uri: p.uri })) });
+    setUnfinished(key, { kind: "kept", reason: "Couldn't confirm", text: "look", pictures: sent, seen: null });
+    updatePending(key, "s1", null);
+    vi.advanceTimersByTime(5000);
+    expect(removed).toEqual([]);
+    setUnfinished(key, null);
+    vi.advanceTimersByTime(2000);
+    expect(removed).toEqual([cache("a.jpg")]);
   });
 
   it("never touches files the app didn't make", () => {

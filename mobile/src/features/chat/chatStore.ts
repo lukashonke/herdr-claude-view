@@ -1,14 +1,15 @@
 // What the chat keeps per terminal while the app runs, so it survives leaving and reopening a
-// chat: the composer's draft (its text and pictures), sends the transcript doesn't show yet, which rows are open, and
-// where the reader was (a space's tabs switch chats in place).
+// chat: the composer's draft (its text and pictures), sends the transcript doesn't show yet, a send the
+// bridge couldn't finish (kept to put back), which rows are open, and where the reader was (a space's tabs switch chats in place).
 // Keyed by computer and terminal (`chatKey`): terminal ids repeat across computers, and a draft
 // typed for one computer's t3 must never show up in, or be sent to, another's.
 // Memory only. No React Native imports.
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 
+import type { Gate } from "@/client/protocol";
 import type { PendingSend } from "./feed";
-import type { DraftPicture } from "./pictures";
+import { MAX_PICTURES, type DraftPicture } from "./pictures";
 
 /** `<computer>:<terminal>`; the computer is a paired machine's id, or "demo". */
 export type ChatKey = string & { readonly __chatKey: unique symbol };
@@ -23,9 +24,31 @@ interface ChatUi {
   pictures: Readonly<Record<string, readonly DraftPicture[]>>;
   pending: Readonly<Record<string, readonly PendingSend[]>>;
   open: Readonly<Record<string, ReadonlySet<string>>>;
+  /** At most one per chat: no send starts over an unsent one, and a later send replaces a kept one. */
+  unfinished: Readonly<Record<string, UnfinishedSend>>;
 }
 
-export const chatUi = createStore<ChatUi>(() => ({ drafts: {}, pictures: {}, pending: {}, open: {} }));
+/**
+ * A send the bridge took but couldn't finish, with the message as it went (its pictures by their
+ * bridge ids, which the bridge keeps), so the owner can have it back in the draft:
+ *   unsent  pasted into Claude's input box and not submitted: the owner presses Enter or clears
+ *           it before any other message goes (a send would paste over it)
+ *   kept    the bridge couldn't confirm it went (it may sit in the box with someone's edits), or the
+ *           owner cleared it out of the box: they put it back into the draft or dismiss it
+ * Nothing is sent again or put back without the owner's tap.
+ */
+export interface UnfinishedSend {
+  kind: "unsent" | "kept";
+  /** What happened, for the notice (the bridge's words for a send). */
+  reason: string;
+  text: string;
+  pictures: readonly DraftPicture[];
+  /** unsent: the input box's gate when the send came back. Only a later meta can tell the box no
+   *  longer holds the message (see unsentSettled in draft.ts). */
+  seen: Gate | null;
+}
+
+export const chatUi = createStore<ChatUi>(() => ({ drafts: {}, pictures: {}, pending: {}, open: {}, unfinished: {} }));
 
 const NONE: readonly PendingSend[] = [];
 const NO_PICTURES: readonly DraftPicture[] = [];
@@ -36,6 +59,38 @@ export const usePictures = (key: ChatKey) => useStore(chatUi, (s) => s.pictures[
 export const getPictures = (key: ChatKey) => chatUi.getState().pictures[key] ?? NO_PICTURES;
 export const usePending = (key: ChatKey) => useStore(chatUi, (s) => s.pending[key] ?? NONE);
 export const useOpenRows = (key: ChatKey) => useStore(chatUi, (s) => s.open[key] ?? CLOSED);
+export const useUnfinished = (key: ChatKey) => useStore(chatUi, (s) => s.unfinished[key] ?? null);
+export const getUnfinished = (key: ChatKey) => chatUi.getState().unfinished[key] ?? null;
+
+export function setUnfinished(key: ChatKey, u: UnfinishedSend | null) {
+  chatUi.setState((s) => {
+    if (!u && !s.unfinished[key]) return s;
+    const { [key]: _, ...rest } = s.unfinished;
+    return { unfinished: u ? { ...rest, [key]: u } : rest };
+  });
+}
+
+/**
+ * Move an unfinished send's message back into the draft: its text ahead of anything typed since,
+ * its pictures (ready, with their bridge ids) ahead of any picked since. Refused, with the reason,
+ * when the pictures wouldn't fit next to the draft's; nothing changes then.
+ */
+export function putBackUnfinished(key: ChatKey): { ok: true } | { ok: false; reason: string } {
+  const s = chatUi.getState();
+  const u = s.unfinished[key];
+  if (!u) return { ok: true };
+  const have = s.pictures[key] ?? NO_PICTURES;
+  const over = have.length + u.pictures.length - MAX_PICTURES;
+  if (over > 0) return { ok: false, reason: `A message takes at most ${MAX_PICTURES} pictures: remove ${over} from the draft first` };
+  const typed = s.drafts[key] ?? "";
+  const { [key]: _, ...unfinished } = s.unfinished;
+  chatUi.setState({
+    drafts: { ...s.drafts, [key]: [u.text, typed].filter((t) => t.trim()).join("\n") },
+    pictures: { ...s.pictures, [key]: [...u.pictures, ...have] },
+    unfinished,
+  });
+  return { ok: true };
+}
 
 export function setDraft(key: ChatKey, text: string) {
   chatUi.setState((s) => ({ drafts: { ...s.drafts, [key]: text } }));
@@ -149,6 +204,6 @@ export function takeTabSwitch(terminal: string, now = Date.now()): boolean {
 export function forgetComputer(computer: string) {
   const prefix = `${computer}:`;
   const drop = <T,>(r: Readonly<Record<string, T>>) => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith(prefix)));
-  chatUi.setState((s) => ({ drafts: drop(s.drafts), pictures: drop(s.pictures), pending: drop(s.pending), open: drop(s.open) }));
+  chatUi.setState((s) => ({ drafts: drop(s.drafts), pictures: drop(s.pictures), pending: drop(s.pending), open: drop(s.open), unfinished: drop(s.unfinished) }));
   for (const k of places.keys()) if (k.startsWith(prefix)) places.delete(k);
 }

@@ -90,7 +90,7 @@ describe("send rules with pictures", () => {
 describe("pictures in the draft", () => {
   const a3 = chatKey("mA", "t3");
   const b3 = chatKey("mB", "t3");
-  beforeEach(() => chatUi.setState({ drafts: {}, pictures: {}, pending: {}, open: {} }));
+  beforeEach(() => chatUi.setState({ drafts: {}, pictures: {}, pending: {}, open: {}, unfinished: {} }));
 
   it("keeps them per chat, updates one in place and ignores updates to a removed one", () => {
     addPicture(a3, pic("p1", { kind: "preparing" }));

@@ -2,6 +2,8 @@
 // text before a send clears it: the composer's notice quotes it. Pure; tested in draft.test.ts.
 import type { Connection } from "@/client/connection";
 import type { Gate } from "@/client/protocol";
+import type { UnfinishedSend } from "./chatStore";
+import type { DraftPicture } from "./pictures";
 
 /** The input box's text from a gate, when that text is all that stops a send. */
 export function gateDraft(gate: Gate | null): string | null {
@@ -47,13 +49,39 @@ export function quoteDraft(text: string, max = 140): string {
  * Code lost the Enter, so it waits untouched in the input box (Enter sends it). `unconfirmed`: it
  * may have gone or may sit in the box with someone's edits (the box changed at the desktop, or
  * typing it in timed out). `refused`: nothing was typed, so the message goes back into the field.
- * Only `refused` may put it back: anything else would paste a second copy.
+ * Only `refused` puts it back on its own: for the others the composer keeps the message aside
+ * (chatStore's UnfinishedSend), since a second send would paste a second copy.
  */
 export function sendOutcome(g: Gate): "sent" | "unsent" | "unconfirmed" | "refused" {
   if (g.ok) return "sent";
   if (g.unsent) return "unsent";
   if (g.unconfirmed) return "unconfirmed";
   return "refused";
+}
+
+/** The notice for an unsent message the owner cleared out of the box. */
+export const CLEARED_REASON = "Cleared from Claude's input box, so it wasn't sent";
+
+/**
+ * What the composer keeps of a send the bridge answered with `g`: an unsent message (with the
+ * session's gate `seen` at that moment) or an unconfirmed one, to offer Enter or Put back. Null
+ * for a send that went (it replaces any kept one) or was refused (it goes back into the field).
+ */
+export function unfinishedAfter(g: Gate, message: { text: string; pictures: readonly DraftPicture[] }, seen: Gate | null): UnfinishedSend | null {
+  const outcome = sendOutcome(g);
+  if (g.ok || (outcome !== "unsent" && outcome !== "unconfirmed")) return null;
+  return outcome === "unsent" ? { kind: "unsent", reason: g.reason, ...message, seen } : { kind: "kept", reason: g.reason, ...message, seen: null };
+}
+
+/** An unsent message the owner cleared out of the box: kept to put back. */
+export function clearedUnsent(u: UnfinishedSend): UnfinishedSend {
+  return { ...u, kind: "kept", reason: CLEARED_REASON, seen: null };
+}
+
+/** The kept message for its notice: how many pictures, and the text quoted. */
+export function quoteMessage(text: string, pictures: number): string {
+  const count = pictures === 0 ? null : pictures === 1 ? "1 picture" : `${pictures} pictures`;
+  return [count, quoteDraft(text) || null].filter(Boolean).join(" · ");
 }
 
 /**
@@ -68,4 +96,28 @@ export function sendFailure(e: unknown, withPictures: boolean): { reason: string
   if (withPictures && /picture/i.test(message)) return { reason: message, picturesGone: true };
   if (/terminal/i.test(message)) return { reason: "This terminal has ended, so the message wasn't sent", picturesGone: false };
   return { reason: message, picturesGone: false };
+}
+
+const flat = (s: string) => s.replace(/\s+/g, "");
+
+/** Whether the input box's text still shows the message: one of its picture markers, a pasted-text
+ *  marker (Claude Code folds a long paste into one), or the message's start (spaces aside: the box
+ *  wraps lines). */
+function boxHolds(box: string, text: string, pictures: number): boolean {
+  if (pictures > 0 && /\[Image #\d+\]/.test(box)) return true;
+  if (/\[Pasted text #\d+/.test(box)) return true;
+  const start = flat(text).slice(0, 40);
+  return start.length > 0 && flat(box).includes(start);
+}
+
+/**
+ * Whether the session's meta shows Claude's input box no longer holds an unsent message: the box is
+ * empty (Enter was pressed or it was cleared at the desktop) or holds other text. Only a fresh
+ * meta newer than the one seen when the send came back counts. A closed gate without box text (a
+ * prompt covers the box) can't tell, so the message stays unsent.
+ */
+export function unsentSettled(u: { text: string; pictures: readonly unknown[]; seen: Gate | null }, gate: Gate | null, fresh: boolean): boolean {
+  if (!fresh || !gate || gate === u.seen) return false;
+  if (gate.ok) return true;
+  return !!gate.draft && !boxHolds(gate.draft, u.text, u.pictures.length);
 }

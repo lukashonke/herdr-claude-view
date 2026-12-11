@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Gate } from "@/client/protocol";
 import { RequestError } from "@/client/connection";
-import { deliver, gateDraft, quoteDraft, sendFailure, sendOutcome, sendStep } from "./draft";
+import { clearedUnsent, CLEARED_REASON, deliver, gateDraft, quoteDraft, quoteMessage, sendFailure, sendOutcome, sendStep, unfinishedAfter, unsentSettled } from "./draft";
+import type { DraftPicture } from "./pictures";
 
 describe("sendStep", () => {
   it("sends plainly when the input box is empty", () => {
@@ -82,6 +83,67 @@ describe("sendOutcome", () => {
     expect(sendOutcome({ ok: false, reason: "Timed out typing into the terminal", unconfirmed: true })).toBe("unconfirmed");
     expect(sendOutcome({ ok: false, reason: "Claude is asking for permission" })).toBe("refused");
     expect(sendOutcome({ ok: false, reason: "typed text", draft: "half a sentence" })).toBe("refused");
+  });
+});
+
+const ready = (id: string): DraftPicture => ({ key: id, uri: `file:///cache/${id}.jpg`, width: 1, height: 1, type: "image/jpeg", bytes: 1, prepared: true, state: { kind: "ready", id } });
+
+describe("unfinishedAfter", () => {
+  const message = { text: "look at this", pictures: [ready("att1")] };
+  const seen: Gate = { ok: true, working: false };
+
+  it("keeps an unsent message with the gate seen at that moment, to offer Enter and block other sends", () => {
+    expect(unfinishedAfter({ ok: false, reason: "wasn't sent; press Enter", unsent: true }, message, seen)).toEqual({ kind: "unsent", reason: "wasn't sent; press Enter", ...message, seen });
+  });
+
+  it("keeps an unconfirmed message (also a text-only one) to put back on a tap", () => {
+    const text = { text: "hi", pictures: [] };
+    expect(unfinishedAfter({ ok: false, reason: "Timed out typing", unconfirmed: true }, text, seen)).toEqual({ kind: "kept", reason: "Timed out typing", ...text, seen: null });
+  });
+
+  it("keeps nothing for a send that went or was refused", () => {
+    expect(unfinishedAfter({ ok: true, working: true }, message, seen)).toBeNull();
+    expect(unfinishedAfter({ ok: false, reason: "typed text", draft: "half" }, message, seen)).toBeNull();
+    expect(unfinishedAfter({ ok: false, reason: "Claude is asking for permission" }, message, seen)).toBeNull();
+  });
+
+  it("keeps an unsent message the owner cleared out of the box, to put back", () => {
+    const u = unfinishedAfter({ ok: false, reason: "r", unsent: true }, message, seen)!;
+    expect(clearedUnsent(u)).toEqual({ kind: "kept", reason: CLEARED_REASON, ...message, seen: null });
+  });
+
+  it("quotes a kept message with its pictures counted", () => {
+    expect(quoteMessage("look  at\nthis", 2)).toBe("2 pictures · look at this");
+    expect(quoteMessage("", 1)).toBe("1 picture");
+    expect(quoteMessage("only text", 0)).toBe("only text");
+  });
+});
+
+describe("unsentSettled", () => {
+  const seen: Gate = { ok: true, working: false };
+  const u = { text: "look at this screenshot please", pictures: [ready("att1")], seen };
+  const box = (draft: string): Gate => ({ ok: false, reason: "text in the box", draft });
+
+  it("ignores the gate seen when the send came back, and any stale meta", () => {
+    expect(unsentSettled(u, seen, true)).toBe(false);
+    expect(unsentSettled(u, { ok: true, working: false }, false)).toBe(false);
+    expect(unsentSettled(u, null, true)).toBe(false);
+  });
+
+  it("stays while the box shows the message: its picture marker, its text or a folded paste", () => {
+    expect(unsentSettled(u, box("[Image #1] look at this screenshot please"), true)).toBe(false);
+    expect(unsentSettled({ ...u, pictures: [] }, box("look at this\nscreenshot please"), true)).toBe(false);
+    expect(unsentSettled({ ...u, pictures: [] }, box("[Pasted text #1 +12 lines]"), true)).toBe(false);
+  });
+
+  it("stays while a prompt covers the box (it can't tell)", () => {
+    expect(unsentSettled(u, { ok: false, reason: "Claude is asking for permission" }, true)).toBe(false);
+  });
+
+  it("ends when a fresh meta shows the box empty or holding other text", () => {
+    expect(unsentSettled(u, { ok: true, working: true }, true)).toBe(true);
+    expect(unsentSettled(u, { ok: true, working: false }, true)).toBe(true);
+    expect(unsentSettled(u, box("something else entirely"), true)).toBe(true);
   });
 });
 
