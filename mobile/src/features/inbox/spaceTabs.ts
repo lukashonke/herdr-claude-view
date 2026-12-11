@@ -89,7 +89,9 @@ type Spot = { x: number; width: number };
  * the first tab and after the last. It stops where a tab starts, so the strip's left edge never
  * shows half a tab: the least scroll that shows the whole open tab and begins at a tab. When that is past the strip's end
  * (the open tab is among the last), `room` is the empty space to add after the last tab so the
- * strip can get there.
+ * strip can get there. More room than a quarter of the strip would leave it looking nearly empty,
+ * with nothing telling of the tabs left of it: then it stops at its end, and the tab cut at its
+ * left edge (which fades out) tells of them.
  */
 export function tabScroll(open: Spot, tabs: readonly Spot[], view: Spot, pad: number): { x: number; room: number } | null {
   const end = open.x + open.width;
@@ -99,5 +101,7 @@ export function tabScroll(open: Spot, tabs: readonly Spot[], view: Spot, pad: nu
   const start = open.x < view.x ? open.x : (tabs.map((t) => t.x).filter((s) => s <= open.x && s - pad >= need).sort((a, b) => a - b)[0] ?? open.x);
   const x = Math.max(0, start - pad);
   const contentEnd = Math.max(...tabs.map((t) => t.x + t.width)) + pad;
-  return { x, room: Math.max(0, x + view.width - contentEnd) };
+  const room = Math.max(0, x + view.width - contentEnd);
+  if (room > view.width / 4) return { x: Math.max(0, contentEnd - view.width), room: 0 };
+  return { x, room };
 }

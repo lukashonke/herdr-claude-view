@@ -146,6 +146,12 @@ describe("tabScroll", () => {
     expect(tabScroll(tab(4), tabs, { x: 250, width: 266 }, 8)).toEqual({ x: 300, room: 50 });
   });
 
+  it("stops at the strip's end, cutting a tab, rather than leave most of it empty", () => {
+    // A short last tab: starting at it would need 200 of 300 empty.
+    const short = [{ x: 8, width: 250 }, { x: 258, width: 92 }];
+    expect(tabScroll(short[1]!, short, { x: 0, width: 300 }, 8)).toEqual({ x: 58, room: 0 });
+  });
+
   it("scrolls left to put the open tab first", () => {
     expect(tabScroll(tab(1), tabs, { x: 300, width: 250 }, 8)).toEqual({ x: 100, room: 0 });
     expect(tabScroll(tab(0), tabs, { x: 300, width: 250 }, 8)).toEqual({ x: 0, room: 0 });
