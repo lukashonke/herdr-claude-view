@@ -111,8 +111,12 @@ instead of a title:
 - **Tabs**: one per agent of the space, helpers right after their parent with a `↳` mark. A tab
   is the state dot, the title (cut at 240 dp) and the unread dot. The open tab is `fg` semibold
   over a 2 dp accent line; the others are `fg-muted`. The strip scrolls sideways and keeps the
-  open tab in view. The order never follows state, so a tab never moves under the finger.
-  When the bridge can start terminals, the strip ends in a `fg-muted` + (New terminal).
+  open tab in view, always stopping where a tab starts, so its left edge never shows half a tab;
+  an edge that cuts a tab fades it out over 48 dp, and an edge that cuts nothing doesn't fade.
+  Next to another pane, a cut-off tab never reads as the neighbour's. The order never follows
+  state, so a tab never moves under the finger. When the bridge can start terminals, a
+  `fg-muted` + (New terminal, 44 dp) is pinned at the strip's right end, outside the scrolling
+  tabs, which fade out under it; without that feature the tabs take the full width.
 - A terminal that runs no agent (a shell started from the phone) has a small terminal glyph in
   the dot's place, in tabs and in list rows, and no label: its status line says "No agent
   running".
