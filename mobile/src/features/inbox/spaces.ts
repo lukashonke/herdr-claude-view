@@ -80,6 +80,11 @@ export class SpaceIndex {
     );
   }
 
+  /** Every space the desktop has open, in its order, also those without agents. */
+  open(): SpaceInfo[] {
+    return [...this.byId.values()];
+  }
+
   of(a: Pick<AgentSummary, "space" | "spaceId">): SpaceInfo {
     // `spaceId` is missing altogether from an older bridge's frames.
     const known = a.spaceId != null ? this.byId.get(a.spaceId) : undefined;

@@ -105,6 +105,24 @@ export function summaryLine(agents: readonly Pick<AgentSummary, "state" | "unrea
   return agents.length === 1 ? "1 agent, idle" : `${agents.length} agents, all idle`;
 }
 
+/**
+ * A space's row in the spaces view: `lead` is what needs the person ("2 need you"), drawn in the
+ * state's color; `text` the rest ("1 done · 3 working · 2 idle"). A space where nothing goes on
+ * says what is in it ("3 agents, idle"), and one with only plain shells counts terminals.
+ */
+export function spaceLine(c: { count: number; needs: number; done: number; working: number; shells: number }): { lead: string | null; text: string | null } {
+  if (c.count === 0) return { lead: null, text: "No agents" };
+  if (c.shells === c.count) return { lead: null, text: c.count === 1 ? "1 terminal" : `${c.count} terminals` };
+  const lead = c.needs ? `${c.needs} ${c.needs === 1 ? "needs" : "need"} you` : null;
+  const idle = c.count - c.needs - c.done - c.working;
+  const parts: string[] = [];
+  if (c.done) parts.push(`${c.done} done`);
+  if (c.working) parts.push(`${c.working} working`);
+  if (!lead && parts.length === 0) return { lead: null, text: c.count === 1 ? "1 agent, idle" : `${c.count} agents, idle` };
+  if (idle) parts.push(`${idle} idle`);
+  return { lead, text: parts.length ? parts.join(" · ") : null };
+}
+
 // ------------------------------------------------------------------ search
 
 export type Range = readonly [start: number, end: number];
@@ -151,7 +169,14 @@ export function matchAgent(a: AgentSummary, tokens: readonly string[]): SearchMa
 
 // ------------------------------------------------------------------ the list
 //
-// Three views (ListOptions.groupBy):
+// The spaces view (ListOptions.view "spaces") has one row per space and no agent rows: every open
+// space of the shown workspace in the order of the "space" view below, also a space without
+// agents, as on the desktop. A row sums up the agents the list would show (so the chips and the
+// idle and low-priority toggles count), and a space left without any goes, except that with
+// nothing filtered a space without agents stays. A search shows agents again, grouped by space:
+// a search is for finding an agent.
+//
+// Agent rows come in three views (ListOptions.groupBy):
 // - "space": a header per space and its agents under it, like the desktop sidebar. With "Match my
 //   Mac's sidebar" on, spaces keep the desktop's order (a lowered space stays where it is, dimmed,
 //   as on the desktop); off, the space with the most urgent agent comes first, then the one with
@@ -245,6 +270,27 @@ export type InboxItem =
       hidden: number;
       collapsed: boolean;
     }
+  | {
+      /** A space as one row (the spaces view). */
+      type: "spaceRow";
+      key: string;
+      space: SpaceInfo;
+      look: PriorityLook;
+      /** Right under its checkout's row (Match on): indented, a branch glyph for the avatar. */
+      worktree: boolean;
+      /** Its agents in the list, and how many of them are in each state (the rest are idle). */
+      count: number;
+      needs: number;
+      done: number;
+      working: number;
+      /** How many are plain shells started from the phone. */
+      shells: number;
+      unread: number;
+      /** The newest activity of any of them; null without agents. */
+      newest: number | null;
+      /** The one that most needs the person (its state is the row's dot); null without agents. */
+      lead: AgentSummary | null;
+    }
   | { type: "hibernated"; key: string; count: number };
 
 export interface Inbox {
@@ -325,6 +371,8 @@ export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions =
   const tokens = searchTokens(opts.query ?? "");
   const searching = tokens.length > 0;
   const collapsed = opts.collapsed ?? new Set<string>();
+  const spacesOnly = o.view === "spaces" && !searching;
+  const groupBy = o.view === "spaces" ? "space" : o.groupBy;
   const sidebar = opts.sidebar ?? null;
   const index = new SpaceIndex(sidebar);
   const workspace = shownWorkspace(sidebar, o);
@@ -418,17 +466,11 @@ export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions =
     );
   };
   const rowLook = (a: AgentSummary) => priorityLook(space(a), o.matchMac);
-
-  if (o.groupBy === "space") {
-    const groups = new Map<string, { space: SpaceInfo; fams: Family[] }>();
-    for (const fam of families) {
-      let g = groups.get(fam.space.key);
-      if (!g) groups.set(fam.space.key, (g = { space: fam.space, fams: [] }));
-      g.fams.push(fam);
-    }
-    const urgency = (g: { fams: Family[] }) => Math.min(...g.fams.map((f) => RANK[f.section]));
-    const newest = (g: { fams: Family[] }) => Math.max(...g.fams.map((f) => f.newest));
-    const ordered = [...groups.values()].sort((a, b) => {
+  // Spaces in the desktop's order (Match on), else the most urgent first, then the newest; spaces
+  // the sidebar doesn't know after the known ones, agents in no space last.
+  const spaceOrder =
+    <G extends { space: SpaceInfo }>(urgency: (g: G) => number, newest: (g: G) => number) =>
+    (a: G, b: G): number => {
       const last = Number(a.space === NO_SPACE) - Number(b.space === NO_SPACE);
       if (last) return last;
       if (o.matchMac) {
@@ -437,20 +479,82 @@ export function buildInbox(agents: readonly AgentSummary[], opts: InboxOptions =
         if (a.space.known) return a.space.order - b.space.order;
       }
       return urgency(a) - urgency(b) || newest(b) - newest(a) || a.space.name.localeCompare(b.space.name);
-    });
-    // The checkout whose worktrees may follow: the last space shown that isn't a worktree.
+    };
+  // Whether each space in turn is a worktree drawn under its checkout: the checkout is the last
+  // space shown that isn't a worktree.
+  const underCheckout = () => {
     let checkout: string | null = null;
+    return (s: SpaceInfo): boolean => {
+      const worktree = o.matchMac && s.worktreeOf !== null && s.worktreeOf === checkout;
+      if (!worktree) checkout = s.worktreeOf === null ? s.key : null;
+      return worktree;
+    };
+  };
+
+  if (spacesOnly) {
+    // By each agent's own space: a helper counts where it runs, not where its parent does.
+    const groups = new Map<string, { space: SpaceInfo; members: AgentSummary[] }>();
+    for (const a of visible) {
+      const s = space(a);
+      let g = groups.get(s.key);
+      if (!g) groups.set(s.key, (g = { space: s, members: [] }));
+      g.members.push(a);
+    }
+    if (filter === "all" && o.show.idle)
+      for (const s of index.open()) {
+        if (groups.has(s.key) || !inWorkspace(s, workspace) || (!o.show.lowPriority && s.priority < 0)) continue;
+        groups.set(s.key, { space: s, members: [] });
+      }
+    const ordered = [...groups.values()].sort(
+      spaceOrder(
+        (g) => Math.min(ORDER.length, ...g.members.map((a) => RANK[sectionOf(a)])),
+        (g) => Math.max(0, ...g.members.map((a) => a.since)),
+      ),
+    );
+    const worktreeOf = underCheckout();
+    for (const g of ordered) {
+      const in_ = (s: SectionId) => g.members.filter((a) => sectionOf(a) === s).length;
+      const lead = [...g.members].sort((a, b) => byUrgency(a, b) || a.terminal.localeCompare(b.terminal))[0] ?? null;
+      items.push({
+        type: "spaceRow",
+        key: `r:${g.space.key}`,
+        space: g.space,
+        look: priorityLook(g.space, o.matchMac),
+        worktree: worktreeOf(g.space),
+        count: g.members.length,
+        needs: in_("needs"),
+        done: in_("done"),
+        working: in_("working"),
+        shells: g.members.filter(isShell).length,
+        unread: g.members.filter((a) => a.unread).length,
+        newest: g.members.length ? Math.max(...g.members.map((a) => a.since)) : null,
+        lead,
+      });
+    }
+  } else if (groupBy === "space") {
+    const groups = new Map<string, { space: SpaceInfo; fams: Family[] }>();
+    for (const fam of families) {
+      let g = groups.get(fam.space.key);
+      if (!g) groups.set(fam.space.key, (g = { space: fam.space, fams: [] }));
+      g.fams.push(fam);
+    }
+    const ordered = [...groups.values()].sort(
+      spaceOrder(
+        (g) => Math.min(...g.fams.map((f) => RANK[f.section])),
+        (g) => Math.max(...g.fams.map((f) => f.newest)),
+      ),
+    );
+    const worktreeOf = underCheckout();
     for (const g of ordered) {
       const look = priorityLook(g.space, o.matchMac);
       const count = g.fams.reduce((n, f) => n + 1 + f.helpers.length, 0);
       const label = `${count} ${count === 1 ? "agent" : "agents"}`;
-      const worktree = o.matchMac && g.space.worktreeOf !== null && g.space.worktreeOf === checkout;
-      if (!worktree) checkout = g.space.worktreeOf === null ? g.space.key : null;
+      const worktree = worktreeOf(g.space);
       stickyIndices.push(items.length);
       items.push({ type: "space", key: `s:${g.space.key}`, space: g.space, look, label, count, worktree });
       for (const fam of g.fams.sort(famOrder)) pushFamily(fam, () => look, worktree);
     }
-  } else if (o.groupBy === "state") {
+  } else if (groupBy === "state") {
     for (const section of ORDER) {
       const fams = families.filter((f) => f.section === section).sort(famOrder);
       if (fams.length === 0) continue;

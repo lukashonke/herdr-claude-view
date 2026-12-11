@@ -17,7 +17,7 @@ interface InboxPrefs extends SavedPrefs {
   toggleCollapsed(parent: string): void;
   /** Forget folds of parents that no longer have helpers. */
   pruneCollapsed(keep: ReadonlySet<string>): void;
-  setOption<K extends "groupBy" | "sort" | "density">(key: K, value: ListOptions[K]): void;
+  setOption<K extends "view" | "groupBy" | "sort" | "density">(key: K, value: ListOptions[K]): void;
   setShow(key: keyof ShowOptions, value: boolean): void;
   /** The workspace switch, or the sheet's Workspace row. */
   pickWorkspace(sidebar: Sidebar | null, choice: WorkspaceChoice): void;
@@ -61,7 +61,7 @@ export const useInboxPrefs = create<InboxPrefs>()(
       name: "inbox.v1",
       version: PREFS_VERSION,
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: ({ filter, collapsed, listWidth, listHidden, matchMac, workspace, base, groupBy, sort, density, show }): SavedPrefs => ({
+      partialize: ({ filter, collapsed, listWidth, listHidden, matchMac, workspace, base, view, groupBy, sort, density, show }): SavedPrefs => ({
         filter,
         collapsed,
         listWidth,
@@ -69,6 +69,7 @@ export const useInboxPrefs = create<InboxPrefs>()(
         matchMac,
         workspace,
         base,
+        view,
         groupBy,
         sort,
         density,
@@ -83,7 +84,7 @@ export const useInboxPrefs = create<InboxPrefs>()(
 
 /** The List options as the list model takes them; a new object only when one of them changes. */
 export function useListOptions(): ListOptions {
-  return useInboxPrefs(useShallow((s) => ({ matchMac: s.matchMac, workspace: s.workspace, base: s.base, groupBy: s.groupBy, sort: s.sort, density: s.density, show: s.show })));
+  return useInboxPrefs(useShallow((s) => ({ matchMac: s.matchMac, workspace: s.workspace, base: s.base, view: s.view, groupBy: s.groupBy, sort: s.sort, density: s.density, show: s.show })));
 }
 
 interface InboxSearch {

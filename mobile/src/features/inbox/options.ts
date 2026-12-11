@@ -5,6 +5,8 @@ import { readListWidth } from "../shell/listWidth";
 import type { InboxFilter } from "./model";
 import type { WorkspaceChoice } from "./spaces";
 
+/** What a row of the list is: an agent, or a whole space (its agents are then a tap away). */
+export type ListView = "agents" | "spaces";
 export type GroupBy = "space" | "state" | "none";
 export type SortBy = "priority" | "recent";
 export type Density = "comfortable" | "compact";
@@ -35,6 +37,8 @@ export interface ListOptions {
   workspace: WorkspaceChoice;
   /** The desktop's workspace when `workspace` was picked while matching; null: no hold. */
   base: Workspace | null;
+  view: ListView;
+  /** How agent rows are grouped (the spaces view has no groups). */
   groupBy: GroupBy;
   sort: SortBy;
   density: Density;
@@ -45,6 +49,7 @@ export const DEFAULT_LIST_OPTIONS: ListOptions = {
   matchMac: true,
   workspace: "default",
   base: null,
+  view: "agents",
   groupBy: "space",
   sort: "priority",
   density: "comfortable",
@@ -88,6 +93,7 @@ export function readSavedPrefs(saved: unknown): SavedPrefs {
     matchMac: bool(s.matchMac, d.matchMac),
     workspace: pick(s.workspace, ["default", "personal", "both"], d.workspace),
     base: s.base === "default" || s.base === "personal" ? s.base : null,
+    view: pick(s.view, ["agents", "spaces"], d.view),
     groupBy: pick(s.groupBy, ["space", "state", "none"], d.groupBy),
     sort: pick(s.sort, ["priority", "recent"], d.sort),
     density: pick(s.density, ["comfortable", "compact"], d.density),

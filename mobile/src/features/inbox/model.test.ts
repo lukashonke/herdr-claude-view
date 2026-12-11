@@ -4,7 +4,7 @@ import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
 import { spaceColors } from "@/theme/tokens";
 import { readSavedPrefs, setShowOption } from "./options";
 import { avatarLetter, colorForName, gitTail, lapseHold, pickWorkspace, setMatchMac, shownWorkspace, type WorkspacePrefs } from "./spaces";
-import { agentsInWorkspace, workspaceCounts, buildInbox, findRanges, keepUnchanged, matchAgent, parentsWithHelpers, sectionOf, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
+import { agentsInWorkspace, workspaceCounts, buildInbox, findRanges, keepUnchanged, matchAgent, parentsWithHelpers, sectionOf, spaceLine, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
 
 const agent = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal">): AgentSummary => ({
   program: "claude-code",
@@ -37,6 +37,10 @@ const shape = (items: InboxItem[]) =>
         return `+ ${i.parent} ${i.collapsed ? "folded" : "open"} ${i.hidden}/${i.total}`;
       case "hibernated":
         return `zz ${i.count}`;
+      case "spaceRow": {
+        const l = spaceLine(i);
+        return `= ${i.worktree ? "└ " : ""}${i.space.name}: ${[l.lead, l.text].filter(Boolean).join(" · ")}${i.unread ? ` (${i.unread} unread)` : ""}`;
+      }
       case "agent":
         return `${i.depth ? "  " : ""}${i.key}`;
     }
@@ -338,6 +342,91 @@ describe("worktree spaces", () => {
   });
 });
 
+describe("the spaces view", () => {
+  const spaces = (agents = fleet(), list: NonNullable<InboxOptions["list"]> = {}, more: InboxOptions = {}) => buildInbox(agents, { sidebar: sidebar(), ...more, list: { view: "spaces", ...list } });
+
+  it("has a row per open space of the workspace in the desktop's order, also one without agents, and no agent rows", () => {
+    const inbox = spaces();
+    expect(shape(inbox.items)).toEqual([
+      "= docs: 1 agent, idle",
+      "= shop: 1 needs you · 1 working",
+      "= infra: 1 agent, idle",
+      "= api: 1 agent, idle",
+      "= empty: No agents",
+      "= scratch: 1 done (1 unread)",
+      "= No space: 1 agent, idle",
+    ]);
+    expect(inbox.stickyIndices).toEqual([]);
+    const shop = inbox.items.find((i) => i.key === "r:shop");
+    // The row's dot is the agent that most needs the person; its time the newest activity.
+    expect(shop).toMatchObject({ count: 2, needs: 1, working: 1, done: 0, newest: 20, lead: { terminal: "shop2" }, look: { high: false, dim: false } });
+    expect(inbox.items.find((i) => i.key === "r:empty")).toMatchObject({ count: 0, newest: null, lead: null });
+    expect(inbox.items.find((i) => i.key === "r:api")).toMatchObject({ look: { dim: true, outlined: true } });
+  });
+
+  it("puts the most urgent space first with Match off, spaces without agents last", () => {
+    expect(shape(spaces(fleet(), { matchMac: false, workspace: "default" }).items)).toEqual([
+      "= shop: 1 needs you · 1 working",
+      "= scratch: 1 done (1 unread)",
+      "= docs: 1 agent, idle",
+      "= api: 1 agent, idle",
+      "= infra: 1 agent, idle",
+      "= empty: No agents",
+      "= No space: 1 agent, idle",
+    ]);
+  });
+
+  it("follows the workspace, the chips and the idle and low-priority toggles", () => {
+    expect(shape(spaces(fleet(), { workspace: "personal", matchMac: false }).items)).toEqual(["= scratch: 1 done (1 unread)", "= core: 1 agent, idle", "= No space: 1 agent, idle"]);
+    // A chip leaves the spaces with such an agent, counting only those.
+    expect(shape(spaces(fleet(), { show: { chips: true } }, { filter: "needs" }).items)).toEqual(["= shop: 1 needs you"]);
+    // Idle off: spaces where nothing goes on leave, with the ones without agents.
+    const busy = spaces(fleet(), { show: { idle: false } });
+    expect(shape(busy.items)).toEqual(["= shop: 1 needs you · 1 working", "= scratch: 1 done (1 unread)"]);
+    expect(busy.hiddenByOptions).toBe(4);
+    expect(shape(spaces(fleet(), { show: { lowPriority: false } }).items).some((l) => l.includes("infra") || l.includes("api"))).toBe(false);
+    expect(shape(spaces(fleet(), { show: { hibernated: true } }).items).at(-1)).toBe("zz 1");
+  });
+
+  it("counts a helper in the space it runs in", () => {
+    const list = [inSpace("docs", { terminal: "p", state: "working" }), inSpace("shop", { terminal: "h", parent: "p", state: "blocked" })];
+    expect(shape(spaces(list).items).slice(0, 2)).toEqual(["= docs: 1 working", "= shop: 1 needs you"]);
+  });
+
+  it("keeps worktrees under their checkout, also a checkout without agents", () => {
+    const tree = sidebar({ spaces: [sp("app", "default"), { ...sp("app-spike", "default"), worktreeOf: "app" }, sp("other", "default")] });
+    const inbox = buildInbox([inSpace("app-spike", { terminal: "a" })], { sidebar: tree, list: { view: "spaces" } });
+    expect(shape(inbox.items)).toEqual(["= app: No agents", "= └ app-spike: 1 agent, idle", "= other: No agents"]);
+  });
+
+  it("lists agents under their spaces while a search runs, whatever the grouping", () => {
+    const found = spaces(fleet(), { groupBy: "none" }, { query: "shop" });
+    expect(shape(found.items)).toEqual(["@ shop (2 agents)", "shop2", "shop1"]);
+  });
+
+  it("without the desktop's sidebar lists the spaces known by name", () => {
+    const inbox = buildInbox(fleet(), { list: { view: "spaces" } });
+    expect(shape(inbox.items)[0]).toBe("= shop: 1 needs you · 1 working");
+    expect(inbox.items.every((i) => i.type === "spaceRow")).toBe(true);
+  });
+});
+
+describe("spaceLine", () => {
+  const line = (count: number, p: Partial<{ needs: number; done: number; working: number; shells: number }> = {}) => spaceLine({ count, needs: 0, done: 0, working: 0, shells: 0, ...p });
+  it("leads with what needs the person and counts the rest", () => {
+    expect(line(6, { needs: 2, done: 1, working: 1 })).toEqual({ lead: "2 need you", text: "1 done · 1 working · 2 idle" });
+    expect(line(1, { needs: 1 })).toEqual({ lead: "1 needs you", text: null });
+    expect(line(3, { working: 1 })).toEqual({ lead: null, text: "1 working · 2 idle" });
+  });
+  it("says what is in a space where nothing goes on", () => {
+    expect(line(0)).toEqual({ lead: null, text: "No agents" });
+    expect(line(1)).toEqual({ lead: null, text: "1 agent, idle" });
+    expect(line(4)).toEqual({ lead: null, text: "4 agents, idle" });
+    expect(line(2, { shells: 2 })).toEqual({ lead: null, text: "2 terminals" });
+    expect(line(2, { shells: 1 })).toEqual({ lead: null, text: "2 agents, idle" });
+  });
+});
+
 describe("gitTail", () => {
   const g = (branch: string, ahead = 0, behind = 0, repo: string | null = null) => ({ branch, ahead, behind, repo });
   it("says what the desktop says after a space's name", () => {
@@ -491,6 +580,7 @@ describe("saved prefs", () => {
       matchMac: true,
       workspace: "default",
       base: null,
+      view: "agents",
       groupBy: "space",
       sort: "priority",
       density: "comfortable",
@@ -515,6 +605,8 @@ describe("saved prefs", () => {
     expect(p).toMatchObject({ filter: "all", collapsed: ["a"], groupBy: "state", sort: "priority", base: null, show: { idle: false, avatars: true, hibernated: false } });
     expect(readSavedPrefs(null)).toEqual(readSavedPrefs({}));
     expect(readSavedPrefs("garbage").groupBy).toBe("space");
+    expect(readSavedPrefs({ view: "spaces" }).view).toBe("spaces");
+    expect(readSavedPrefs({ view: "tiles" }).view).toBe("agents");
     expect(readSavedPrefs({ listWidth: 12, listHidden: "yes" })).toMatchObject({ listWidth: null, listHidden: false });
     expect(readSavedPrefs({ listWidth: 455, listHidden: true })).toMatchObject({ listWidth: 455, listHidden: true });
   });
