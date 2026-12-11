@@ -331,8 +331,9 @@ upload) in `src/lib/pictureIo.ts`:
   again without a tap. Every other refusal puts the message back at once: nothing was typed.
 - **Files**: the picker's and the scaled copies live in the app's cache and are deleted once no
   draft, pending bubble or kept message needs them (`pictureFiles.ts`), and a copy prepared for a
-  picture removed meanwhile as soon as its preparation ends. At start the two cache folders are
-  emptied, because drafts live in memory only.
+  picture removed meanwhile as soon as its preparation ends. At start, copies left in the two cache
+  folders are deleted once they are over an hour old (drafts live in memory only). Newer ones
+  stay: Android may have restarted the app to hand it a picture just picked or taken.
 - **Feed**: a user message shows its pictures above the bubble, 168 dp for one and 104 dp tiles
   for more (`MessagePictures.tsx`). Pictures pasted at the desktop show a quiet placeholder, as
   does one that fails to load. A tap opens the viewer.

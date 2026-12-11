@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { addPending, addPicture, chatKey, chatUi, prunePending, removePicture, restorePictures, setUnfinished, takePictures, updatePending, updatePicture } from "./chatStore";
-import { deleteUnusedPictures } from "./pictureFiles";
+import { deleteUnusedPictures, sweepable, SWEEP_MIN_AGE_MS } from "./pictureFiles";
 import type { DraftPicture } from "./pictures";
 
 const key = chatKey("mac", "t1");
@@ -71,5 +71,27 @@ describe("deleting picture copies nobody needs", () => {
     removePicture(key, "demo");
     vi.advanceTimersByTime(5000);
     expect(removed).toEqual([]);
+  });
+});
+
+describe("the start-up sweep", () => {
+  const now = Date.UTC(2026, 11, 11, 12);
+  const old = now - SWEEP_MIN_AGE_MS;
+  const none = () => false;
+
+  it("deletes a leftover copy an hour old or older that nothing needs", () => {
+    expect(sweepable({ uri: cache("old.jpg"), modified: old }, new Set(), none, now)).toBe(true);
+    expect(sweepable({ uri: cache("older.jpg"), modified: old - 86_400_000 }, new Set(), none, now)).toBe(true);
+  });
+
+  it("keeps a newer copy: the picker or camera may be handing it to an app Android just restarted", () => {
+    expect(sweepable({ uri: cache("fresh.jpg"), modified: now - 5_000 }, new Set(), none, now)).toBe(false);
+    expect(sweepable({ uri: cache("almost.jpg"), modified: old + 1 }, new Set(), none, now)).toBe(false);
+  });
+
+  it("keeps a copy of unknown age, one a chat needs and one held elsewhere, however old", () => {
+    expect(sweepable({ uri: cache("unknown.jpg"), modified: null }, new Set(), none, now)).toBe(false);
+    expect(sweepable({ uri: cache("draft.jpg"), modified: old }, new Set([cache("draft.jpg")]), none, now)).toBe(false);
+    expect(sweepable({ uri: cache("demo.jpg"), modified: old }, new Set(), (uri) => uri === cache("demo.jpg"), now)).toBe(false);
   });
 });

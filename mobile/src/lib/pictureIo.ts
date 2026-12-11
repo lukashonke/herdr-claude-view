@@ -6,7 +6,7 @@ import * as ImagePicker from "expo-image-picker";
 
 import type { UploadRequest } from "@/client/bridge";
 import { chatUi } from "@/features/chat/chatStore";
-import { deleteUnusedPictures, picturesInUse } from "@/features/chat/pictureFiles";
+import { deleteUnusedPictures, picturesInUse, sweepable } from "@/features/chat/pictureFiles";
 import { firstEncoding, fitLongEdge, mimeOf, needsJpeg, sendAsIs, JPEG_QUALITY, type Encoding, type PickedPicture } from "@/features/chat/pictures";
 import type { PictureWork } from "@/features/chat/uploads";
 
@@ -131,8 +131,9 @@ export const pictureWork: PictureWork = {
 
 /**
  * Mount once at the root: deletes copies nobody needs as they drop out of drafts and pending
- * sends, and at start every copy left from an earlier run (drafts live in memory only). A copy a
- * draft still holds (a development reload) is kept, and so is one `held` names: a file something
+ * sends, and at start the copies left from an earlier run (drafts live in memory only) that are
+ * over an hour old (see sweepable). A copy a draft still holds (a development reload) is kept,
+ * and so is one `held` names: a file something
  * else still shows (the demo's "uploaded" pictures). Returns the stop function.
  */
 export function startPictureCleanup(held: (uri: string) => boolean = () => false): () => void {
@@ -140,7 +141,8 @@ export function startPictureCleanup(held: (uri: string) => boolean = () => false
   for (const dir of pictureFolders()) {
     try {
       if (!dir.exists) continue;
-      for (const entry of dir.list()) if (entry instanceof File && !used.has(entry.uri) && !held(entry.uri)) deletePictureFile(entry.uri);
+      for (const entry of dir.list())
+        if (entry instanceof File && sweepable({ uri: entry.uri, modified: entry.modificationTime }, used, held)) deletePictureFile(entry.uri);
     } catch {
       // A folder we can't read is left for Android to trim.
     }
