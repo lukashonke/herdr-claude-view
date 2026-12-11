@@ -218,9 +218,16 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
             draft={draft ?? unsent?.text ?? ""}
             unsent={unsent?.reason}
             onEntered={() => setUnfinished(key, null)}
-            onCleared={() => {
+            onClearing={() => {
+              // Kept before the clear goes: the meta that shows the box empty can arrive before
+              // the clear's answer, and would end the unsent message without a copy.
               const u = getUnfinished(key);
-              if (u?.kind === "unsent") setUnfinished(key, clearedUnsent(u));
+              if (u?.kind !== "unsent") return undefined;
+              const kept = clearedUnsent(u);
+              setUnfinished(key, kept);
+              return () => {
+                if (getUnfinished(key) === kept) setUnfinished(key, u);
+              };
             }}
           />
         )}
@@ -336,19 +343,20 @@ const SUGGESTION_MS = 3500;
 
 /** Quotes the text in Claude's input box, says a send clears it first, and offers to clear it now. */
 /** `unsent`: the bridge's reason when the box holds a message it couldn't submit; the notice then
- *  offers Enter as well, and says Send waits. `onEntered`, `onCleared`: that key worked. */
+ *  offers Enter as well, and says Send waits. `onEntered`: Enter worked. `onClearing`: a clear
+ *  starts; it returns what undoes it if the clear fails. */
 function DraftNotice({
   terminal,
   draft,
   unsent,
   onEntered,
-  onCleared,
+  onClearing,
 }: {
   terminal: string;
   draft: string;
   unsent?: string;
   onEntered?: () => void;
-  onCleared?: () => void;
+  onClearing?: () => (() => void) | undefined;
 }) {
   const connection = useConnection();
   const [clearing, setClearing] = useState(false);
@@ -372,18 +380,20 @@ function DraftNotice({
     inflight.current = true;
     setClearing(true);
     setFailed(null);
+    const undo = onClearing?.();
     try {
       const r = await connection.clearDraft(terminal);
       if (r.ok) {
         haptic("success");
         setStayed(null);
         setCleared(draft);
-        onCleared?.();
       } else {
+        undo?.();
         setFailed(r.reason);
         haptic("warning");
       }
     } catch (e) {
+      undo?.();
       setFailed(e instanceof Error ? e.message : String(e));
       haptic("error");
     } finally {
