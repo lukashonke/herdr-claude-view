@@ -1,5 +1,6 @@
 // A picture full screen on black: pinch or double-tap to zoom, drag to look around, swipe down
 // (or the back button, or ✕) to close, swipe sideways or the side buttons for the next picture.
+// The controls sit on a dark dim so they show over a white picture too.
 // It is a screen of its own (src/app/picture.tsx) rather than a modal: Android draws a modal in a
 // window of its own, whose status bar icons can't be made light.
 import { Image } from "expo-image";
@@ -7,7 +8,7 @@ import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import { Pressable, View, useWindowDimensions } from "react-native";
-import { GestureDetector, useCompetingGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
+import { GestureDetector, useCompetingGestures, useExclusiveGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
@@ -35,6 +36,8 @@ export function openPictures(pictures: readonly (PictureSource | null)[], index:
 export function PictureViewer() {
   const { pictures, index } = useStore(viewerState);
   const [at, setAt] = useState(index);
+  // A tap on the picture hides the controls, the next shows them again.
+  const [chrome, setChrome] = useState(true);
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const count = pictures.length;
@@ -44,16 +47,22 @@ export function PictureViewer() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.viewer }}>
       <StatusBar style="light" />
-      {count > 0 && <ZoomablePicture key={at} source={pictures[at] ?? null} label={count > 1 ? `Picture ${at + 1} of ${count}` : "Picture"} onClose={close} onSwipe={go} />}
-      <View pointerEvents="box-none" style={{ position: "absolute", top: insets.top + 8, left: 8, right: 8, flexDirection: "row", alignItems: "center" }}>
-        <ViewerButton icon={Icons.X} label="Close" onPress={close} />
-        {count > 1 && (
-          <Text variant="label" weight="medium" style={{ color: colors["viewer-fg"], flex: 1, textAlign: "center", marginRight: 44 }}>
-            {at + 1} of {count}
-          </Text>
-        )}
-      </View>
-      {count > 1 && (
+      {count > 0 && (
+        <ZoomablePicture key={at} source={pictures[at] ?? null} label={count > 1 ? `Picture ${at + 1} of ${count}` : "Picture"} onClose={close} onSwipe={go} onTap={() => setChrome((c) => !c)} />
+      )}
+      {chrome && (
+        <View pointerEvents="box-none" style={{ position: "absolute", top: insets.top + 8, left: 8, right: 8, flexDirection: "row", alignItems: "center" }}>
+          <ViewerButton icon={Icons.X} label="Close" onPress={close} />
+          {count > 1 && (
+            <View style={{ flex: 1, alignItems: "center", marginRight: 44 }}>
+              <Text variant="label" weight="medium" style={{ color: colors["viewer-fg"], backgroundColor: colors.scrim, borderRadius: 12, overflow: "hidden", paddingHorizontal: 10, paddingVertical: 3 }}>
+                {at + 1} of {count}
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
+      {chrome && count > 1 && (
         <View pointerEvents="box-none" style={{ position: "absolute", top: "50%", left: 8, right: 8, marginTop: -22, flexDirection: "row", justifyContent: "space-between" }}>
           <ViewerButton icon={Icons.ChevronLeft} label="Previous picture" disabled={at === 0} onPress={() => go(-1)} />
           <ViewerButton icon={Icons.ChevronRight} label="Next picture" disabled={at === count - 1} onPress={() => go(1)} />
@@ -72,14 +81,14 @@ function ViewerButton({ icon, label, onPress, disabled }: { icon: IconComponent;
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors["viewer-control"], opacity: disabled ? 0.35 : 1 }}
+      style={{ width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.scrim, opacity: disabled ? 0.35 : 1 }}
     >
       <Icon icon={icon} size={20} tone="viewer-fg" />
     </Pressable>
   );
 }
 
-function ZoomablePicture({ source, label, onClose, onSwipe }: { source: PictureSource | null; label: string; onClose: () => void; onSwipe: (d: number) => void }) {
+function ZoomablePicture({ source, label, onClose, onSwipe, onTap }: { source: PictureSource | null; label: string; onClose: () => void; onSwipe: (d: number) => void; onTap: () => void }) {
   const { width, height } = useWindowDimensions();
   const [failed, setFailed] = useState(!source);
   // The picture's size as shown at zoom 1 (fitted into the screen), once it has loaded.
@@ -165,7 +174,8 @@ function ZoomablePicture({ source, label, onClose, onSwipe }: { source: PictureS
     },
   });
 
-  const gesture = useCompetingGestures(doubleTap, useSimultaneousGestures(pinch, pan));
+  const tap = useTapGesture({ numberOfTaps: 1, onActivate: () => scheduleOnRN(onTap) });
+  const gesture = useCompetingGestures(useExclusiveGestures(doubleTap, tap), useSimultaneousGestures(pinch, pan));
   const style = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }] }));
 
   if (failed)
