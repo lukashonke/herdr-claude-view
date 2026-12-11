@@ -10,7 +10,7 @@
 // button. When the dialog could not be read (`prompt: null`), the card offers the terminal screen
 // instead.
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, View, type ScrollViewInstance } from "react-native";
 
 import type { AnswerBody, Prompt, SessionMeta } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
@@ -86,6 +86,12 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
   const clamp = (s: string | null) => (isLong(s) && !expanded ? LONG_DETAIL_LINES : undefined);
 
   const actions = stepActions(p);
+  // The keyboard takes the room the card had: once it is up, the field (at the end of the card)
+  // is scrolled back into view.
+  const scroll = useRef<ScrollViewInstance>(null);
+  const showField = () => {
+    for (const ms of [120, 400]) setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), ms);
+  };
 
   const answer = async (body: AnswerBody) => {
     if (!connection || busy || stale || sending.current) return;
@@ -113,14 +119,14 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
   };
 
   return (
-    <View className="mx-3 my-2 overflow-hidden rounded-lg border border-blocked/35 bg-surface" style={maxHeight > 0 ? { maxHeight } : undefined}>
+    <View className="mx-3 my-2 shrink overflow-hidden rounded-lg border border-blocked/35 bg-surface" style={maxHeight > 0 ? { maxHeight } : undefined}>
       <View className="flex-row items-center gap-2 bg-blocked-soft px-3.5 py-2">
         <Icon icon={Icons.AlertTriangle} size={14} tone="blocked-text" />
         <Text variant="caption" weight="semibold" tone="blocked">
           {p.kind === "question" ? "Claude asks" : p.title === PLAN_TITLE ? "Plan ready" : "Needs your permission"}
         </Text>
       </View>
-      <ScrollView nestedScrollEnabled bounces={false} contentContainerClassName="gap-2.5 px-3.5 pb-3.5 pt-3">
+      <ScrollView ref={scroll} nestedScrollEnabled bounces={false} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-2.5 px-3.5 pb-3.5 pt-3">
         {!!p.steps && <Steps steps={p.steps} />}
         <Text weight="semibold">{p.title}</Text>
         {(!!code || !!note) && (
@@ -176,6 +182,7 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
                   returnKeyType="send"
                   submitBehavior="blurAndSubmit"
                   onSubmitEditing={submit}
+                  onFocus={showField}
                   className={cn(busy && !pressed && "opacity-50")}
                   trailing={
                     pressed ? (

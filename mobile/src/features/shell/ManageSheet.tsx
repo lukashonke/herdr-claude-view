@@ -11,6 +11,9 @@ import { haptic } from "@/lib/haptics";
 import { getConnection } from "@/state/connect";
 import { useAgents } from "@/state/hooks";
 import { Banner, Button, Icon, Icons, ListRow, Sheet, Text, TextField } from "@/ui";
+import { goHome } from "@/navigation";
+import { firstTerminalNow } from "./pane";
+import { usePanes } from "./paneStore";
 import { closeWarning, MANAGE_NAME_MAX, manageName } from "./manage";
 import { useManage, type ManageMode, type ManageTarget } from "./manageStore";
 
@@ -32,6 +35,15 @@ export function ManageSheet() {
   );
 }
 
+/** The panes that showed a closed terminal let go of it: the second pane closes, the first goes
+ *  back to the list. */
+function leaveClosed(terminals: string[]) {
+  const { second, setSecond } = usePanes.getState();
+  if (second && terminals.includes(second.terminal)) setSecond(null);
+  const first = firstTerminalNow();
+  if (first && terminals.includes(first)) goHome();
+}
+
 function Body({ target, onClose }: { target: ManageTarget; onClose: () => void }) {
   const { list, byTerminal } = useAgents();
   const [mode, setMode] = useState<ManageMode>(target.mode ?? "menu");
@@ -39,8 +51,9 @@ function Body({ target, onClose }: { target: ManageTarget; onClose: () => void }
   const inside = target.kind === "space" ? list.filter((a) => a.spaceId === target.space.key) : agent ? [agent] : [];
   const working = inside.filter((a) => a.state === "working").length;
   const what = target.kind === "space" ? "space" : "tab";
-  const title = target.kind === "space" ? target.space.name : (agent?.title ?? "This tab");
-  const current = target.kind === "space" ? target.space.name : (agent?.tab ?? "");
+  // As they were when the sheet opened: the tab's agent may leave the list while it is up.
+  const [title] = useState(target.kind === "space" ? target.space.name : (agent?.title ?? "This tab"));
+  const [current] = useState(target.kind === "space" ? target.space.name : (agent?.tab ?? ""));
   const [name, setName] = useState(current);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +68,7 @@ function Body({ target, onClose }: { target: ManageTarget; onClose: () => void }
       if (r.ok) {
         haptic("success");
         onClose();
+        if (body.op === "close") leaveClosed(inside.map((a) => a.terminal));
       } else {
         haptic("error");
         setError(r.reason);

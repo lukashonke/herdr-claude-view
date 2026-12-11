@@ -364,7 +364,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
       </View>
       {/* While Claude waits on a dialog the card takes the composer's place: nothing can be sent anyway. */}
       {blocked ? (
-        <View className="w-full self-center" style={{ maxWidth: BOTTOM_WIDTH + 24 }}>
+        <View className="w-full shrink self-center" style={{ maxWidth: BOTTOM_WIDTH + 24 }}>
           <BlockedCard terminal={terminal} meta={meta!} stale={!session.metaFresh} onShowScreen={showScreen} maxHeight={height * 0.62} />
         </View>
       ) : (

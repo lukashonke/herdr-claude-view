@@ -369,7 +369,9 @@ export class DemoConnection implements Connection {
         this.agents = this.agents.map((a) => (a.spaceId === space ? { ...a, space: body.name || "untitled" } : a));
       } else {
         this.sidebar = { ...this.sidebar, spaces: this.sidebar.spaces.filter((s) => s.id !== space).map((s) => (s.worktreeOf === space ? { ...s, worktreeOf: null } : s)) };
+        const gone = this.agents.filter((a) => a.spaceId === space).map((a) => a.terminal);
         this.agents = this.agents.filter((a) => a.spaceId !== space);
+        for (const t of gone) if (this.watched.has(t)) this.sink.unavailable(t, "This terminal was closed");
       }
       this.sink.sidebar(this.sidebar);
       this.emitAgents();
