@@ -201,7 +201,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
                 }}
                 editable={!closed && !offline}
                 multiline
-                placeholder={closed ? "Can't send right now" : offline ? "Connecting…" : pictures.length ? "Add a message" : working ? "Queue a message for Claude" : "Message Claude"}
+                placeholder={closed ? "Can't send right now" : offline ? "Connecting…" : pictures.length ? "Add a message" : working ? "Queue a message" : "Message Claude"}
                 placeholderTextColor={colors["fg-subtle"]}
                 selectionColor={colors.accent}
                 cursorColor={colors.accent}
