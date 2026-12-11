@@ -2,6 +2,7 @@
 // never while Claude shows a dialog or menu (typed text would pick options), never on top of the
 // person's unsent draft, and never when the state can't be read for sure.
 
+import { pasteText } from "./attachments.ts";
 import { hcOn, json, type HcResult } from "./hc.ts";
 import type { ActionResult, Gate } from "./protocol.ts";
 
@@ -87,6 +88,68 @@ export async function sendMessage(terminal: string, text: string, overDraft = fa
   if (r.code === 0) return g;
   if (r.code === 9) return no(WAITING);
   return no(json(r.err)?.error?.message ?? (r.code === 143 || r.code === null ? "Timed out typing into the terminal" : "Couldn't type into the terminal"));
+}
+
+// ---------------------------------------------------------------- pictures: the lost Enter
+//
+// Observed in Claude Code 2.1.345: it reads and shrinks a pasted picture as it arrives, and an
+// Enter that comes while it still works on a picture that is slow to shrink (a 4.4 MB noisy PNG,
+// not a smoother 5.1 MB one) is lost. The message then waits in the input box, whole, and one
+// more Enter sends it. So after a send with pictures the box is read until it empties, and while
+// it still holds this very message, unchanged between two reads, Enter is pressed again.
+
+export const NOT_SUBMITTED = "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send it";
+
+/** Whether the input box holds the message just pasted with pictures: a picture token, and the
+ *  text at its end (Claude Code shows a long paste as a "[Pasted text #1 +20 lines]" token). */
+export function holdsPaste(box: string, text: string): boolean {
+  if (!/\[Image #\d+\]/.test(box)) return false;
+  const flat = (s: string) => s.replace(/\s+/g, "");
+  return flat(box).endsWith(flat(text)) || /\[Pasted text #\d+[^\]]*\]$/.test(box.trim());
+}
+
+export interface SubmitIO {
+  /** The input box's text; null when there is none (a dialog, or the screen can't be read). */
+  box: () => Promise<string | null>;
+  enter: () => Promise<void>;
+  sleep: (ms: number) => Promise<void>;
+}
+
+/** `sent` once the box no longer holds the message (sent, or queued while Claude works);
+ *  `enters`: how many times Enter was pressed again. */
+export async function ensureSubmitted(io: SubmitIO, text: string, o = { polls: 16, every: 600, enters: 3 }): Promise<{ sent: boolean; enters: number }> {
+  let last: string | null = null;
+  let enters = 0;
+  for (let i = 0; i < o.polls; i++) {
+    await io.sleep(o.every);
+    const box = await io.box();
+    if (box === null || !holdsPaste(box, text)) return { sent: true, enters };
+    if (box === last) {
+      if (enters === o.enters) return { sent: false, enters };
+      await io.enter();
+      enters++;
+      last = null; // the next Enter only after two more matching reads
+    } else last = box;
+  }
+  return { sent: false, enters };
+}
+
+const submitIO = (terminal: string): SubmitIO => ({
+  box: async () => {
+    const screen = json((await hcOn("read", terminal)).out)?.text;
+    return typeof screen === "string" ? inputBoxRaw(screen) : null;
+  },
+  enter: async () => void (await hcOn("keys", terminal, ["enter"])),
+  sleep: (ms) => Bun.sleep(ms),
+});
+
+/** Pastes the pictures' paths and the text, and makes sure Claude Code took the message;
+ *  `enters`: how many times Enter had to be pressed again. */
+export async function sendPictures(terminal: string, paths: string[], text: string, overDraft = false, io = submitIO(terminal)): Promise<{ gate: Gate; enters: number }> {
+  const g = await sendMessage(terminal, pasteText(paths, text), overDraft);
+  if (!g.ok) return { gate: g, enters: 0 };
+  const { sent, enters } = await ensureSubmitted(io, text);
+  return { gate: sent ? g : no(NOT_SUBMITTED), enters };
 }
 
 // Programs other than Claude Code (codex, other agents, a shell): their screens aren't read, so

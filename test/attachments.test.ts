@@ -6,6 +6,7 @@ import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from "fs
 import { join } from "path";
 import { deflateSync } from "zlib";
 import { Attachments, MAX_ATTACHMENT, pasteText, pngComplete, probe, sipsDecode, sniff } from "../src/attachments.ts";
+import { ensureSubmitted, holdsPaste, NOT_SUBMITTED } from "../src/input.ts";
 import { Transcript } from "../src/parse.ts";
 import { agent, fakeHc, startMobile, tmp } from "./helpers.ts";
 
@@ -319,6 +320,30 @@ describe("over HTTP", () => {
     expect(hc.calls().filter((c) => c[0] === "send")[0]?.at(-1)).toBe(`\n${dir}/${a.id}.png`);
   });
 
+  test("send: an Enter Claude Code lost while it shrank the picture is pressed again", async () => {
+    const [, a] = await upload(T, PNG);
+    const box = (text: string) => JSON.stringify({ text: ["⏺ Done.", rule, `❯ ${text}`, rule, "  status"].join("\n") });
+    const empty = JSON.stringify({ text: ["⏺ Done.", rule, "❯ ", rule, "  status"].join("\n") });
+    // The paste lands whole, the Enter is lost; the next Enter sends it.
+    hc.script("send", `printf '%s' '${box("[Image #3]what is this?")}' > "$FIX/read.${T}.json"`);
+    hc.script("keys", `printf '%s' '${empty}' > "$FIX/read.${T}.json"`);
+    try {
+      hc.clear();
+      expect(await m.post(`/m/t/${T}/send`, { text: "what is this?", attachments: [a.id] })).toEqual([200, { ok: true, working: false }]);
+      expect(hc.calls().filter((c) => c[0] === "keys")).toEqual([["keys", "--json", "--", T, "enter"]]);
+      expect(m.log.at(-1)).toMatch(new RegExp(`write ${T} send \\(1 picture, Enter pressed again ×1\\): ok$`));
+      // It never empties: a few Enters, then the person is told where the message is.
+      hc.script("keys", null);
+      hc.clear();
+      expect(await m.post(`/m/t/${T}/send`, { text: "what is this?", attachments: [a.id] })).toEqual([409, { ok: false, reason: NOT_SUBMITTED }]);
+      expect(hc.calls().filter((c) => c[0] === "keys")).toHaveLength(3);
+    } finally {
+      hc.script("send", null);
+      hc.script("keys", null);
+      hc.set(`read.${T}`, JSON.parse(empty));
+    }
+  }, 15_000);
+
   test("send: refuses bad, unknown and too many ids, and non-Claude terminals", async () => {
     const [, a] = await upload(T, PNG);
     hc.clear();
@@ -329,6 +354,44 @@ describe("over HTTP", () => {
     expect(await m.post(`/m/t/${T}/send`, { text: "x", attachments: [a.id, "f".repeat(32)] })).toEqual([404, { ok: false, reason: expect.stringContaining("attach it again") }]);
     expect((await m.post(`/m/t/${SHELL}/send`, { text: "x", attachments: [a.id] }))[0]).toBe(409);
     expect(hc.calls().filter((c) => c[0] === "send")).toEqual([]);
+  });
+});
+
+describe("the lost Enter after a picture paste", () => {
+  test("the box holds the paste: a picture token and the text at its end, or a long paste's token", () => {
+    expect(holdsPaste("[Image #3]what is this?", "what is this?")).toBe(true);
+    expect(holdsPaste("[Image #3] [Image #4]", "")).toBe(true);
+    expect(holdsPaste("my draft[Image #3]look at\nthis one", "look at this\none")).toBe(true); // over a draft, wrapped differently
+    expect(holdsPaste("[Image #3][Pasted text #1 +20 lines]", "a\n".repeat(30))).toBe(true);
+    expect(holdsPaste("what is this?", "what is this?")).toBe(false); // no picture: not this paste
+    expect(holdsPaste("[Image #3]what is this? and more I typed", "what is this?")).toBe(false); // the person typed on
+    expect(holdsPaste("", "x")).toBe(false);
+  });
+
+  const io = (boxes: (string | null)[]) => {
+    const pressed: number[] = [];
+    let i = 0;
+    return {
+      pressed,
+      io: { box: async () => boxes[Math.min(i++, boxes.length - 1)]!, enter: async () => void pressed.push(i), sleep: async () => {} },
+    };
+  };
+  const o = { polls: 16, every: 0, enters: 3 };
+
+  test("sent at once: no Enter; stuck: Enter after two equal reads; never: false after 3 Enters", async () => {
+    let r = io([""]);
+    expect([await ensureSubmitted(r.io, "x", o), r.pressed]).toEqual([{ sent: true, enters: 0 }, []]);
+    r = io(["[Image #1]x", "[Image #1]x", ""]);
+    expect([await ensureSubmitted(r.io, "x", o), r.pressed]).toEqual([{ sent: true, enters: 1 }, [2]]);
+    r = io(["[Image #1]x"]);
+    expect([await ensureSubmitted(r.io, "x", o), r.pressed]).toEqual([{ sent: false, enters: 3 }, [2, 4, 6]]);
+  });
+
+  test("a box that changes, a dialog, or the person's own text: no Enter", async () => {
+    let r = io(["[Image #1]x", "[Image #1]x and more"]); // the person typed on in the terminal
+    expect([await ensureSubmitted(r.io, "x", o), r.pressed]).toEqual([{ sent: true, enters: 0 }, []]);
+    r = io(["[Image #1]x", null]); // a dialog replaced the box
+    expect([await ensureSubmitted(r.io, "x", o), r.pressed]).toEqual([{ sent: true, enters: 0 }, []]);
   });
 });
 

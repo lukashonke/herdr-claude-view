@@ -6,12 +6,12 @@
 import type { ServerWebSocket } from "bun";
 import { hostname } from "os";
 import { AppBuilds } from "./appbuild.ts";
-import { Attachments, MAX_ATTACHMENT, MAX_ATTACHMENTS_PER_SEND, pasteText } from "./attachments.ts";
+import { Attachments, MAX_ATTACHMENT, MAX_ATTACHMENTS_PER_SEND } from "./attachments.ts";
 import { readCapped, readJson } from "./body.ts";
 import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hcError, hcOn, isLocal, json } from "./hc.ts";
-import { clearDraft, MAX_MESSAGE, sendMessage, sendPlain } from "./input.ts";
+import { clearDraft, MAX_MESSAGE, sendMessage, sendPictures, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
 import type { ActionResult, Attachment, ClientFrame, Feature, Health, KeyName, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
@@ -210,8 +210,9 @@ export class Mobile {
           }
           // Claude Code splits the pasted line at spaces.
           if (paths.some((p) => /\s/.test(p))) return fail(500, "The bridge's state folder has a space in its path, so pictures can't be pasted");
-          const g = await sendMessage(t.address, pasteText(paths, text), body?.overDraft === true);
-          return [Response.json(g, { status: g.ok ? 200 : 409 }), `${ids.length} picture${ids.length > 1 ? "s" : ""}`];
+          const { gate: g, enters } = await sendPictures(t.address, paths, text, body?.overDraft === true);
+          const again = enters ? `, Enter pressed again ×${enters}` : "";
+          return [Response.json(g, { status: g.ok ? 200 : 409 }), `${ids.length} picture${ids.length > 1 ? "s" : ""}${again}`];
         }, true),
       },
       "/m/t/:id/attach": {
