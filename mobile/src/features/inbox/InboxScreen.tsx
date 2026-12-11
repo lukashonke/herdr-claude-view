@@ -6,7 +6,7 @@
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useGlobalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -29,7 +29,8 @@ import { DemoControls } from "./DemoControls";
 import { HibernatedSheet } from "./HibernatedSheet";
 import { ListOptionsSheet } from "./ListOptionsSheet";
 import { MachineSwitcher, useCanSwitchMachine } from "./MachineSwitcher";
-import { agentsInWorkspace, buildInbox, FILTER_LABEL, needsYou, parentsWithHelpers, placeLine, summaryLine, workspaceCounts, type InboxFilter, type InboxItem, type SectionId } from "./model";
+import { agentsInWorkspace, buildInbox, FILTER_LABEL, keepUnchanged, needsYou, parentsWithHelpers, placeLine, summaryLine, workspaceCounts, type InboxFilter, type InboxItem, type SectionId } from "./model";
+import type { Density } from "./options";
 import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
 import { markRead } from "./markRead";
 import { HibernatedRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
@@ -70,6 +71,87 @@ function NothingSelected() {
 
 // ------------------------------------------------------------------ the view
 
+type AgentItem = Extract<InboxItem, { type: "agent" }>;
+
+/**
+ * One agent's row with its swipe actions. Memoized: the list's renderItem runs for every row on
+ * each agents frame, and a row whose item and options are the same skips its swipe gesture and
+ * animated views (keepUnchanged keeps the item's object for it).
+ */
+const InboxAgentItem = memo(function InboxAgentItem({
+  item,
+  bySpace,
+  hasHelpers,
+  hidePlace,
+  selected,
+  now,
+  avatars,
+  preview,
+  density,
+  onPress,
+  onLongPress,
+  onMore,
+}: {
+  item: AgentItem;
+  bySpace: boolean;
+  hasHelpers: boolean;
+  hidePlace: boolean;
+  selected: boolean;
+  now: number;
+  avatars: boolean;
+  preview: boolean;
+  density: Density;
+  onPress: (a: AgentSummary) => void;
+  onLongPress: (a: AgentSummary) => void;
+  onMore: (terminal: string) => void;
+}) {
+  const a = item.agent;
+  const left = useMemo<SwipeAction | null>(
+    () => (a.unread ? { icon: Icons.CheckCheck, label: "Read", tone: "accent", onTrigger: () => markRead(a) } : null),
+    [a],
+  );
+  const right = useMemo<SwipeAction>(() => ({ icon: Icons.Ellipsis, label: "More", tone: "neutral", onTrigger: () => onMore(a.terminal) }), [a.terminal, onMore]);
+  return (
+    <SwipeRow left={left} right={right}>
+      {bySpace ? (
+        <SpaceAgentRow
+          agent={a}
+          look={item.look}
+          depth={item.depth}
+          hasHelpers={hasHelpers}
+          lastHelper={item.lastHelper}
+          match={item.match}
+          selected={selected}
+          now={now}
+          worktree={item.worktree}
+          avatars={avatars}
+          preview={preview}
+          density={density}
+          onPress={onPress}
+          onLongPress={onLongPress}
+        />
+      ) : (
+        <AgentRow
+          agent={a}
+          depth={item.depth}
+          hasHelpers={hasHelpers}
+          lastHelper={item.lastHelper}
+          hidePlace={hidePlace}
+          match={item.match}
+          selected={selected}
+          now={now}
+          space={avatars ? item.space : null}
+          look={item.look}
+          preview={preview}
+          density={density}
+          onPress={onPress}
+          onLongPress={onLongPress}
+        />
+      )}
+    </SwipeRow>
+  );
+});
+
 function InboxView() {
   const wide = useIsWide();
   const insets = useSafeAreaInsets();
@@ -97,10 +179,14 @@ function InboxView() {
   const [hibernatedOpen, setHibernatedOpen] = useState(false);
 
   const collapsed = useMemo(() => new Set(collapsedList), [collapsedList]);
-  const inbox = useMemo(
-    () => buildInbox(list, { filter, query: searchOpen ? query : "", collapsed, sidebar, list: options }),
-    [list, filter, query, searchOpen, collapsed, sidebar, options],
-  );
+  // Rows that did not change keep their objects, so an agents frame re-renders only the rows it changed.
+  const lastItems = useRef<readonly InboxItem[] | null>(null);
+  const inbox = useMemo(() => {
+    const built = buildInbox(list, { filter, query: searchOpen ? query : "", collapsed, sidebar, list: options });
+    const items = keepUnchanged(lastItems.current, built.items);
+    lastItems.current = items;
+    return { ...built, items };
+  }, [list, filter, query, searchOpen, collapsed, sidebar, options]);
   const counts = useMemo(() => workspaceCounts(list, sidebar), [list, sidebar]);
   const listExtra = useMemo(() => ({ inbox, selected, beside }), [inbox, selected, beside]);
   const bySpace = options.groupBy === "space";
@@ -179,47 +265,21 @@ function InboxView() {
       }
       const a = item.agent;
       const parent = item.depth === 1 && a.parent ? byTerminal[a.parent] : undefined;
-      const left: SwipeAction | null = a.unread ? { icon: Icons.CheckCheck, label: "Read", tone: "accent", onTrigger: () => markRead(a) } : null;
-      const right: SwipeAction = { icon: Icons.Ellipsis, label: "More", tone: "neutral", onTrigger: () => setSheetFor(a.terminal) };
-      const hasHelpers = inbox.items[index + 1]?.type === "helpers";
       return (
-        <SwipeRow left={left} right={right}>
-          {bySpace ? (
-            <SpaceAgentRow
-              agent={a}
-              look={item.look}
-              depth={item.depth}
-              hasHelpers={hasHelpers}
-              lastHelper={item.lastHelper}
-              match={item.match}
-              selected={selected === a.terminal || beside === a.terminal}
-              now={now}
-              worktree={item.worktree}
-              avatars={options.show.avatars}
-              preview={options.show.preview}
-              density={options.density}
-              onPress={onPress}
-              onLongPress={onLongPress}
-            />
-          ) : (
-            <AgentRow
-              agent={a}
-              depth={item.depth}
-              hasHelpers={hasHelpers}
-              lastHelper={item.lastHelper}
-              hidePlace={!!parent && placeLine(parent) === placeLine(a)}
-              match={item.match}
-              selected={selected === a.terminal || beside === a.terminal}
-              now={now}
-              space={options.show.avatars ? item.space : null}
-              look={item.look}
-              preview={options.show.preview}
-              density={options.density}
-              onPress={onPress}
-              onLongPress={onLongPress}
-            />
-          )}
-        </SwipeRow>
+        <InboxAgentItem
+          item={item}
+          bySpace={bySpace}
+          hasHelpers={inbox.items[index + 1]?.type === "helpers"}
+          hidePlace={!!parent && placeLine(parent) === placeLine(a)}
+          selected={selected === a.terminal || beside === a.terminal}
+          now={now}
+          avatars={options.show.avatars}
+          preview={options.show.preview}
+          density={options.density}
+          onPress={onPress}
+          onLongPress={onLongPress}
+          onMore={setSheetFor}
+        />
       );
     },
     [beside, byTerminal, bySpace, canStart, inbox.items, newTerminal, now, onLongPress, onPress, openSpace, options, selected, toggleCollapsed],
