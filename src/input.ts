@@ -88,19 +88,29 @@ export function gateOf(t: any, screen: unknown, overDraft = false): Gate | null 
 export async function sendMessage(terminal: string, text: string, overDraft = false): Promise<Gate> {
   const g = await gate(terminal, overDraft);
   if (!g.ok) return g;
-  return (await typeIn(terminal, text, overDraft)) ?? g;
+  const typed = await typeIn(terminal, text, overDraft);
+  return typed.ok ? g : typed;
 }
 
-/** Pastes and presses Enter; null when hc did, else the refusal. */
-async function typeIn(terminal: string, text: string, overDraft: boolean): Promise<Gate | null> {
+export const TIMED_OUT = "Timed out typing into the terminal; the message may be there already, so check Claude's input box before sending it again";
+
+/** Pastes and presses Enter: hc's answer (its turn count, and whether the program started), or
+ *  the refusal. A timeout may come after the paste, so it is `unconfirmed`, never "nothing typed". */
+async function typeIn(terminal: string, text: string, overDraft: boolean): Promise<{ ok: true; turn: number | null; started: boolean | null } | (Gate & { ok: false })> {
   // hc pastes the text as one bracketed paste, so newlines don't submit early, and refuses
   // (exit 9) if a dialog opened since the check. It also holds the text while the person is
   // typing in the terminal (up to 60 s), which an overDraft send can meet.
-  const r = await hcOn("send", terminal, [text], overDraft ? SEND_WAIT : 15_000);
-  if (r.code === 0) return null;
-  if (r.code === 9) return no(WAITING);
-  return no(json(r.err)?.error?.message ?? (r.code === 143 || r.code === null ? "Timed out typing into the terminal" : "Couldn't type into the terminal"));
+  const r = await hcOn("send", terminal, [text], overDraft ? sendTimeouts.overDraft : sendTimeouts.plain);
+  if (r.code === 0) {
+    const o = json(r.out);
+    return { ok: true, turn: typeof o?.turn === "number" ? o.turn : null, started: typeof o?.started === "boolean" ? o.started : null };
+  }
+  if (r.code === 9) return { ok: false, reason: WAITING };
+  if (timedOut(r)) return { ok: false, reason: TIMED_OUT, unconfirmed: true };
+  return { ok: false, reason: json(r.err)?.error?.message ?? "Couldn't type into the terminal" };
 }
+
+const timedOut = (r: HcResult) => r.code === 143 || r.code === null;
 
 // ---------------------------------------------------------------- pictures: the lost Enter
 //
@@ -140,53 +150,68 @@ const IMAGE = /\[Image #\d+\]/;
 export interface SubmitIO {
   /** The screen's text; null when it can't be read. */
   screen: () => Promise<string | null>;
-  /** herdr's status word for the program ("idle", "done", "working", "blocked"); null when unknown. */
-  status: () => Promise<string | null>;
+  /** herdr's word on the program: its status ("idle", "done", "working", "blocked") and how many
+   *  turns it has finished; null when unknown. */
+  herdr: () => Promise<{ state: string | null; turn: number | null } | null>;
   enter: () => Promise<void>;
   sleep: (ms: number) => Promise<void>;
 }
 
 export type Submitted = { result: "sent" | "stuck" | "unconfirmed"; enters: number };
 
+/** The paste, as ensureSubmitted needs it. `working`: Claude was working at the send (the message
+ *  is queued, so its turn comes later). `sent`: what hc send answered, its turn count and whether
+ *  the program went working within a few seconds. */
+export interface Pasted {
+  draft: string;
+  pictures: number;
+  text: string;
+  working: boolean;
+  sent: { turn: number | null; started: boolean | null };
+}
+
 /**
- * After the paste: "sent" once the box holds no picture token (the paste's tokens are gone, and a
- * grey suggestion or placeholder never has one), or a dialog replaced it when Claude was idle at
- * the send (it can only have come from this message). While the box holds exactly the paste and
- * herdr says idle or done, Enter is pressed (after two equal reads, then once more read right
- * before the press); "stuck" when it still does after `enters` presses or the time. Any other box
- * with a picture token is someone's change: "unconfirmed", at once, never another press.
+ * After the paste. While the box holds exactly the paste and herdr says idle or done, Enter is
+ * pressed (after two equal reads, then once more read right before the press); "stuck" when it
+ * still does after `enters` presses or the time. Another box with a picture token, the same in two
+ * reads in a row, is someone's change: "unconfirmed", never another press. A box without one (or a
+ * dialog instead of the box) is "sent" only with evidence when Claude was idle at the send: hc send
+ * saw it start, or herdr shows it working or past the turn of the send; else "unconfirmed" at the
+ * end (the owner may have deleted just the tokens, or the screen was redrawing). Claude working at
+ * the send: the box emptying is the evidence (it queued the message).
  */
-export async function ensureSubmitted(
-  io: SubmitIO,
-  paste: { draft: string; pictures: number; text: string; working: boolean },
-  o = { polls: 16, every: 600, enters: 3 },
-): Promise<Submitted> {
-  const look = async (): Promise<"paste" | "sent" | "changed" | "unknown"> => {
+export async function ensureSubmitted(io: SubmitIO, paste: Pasted, o = { polls: 16, every: 600, enters: 3 }): Promise<Submitted> {
+  const look = async (): Promise<{ is: "paste" | "gone" | "changed" | "unknown"; box?: string }> => {
     const screen = await io.screen();
-    if (screen === null) return "unknown";
+    if (screen === null) return { is: "unknown" };
     const box = inputBox(screen);
-    if (box === null) return paste.working ? "unknown" : "sent";
-    if (isPaste(box.draft, paste.draft, paste.pictures, paste.text)) return "paste";
-    return IMAGE.test(box.draft) ? "changed" : "sent";
+    if (box === null) return { is: paste.working ? "unknown" : "gone" };
+    if (isPaste(box.draft, paste.draft, paste.pictures, paste.text)) return { is: "paste" };
+    return { is: IMAGE.test(box.draft) ? "changed" : "gone", box: box.draft };
+  };
+  const started = async () => {
+    if (paste.sent.started) return true;
+    const h = await io.herdr();
+    return h?.state === "working" || (h?.turn != null && paste.sent.turn != null && h.turn > paste.sent.turn);
   };
   let seen = 0; // reads in a row that showed the paste
+  let changed: string | null = null; // the changed box of the previous read
   let enters = 0;
-  let stuck = false;
+  let stuck = false; // the last read showed the paste
   for (let i = 0; i < o.polls; i++) {
     await io.sleep(o.every);
     const now = await look();
-    if (now === "sent") return { result: "sent", enters };
-    if (now === "changed") return { result: "unconfirmed", enters };
-    if (now === "unknown") {
-      seen = 0;
-      continue;
-    }
-    stuck = true;
+    stuck = now.is === "paste";
+    if (now.is === "changed" && now.box === changed) return { result: "unconfirmed", enters };
+    changed = now.is === "changed" ? now.box! : null;
+    if (now.is !== "paste") seen = 0;
+    if (now.is === "gone" && (paste.working || (await started()))) return { result: "sent", enters };
+    if (now.is !== "paste") continue;
     if (++seen < 2) continue;
     if (enters === o.enters) return { result: "stuck", enters };
-    const status = await io.status();
-    if (status !== "idle" && status !== "done") continue; // working or blocked: never press
-    if ((await look()) !== "paste") continue; // decided on the next read
+    const state = (await io.herdr())?.state;
+    if (state !== "idle" && state !== "done") continue; // working or blocked: never press
+    if ((await look()).is !== "paste") continue; // decided on the next read
     await io.enter();
     enters++;
     seen = 0;
@@ -199,9 +224,10 @@ const submitIO = (terminal: string): SubmitIO => ({
     const text = json((await hcOn("read", terminal)).out)?.text;
     return typeof text === "string" ? text : null;
   },
-  status: async () => {
+  herdr: async () => {
     const t = json((await hcOn("get", terminal)).out);
-    return t?.state === "live" && t.status?.app === "claude-code" && typeof t.status.state === "string" ? t.status.state : null;
+    if (t?.state !== "live" || t.status?.app !== "claude-code") return null;
+    return { state: typeof t.status.state === "string" ? t.status.state : null, turn: typeof t.turn === "number" ? t.turn : null };
   },
   enter: async () => void (await hcOn("keys", terminal, ["enter"])),
   sleep: (ms) => Bun.sleep(ms),
@@ -223,8 +249,8 @@ async function sendPicturesNow(terminal: string, paths: string[], text: string, 
   const { gate: g, draft } = await gateAndDraft(terminal, overDraft);
   if (!g.ok) return { gate: g, enters: 0 };
   const typed = await typeIn(terminal, pasteText(paths, text), overDraft);
-  if (typed) return { gate: typed, enters: 0 };
-  const sent = await ensureSubmitted(io, { draft, pictures: paths.length, text: text.trim() ? text : "", working: g.working });
+  if (!typed.ok) return { gate: typed, enters: 0 };
+  const sent = await ensureSubmitted(io, { draft, pictures: paths.length, text: text.trim() ? text : "", working: g.working, sent: typed });
   const reasons: Record<Submitted["result"], Gate> = {
     sent: g,
     stuck: { ok: false, reason: NOT_SUBMITTED, unsent: true },
@@ -237,7 +263,9 @@ async function sendPicturesNow(terminal: string, paths: string[], text: string, 
 // only herdr's own guards apply. `hc send` without --force waits for the person's unsent draft
 // (or ~3 s of quiet) and refuses a program that reports itself blocked.
 
-const SEND_WAIT = 75_000; // hc holds a send up to 60 s while the person has a draft
+/** How long `hc send` may take. Over a draft (and for other programs) hc holds a send up to 60 s
+ *  while the person has a draft. Changed only by tests. */
+export const sendTimeouts = { plain: 15_000, overDraft: 75_000 };
 
 /** Before typing into a program other than Claude Code: only its liveness and herdr's status. */
 export function plainGate(t: { state?: string; status?: { state?: string } | null } | null): Gate {
@@ -253,14 +281,15 @@ export function plainSendResult(r: HcResult, before: Gate & { ok: true }): Gate 
   const kind = json(r.err)?.error?.kind ?? json(r.err)?.error?.data?.kind;
   if (r.code === 9 || kind === "blocked") return no("The program is waiting for an answer in the terminal");
   if (kind === "finished" || kind === "not_found") return no("This terminal has ended");
-  return no(json(r.err)?.error?.message ?? (r.code === 143 || r.code === null ? "Timed out typing into the terminal" : "Couldn't type into the terminal"));
+  if (timedOut(r)) return { ok: false, reason: TIMED_OUT.replace("Claude's input box", "the terminal"), unconfirmed: true };
+  return no(json(r.err)?.error?.message ?? "Couldn't type into the terminal");
 }
 
 /** Pastes the text and presses Enter in a terminal that doesn't run Claude Code. */
 export async function sendPlain(t: { address: string; state?: string; status?: { state?: string } | null }, text: string): Promise<Gate> {
   const g = plainGate(t);
   if (!g.ok) return g;
-  return plainSendResult(await hcOn("send", t.address, [text], SEND_WAIT), g);
+  return plainSendResult(await hcOn("send", t.address, [text], sendTimeouts.overDraft), g);
 }
 
 // ---------------------------------------------------------------- clearing the input box

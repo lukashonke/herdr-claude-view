@@ -284,7 +284,9 @@ describe("sending to programs other than Claude Code", () => {
     expect(plainSendResult(err("blocked"), ok)).toEqual({ ok: false, reason: "The program is waiting for an answer in the terminal" });
     expect(plainSendResult(err("not_found"), ok)).toEqual({ ok: false, reason: "This terminal has ended" });
     expect(plainSendResult(err("unavailable"), ok)).toEqual({ ok: false, reason: "hc: unavailable" });
-    expect(plainSendResult({ code: null, out: "", err: "" }, ok)).toEqual({ ok: false, reason: "Timed out typing into the terminal" });
+    // A timeout may come after the paste: unconfirmed, so the app doesn't send it again.
+    expect(plainSendResult({ code: null, out: "", err: "" }, ok)).toEqual({ ok: false, reason: expect.stringContaining("may be there already"), unconfirmed: true });
+    expect(plainSendResult({ code: 143, out: "", err: "" }, ok)).toMatchObject({ ok: false, unconfirmed: true });
   });
 });
 
