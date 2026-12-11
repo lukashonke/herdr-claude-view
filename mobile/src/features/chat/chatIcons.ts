@@ -13,6 +13,7 @@ import ListChecks from "lucide-react-native/icons/list-checks";
 import Search from "lucide-react-native/icons/search";
 import Send from "lucide-react-native/icons/send";
 import Terminal from "lucide-react-native/icons/terminal";
+import Undo2 from "lucide-react-native/icons/undo-2";
 import Wrench from "lucide-react-native/icons/wrench";
 import ZoomIn from "lucide-react-native/icons/zoom-in";
 import ZoomOut from "lucide-react-native/icons/zoom-out";
@@ -20,7 +21,7 @@ import ZoomOut from "lucide-react-native/icons/zoom-out";
 import type { IconComponent } from "@/ui";
 import type { ToolKind } from "./tools";
 
-export const ChatIcons = { ArrowLeft, ArrowRight, Bot, Brain, CornerDownLeft, ZoomIn, ZoomOut } as const;
+export const ChatIcons = { ArrowLeft, ArrowRight, Bot, Brain, CornerDownLeft, Undo2, ZoomIn, ZoomOut } as const;
 
 export const KIND_ICON: Record<ToolKind | "thinking", IconComponent> = {
   command: Terminal,

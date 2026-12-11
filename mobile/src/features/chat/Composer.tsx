@@ -8,10 +8,14 @@
 //                        left, which replaces a suggestion. Text the notice hasn't shown yet is
 //                        never cleared: that tap shows it instead (draft.ts).
 //   sending              spinner
+//   unsent               (the bridge pasted the message but couldn't submit it) the notice offers
+//                        Enter or Clear, and Send waits for that choice: a send would paste over it
+//   kept                 (the bridge couldn't confirm the send, or the owner cleared an unsent one)
+//                        a notice keeps the message and puts it back into the field on a tap
 // Pictures (photos or the camera, at most 4) sit above the field while they upload; Send waits
 // for all of them and says why, and a message may be pictures alone. Attaching follows the gate.
-// The draft, text and pictures, is kept per terminal while the app runs. A send shows as a "Sending"/"Queued" row
-// in the feed until the transcript has the message.
+// The draft (text and pictures) and an unsent or kept message are kept per terminal while the app
+// runs. A send shows as a "Sending"/"Queued" row in the feed until the transcript has the message.
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, TextInput, View } from "react-native";
 
@@ -26,13 +30,28 @@ import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
 import { Button, Icon, Icons, Text } from "@/ui";
 import { BOTTOM_WIDTH } from "./layout";
-import { addPending, getPictures, removePicture, restorePictures, setDraft, takePictures, updatePending, useDraft, usePictures } from "./chatStore";
+import {
+  addPending,
+  getPictures,
+  getUnfinished,
+  putBackUnfinished,
+  removePicture,
+  restorePictures,
+  setDraft,
+  setUnfinished,
+  takePictures,
+  updatePending,
+  useDraft,
+  usePictures,
+  useUnfinished,
+  type UnfinishedSend,
+} from "./chatStore";
 import { AttachButton, AttachSheet, PictureStrip, type PictureSourceKind } from "./ComposerPictures";
 import { attachAllowed, attachmentIds, hasMessage, MAX_PICTURES, pictureHold, roomFor } from "./pictures";
 import { attachPictures, retryPicture } from "./uploads";
 import { useChatKey } from "./useChatKey";
 import { countUserText } from "./feed";
-import { deliver, gateDraft, quoteDraft, sendFailure, sendOutcome, sendStep } from "./draft";
+import { clearedUnsent, deliver, gateDraft, quoteDraft, quoteMessage, sendFailure, sendStep, unfinishedAfter, unsentSettled } from "./draft";
 import { ChatIcons } from "./chatIcons";
 
 const MAX_LINES = 6;
@@ -55,19 +74,20 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A send that may have gone or may sit in the box (the bridge couldn't confirm it): said
-  // quietly, and the message is not put back.
-  const [unsure, setUnsure] = useState<string | null>(null);
   // Set by a send the bridge refused for text in the box that no meta had reported yet: the
   // notice shows it at once. Cleared by the next gate.
   const [refusedOver, setRefusedOver] = useState<string | null>(null);
   useEffect(() => setRefusedOver(null), [gate]);
-  // A picture send that sits unsent in Claude's input box (the bridge couldn't submit it): the
-  // notice offers Enter, never a second send. Gone once Claude takes a message again.
-  const [unsent, setUnsent] = useState<{ reason: string; text: string } | null>(null);
+  // A send the bridge couldn't finish (see UnfinishedSend), kept in the chat store so tab switches,
+  // pane swaps and leaving the chat keep it. An unsent one ends when the box no longer holds it.
+  const unfinished = useUnfinished(key);
+  const unsent = unfinished?.kind === "unsent" ? unfinished : null;
+  const kept = unfinished?.kind === "kept" ? unfinished : null;
   useEffect(() => {
-    if (gate?.ok) setUnsent(null);
-  }, [gate]);
+    const u = getUnfinished(key);
+    const s = getSession(terminal);
+    if (u?.kind === "unsent" && unsentSettled(u, s.meta?.input ?? null, s.metaFresh)) setUnfinished(key, null);
+  }, [key, terminal, gate, fresh, unfinished]);
   // A tap must not start a second send before React re-renders with `sending`.
   const inflight = useRef(false);
 
@@ -79,7 +99,7 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
   // field as it was, and Send waits for the fresh one.
   const offline = !connection || !online;
   const hold = pictureHold(pictures);
-  const canSend = hasMessage(text, pictures) && !closed && !offline && !!gate && fresh && !sending;
+  const canSend = hasMessage(text, pictures) && !closed && !offline && !!gate && fresh && !sending && !unsent;
   // A bridge from before 0.4.0 can't take pictures: no button at all, not a disabled one.
   const picturesOn = useFeature("pictures");
   const canAttach = attachAllowed({ feature: picturesOn, closed: !!closed, offline, pictures });
@@ -106,7 +126,6 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
     setDraft(key, "");
     setSending(true);
     setError(null);
-    setUnsure(null);
     const putBack = (picturesGone = false) => {
       updatePending(key, id, null);
       setDraft(key, body);
@@ -115,20 +134,16 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
     };
     try {
       const g = await deliver(connection, terminal, body, step === "send-over-draft", attachmentIds(sent));
-      const outcome = sendOutcome(g);
+      // Unsent (it waits in the box: Enter sends it) or unconfirmed (it may have gone): kept
+      // aside, never put back on its own, since a second send would paste it again.
+      const left = unfinishedAfter(g, { text: body, pictures: sent }, getSession(terminal).meta?.input ?? null);
       if (g.ok) {
+        setUnfinished(key, null);
         updatePending(key, id, { state: g.working ? "queued" : "sent" });
         haptic("success");
-      } else if (outcome === "unsent") {
-        // The message and its pictures wait in the box: Enter sends them, a second send would
-        // paste them again.
+      } else if (left) {
+        setUnfinished(key, left); // before the bubble goes, so its pictures' files stay
         updatePending(key, id, null);
-        setUnsent({ reason: g.reason, text: body });
-        haptic("warning");
-      } else if (outcome === "unconfirmed") {
-        // It may be in the box with someone's edits, or sent: nothing to resend or press.
-        updatePending(key, id, null);
-        setUnsure(g.reason);
         haptic("warning");
       } else {
         putBack();
@@ -190,14 +205,26 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
     ]);
   };
 
-  const note = error ?? unsure ?? closed ?? hold;
+  const note = error ?? closed ?? hold;
   const picturesFailed = pictures.some((p) => p.state.kind === "failed");
   const lineHeight = type.body.line;
 
   return (
     <View className="border-t border-border bg-screen px-3 pb-2 pt-2">
       <View className="w-full gap-2 self-center" style={{ maxWidth: BOTTOM_WIDTH }}>
-        {(!!draft || !!unsent) && !closed && <DraftNotice terminal={terminal} draft={draft ?? unsent?.text ?? ""} unsent={unsent?.reason} onSettled={() => setUnsent(null)} />}
+        {(!!draft || !!unsent) && !closed && (
+          <DraftNotice
+            terminal={terminal}
+            draft={draft ?? unsent?.text ?? ""}
+            unsent={unsent?.reason}
+            onEntered={() => setUnfinished(key, null)}
+            onCleared={() => {
+              const u = getUnfinished(key);
+              if (u?.kind === "unsent") setUnfinished(key, clearedUnsent(u));
+            }}
+          />
+        )}
+        {!!kept && <KeptNotice kept={kept} onPutBack={() => putBackUnfinished(key)} onDismiss={() => setUnfinished(key, null)} />}
         {!!note && (
           <View className="min-h-8 flex-row items-center gap-2 px-1">
             {note === hold && !picturesFailed ? (
@@ -208,11 +235,8 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
             <Text variant="label" tone={error ? "error" : "muted"} className="flex-1" numberOfLines={3}>
               {note}
             </Text>
-            {!!(error || unsure) && (
-              <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10} onPress={() => {
-                  setError(null);
-                  setUnsure(null);
-                }} className="size-8 items-center justify-center">
+            {!!error && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10} onPress={() => setError(null)} className="size-8 items-center justify-center">
                 <Icon icon={Icons.X} size={14} tone="fg-subtle" />
               </Pressable>
             )}
@@ -234,7 +258,6 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
                 onChangeText={(t) => {
                   setDraft(key, t);
                   if (error) setError(null);
-                  if (unsure) setUnsure(null);
                 }}
                 editable={!closed && !offline}
                 multiline
@@ -312,9 +335,21 @@ function SendButton({ working, sending, enabled, onPress }: { working: boolean; 
 const SUGGESTION_MS = 3500;
 
 /** Quotes the text in Claude's input box, says a send clears it first, and offers to clear it now. */
-/** `unsent`: the bridge's reason when the box holds a picture message it couldn't submit; the
- *  notice then offers Enter as well. `onSettled`: Enter or Clear worked. */
-function DraftNotice({ terminal, draft, unsent, onSettled }: { terminal: string; draft: string; unsent?: string; onSettled?: () => void }) {
+/** `unsent`: the bridge's reason when the box holds a message it couldn't submit; the notice then
+ *  offers Enter as well, and says Send waits. `onEntered`, `onCleared`: that key worked. */
+function DraftNotice({
+  terminal,
+  draft,
+  unsent,
+  onEntered,
+  onCleared,
+}: {
+  terminal: string;
+  draft: string;
+  unsent?: string;
+  onEntered?: () => void;
+  onCleared?: () => void;
+}) {
   const connection = useConnection();
   const [clearing, setClearing] = useState(false);
   const [entering, setEntering] = useState(false);
@@ -343,7 +378,7 @@ function DraftNotice({ terminal, draft, unsent, onSettled }: { terminal: string;
         haptic("success");
         setStayed(null);
         setCleared(draft);
-        onSettled?.();
+        onCleared?.();
       } else {
         setFailed(r.reason);
         haptic("warning");
@@ -366,7 +401,7 @@ function DraftNotice({ terminal, draft, unsent, onSettled }: { terminal: string;
       const r = await connection.keys(terminal, ["enter"]);
       if (r.ok) {
         haptic("success");
-        onSettled?.();
+        onEntered?.();
       } else {
         setFailed(r.reason);
         haptic("warning");
@@ -387,7 +422,7 @@ function DraftNotice({ terminal, draft, unsent, onSettled }: { terminal: string;
           <Icon icon={Icons.Info} size={14} tone="fg-muted" />
         </View>
         <Text variant="label" tone="muted" className="flex-1">
-          {unsent ?? (suggestion ? "That's Claude's grey suggestion: it stays in the box, and sending replaces it." : "Claude's input box has this text. Sending clears it first.")}
+          {unsent ? `${unsent.replace(/\.$/, "")}. A new message can go once it's sent or cleared.` : (suggestion ? "That's Claude's grey suggestion: it stays in the box, and sending replaces it." : "Claude's input box has this text. Sending clears it first.")}
         </Text>
       </View>
       <View className="rounded-sm bg-surface-2 px-2.5 py-1.5">
@@ -413,6 +448,56 @@ function DraftNotice({ terminal, draft, unsent, onSettled }: { terminal: string;
       ) : (
         !suggestion && <Button label="Clear it" size="sm" variant="secondary" icon={Icons.X} loading={clearing} disabled={!connection} onPress={clear} />
       )}
+    </View>
+  );
+}
+
+/** A send the bridge couldn't confirm, or an unsent one the owner cleared: the message is kept, and
+ *  goes back into the field only on "Put back" (the owner checks the terminal first). */
+function KeptNotice({ kept, onPutBack, onDismiss }: { kept: UnfinishedSend; onPutBack: () => { ok: true } | { ok: false; reason: string }; onDismiss: () => void }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const quote = quoteMessage(kept.text, kept.pictures.length);
+  const putBack = () => {
+    const r = onPutBack();
+    if (r.ok) haptic("success");
+    else {
+      setFailed(r.reason);
+      haptic("warning");
+    }
+  };
+  return (
+    <View className="gap-2 rounded-lg border border-border bg-surface py-2.5 pl-3 pr-1.5" accessibilityLiveRegion="polite">
+      <View className="flex-row items-start gap-2">
+        <View className="pt-0.5">
+          <Icon icon={Icons.Info} size={14} tone="fg-muted" />
+        </View>
+        <Text variant="label" tone="muted" className="flex-1">
+          {kept.reason}
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10} onPress={onDismiss} className="-my-1.5 size-8 items-center justify-center">
+          <Icon icon={Icons.X} size={14} tone="fg-subtle" />
+        </Pressable>
+      </View>
+      {!!quote && (
+        <View className="mr-1.5 rounded-sm bg-surface-2 px-2.5 py-1.5">
+          <Text variant="label" mono numberOfLines={2} accessibilityLabel={`The message: ${quote}`}>
+            {quote}
+          </Text>
+        </View>
+      )}
+      {!!failed && (
+        <View className="flex-row items-start gap-2 pr-1.5">
+          <View className="pt-0.5">
+            <Icon icon={Icons.AlertCircle} size={14} tone="error-text" />
+          </View>
+          <Text variant="label" tone="error" className="flex-1">
+            {failed}
+          </Text>
+        </View>
+      )}
+      <View className="flex-row">
+        <Button label="Put back" size="sm" variant="secondary" icon={ChatIcons.Undo2} onPress={putBack} />
+      </View>
     </View>
   );
 }
