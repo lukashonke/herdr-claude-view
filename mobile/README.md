@@ -155,7 +155,7 @@ npm run gen:theme   # after editing src/theme/tokens.ts (a test fails if you for
 
 ```
 app.json, plugins/        Expo config; config plugins (NDK pin, Gradle heap, foldables)
-assets/                   icon, splash, brand SVG sources, fonts (Geist, Geist Mono)
+assets/                   icon, splash, brand SVG sources (scripts/render-brand.sh makes the PNGs), fonts (Geist, Geist Mono)
 global.css                Uniwind entry and font utilities
 src/app/                  routes (expo-router), thin: each file renders a feature screen
   _layout.tsx             providers, theme, splash, root Stack
