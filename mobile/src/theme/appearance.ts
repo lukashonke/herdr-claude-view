@@ -9,6 +9,8 @@ import { Uniwind, useUniwind } from "uniwind";
 import { useSettings } from "@/state/settings";
 import { palettes, textSizeScale, textVariables, typeScale, type Appearance, type Palette, type TextRole } from "./tokens";
 
+const STATUS_BAR_RESETS_MS = [400, 1000, 2500];
+
 /** Mount once at the root. */
 export function useApplyAppearance() {
   const theme = useSettings((s) => s.theme);
@@ -19,18 +21,19 @@ export function useApplyAppearance() {
   // Uniwind switches React Native's color scheme, and Android then applies the window's theme
   // again, which puts the status bar icons back to that theme's default after <StatusBar> set
   // them (and <StatusBar> doesn't send an unchanged style twice). Set them again once it landed,
-  // and once more a moment later: Android sometimes re-applies the window theme after the event.
+  // and again over the next seconds: Android sometimes re-applies the window theme well after the
+  // event (seen past 400 ms on the emulator).
   useEffect(() => {
-    let later: ReturnType<typeof setTimeout> | undefined;
+    let timers: ReturnType<typeof setTimeout>[] = [];
     const sub = RNAppearance.addChangeListener(({ colorScheme }) => {
       const style = colorScheme === "dark" ? "light" : "dark";
       StatusBar.setStyle(style);
-      clearTimeout(later);
-      later = setTimeout(() => StatusBar.setStyle(style), 400);
+      for (const t of timers) clearTimeout(t);
+      timers = STATUS_BAR_RESETS_MS.map((ms) => setTimeout(() => StatusBar.setStyle(style), ms));
     });
     return () => {
       sub.remove();
-      clearTimeout(later);
+      for (const t of timers) clearTimeout(t);
     };
   }, []);
   useEffect(() => {
