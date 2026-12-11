@@ -18,10 +18,20 @@ export function useApplyAppearance() {
   }, [theme]);
   // Uniwind switches React Native's color scheme, and Android then applies the window's theme
   // again, which puts the status bar icons back to that theme's default after <StatusBar> set
-  // them (and <StatusBar> doesn't send an unchanged style twice). Set them again once it landed.
+  // them (and <StatusBar> doesn't send an unchanged style twice). Set them again once it landed,
+  // and once more a moment later: Android sometimes re-applies the window theme after the event.
   useEffect(() => {
-    const sub = RNAppearance.addChangeListener(({ colorScheme }) => StatusBar.setStyle(colorScheme === "dark" ? "light" : "dark"));
-    return () => sub.remove();
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const sub = RNAppearance.addChangeListener(({ colorScheme }) => {
+      const style = colorScheme === "dark" ? "light" : "dark";
+      StatusBar.setStyle(style);
+      clearTimeout(later);
+      later = setTimeout(() => StatusBar.setStyle(style), 400);
+    });
+    return () => {
+      sub.remove();
+      clearTimeout(later);
+    };
   }, []);
   useEffect(() => {
     const vars = textVariables(textSize);
