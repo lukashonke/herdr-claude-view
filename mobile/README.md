@@ -282,7 +282,7 @@ hidden), `{light,dark}-chat-{folded,unfolded}.png` (a chat with its space's tabs
 
 ## New terminal
 
-When the bridge lists the `terminals` feature (`useFeature`), a **+** pinned at the right end of an agent's tabs
+When the bridge lists the `terminals` feature (`useFeature`), a **+** at the end of an agent's tabs
 and a long press on a space's header in the list (TalkBack: *New terminal*) open a sheet
 (`src/features/shell/NewTerminalSheet.tsx`, steps in `newTerminal.ts`): the space, an optional
 *Run* line typed into the shell once it is ready (the last one comes back), and Start. Start posts
