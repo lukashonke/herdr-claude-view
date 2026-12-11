@@ -296,7 +296,7 @@ describe("DemoConnection", () => {
     expect(getSession("t7").blocks.at(-1)).toMatchObject({ kind: "user", text: "", images: 2, attachments: ids });
   });
 
-  it("leaves every second picture send in the input box, and Enter sends it", async () => {
+  it("leaves every second picture send in the input box (Enter sends it) and leaves every fourth unconfirmed", async () => {
     demo.start();
     demo.watch("t7");
     await vi.advanceTimersByTimeAsync(600);
@@ -319,6 +319,17 @@ describe("DemoConnection", () => {
     await vi.advanceTimersByTimeAsync(5);
     expect(await enter).toEqual({ ok: true });
     expect(getSession("t7").blocks.slice(before)[0]).toMatchObject({ kind: "user", text: "two", attachments: [ids[1]] });
+    await vi.advanceTimersByTimeAsync(3000);
+
+    // The third goes; the fourth goes too, but unconfirmed.
+    const third = demo.send("t7", "three", { attachments: [ids[0]!] });
+    await vi.advanceTimersByTimeAsync(5);
+    expect((await third).ok).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    const fourth = demo.send("t7", "four", { attachments: [ids[0]!] });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await fourth).toMatchObject({ ok: false, unconfirmed: true });
+    expect(getSession("t7").blocks.filter((b) => b.kind === "user").at(-1)).toMatchObject({ text: "four" });
   });
 
   it("ends an upload with a reason when the connection stops under it", async () => {

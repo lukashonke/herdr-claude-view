@@ -33,6 +33,8 @@ export const CHAT_DRAFTS: Readonly<Record<string, DemoDraft>> = {
 export const DRAFT_REASON = "There's text in Claude's input box in the terminal (a draft, or Claude's grey suggestion)";
 /** The bridge's answer when a picture message was pasted but Claude Code lost the Enter. */
 export const UNSENT_REASON = "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send it";
+/** The bridge's answer when it couldn't tell whether a pasted message went. */
+export const UNCONFIRMED_REASON = "Couldn't confirm the message was sent: Claude's input box changed in the terminal; check it there";
 
 export function chatDemoAgents(now: number): AgentSummary[] {
   const base = { program: "claude-code", chat: true, kind: null, msg: null, parent: null, unread: false, pinned: false } as const;

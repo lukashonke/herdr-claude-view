@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Gate } from "@/client/protocol";
-import { deliver, gateDraft, quoteDraft, sendStep, unsentInBox } from "./draft";
+import { RequestError } from "@/client/connection";
+import { deliver, gateDraft, quoteDraft, sendFailure, sendOutcome, sendStep } from "./draft";
 
 describe("sendStep", () => {
   it("sends plainly when the input box is empty", () => {
@@ -73,11 +74,23 @@ describe("gateDraft / quoteDraft", () => {
   });
 });
 
-describe("unsentInBox", () => {
-  it("is only the bridge's unsent answer", () => {
-    expect(unsentInBox({ ok: false, reason: "in the box", unsent: true } as Gate)).toBe(true);
-    expect(unsentInBox({ ok: false, reason: "Claude is asking for permission" })).toBe(false);
-    expect(unsentInBox({ ok: false, reason: "typed text", draft: "half a sentence" })).toBe(false);
-    expect(unsentInBox({ ok: true, working: false })).toBe(false);
+describe("sendOutcome", () => {
+  it("puts the message back only when nothing was typed", () => {
+    expect(sendOutcome({ ok: true, working: false })).toBe("sent");
+    expect(sendOutcome({ ok: false, reason: "in the box", unsent: true })).toBe("unsent");
+    expect(sendOutcome({ ok: false, reason: "the box changed", unconfirmed: true })).toBe("unconfirmed");
+    expect(sendOutcome({ ok: false, reason: "Timed out typing into the terminal", unconfirmed: true })).toBe("unconfirmed");
+    expect(sendOutcome({ ok: false, reason: "Claude is asking for permission" })).toBe("refused");
+    expect(sendOutcome({ ok: false, reason: "typed text", draft: "half a sentence" })).toBe("refused");
+  });
+});
+
+describe("sendFailure", () => {
+  it("tells pictures the bridge lost from a terminal that ended", () => {
+    expect(sendFailure(new RequestError("A picture is no longer on the computer; attach it again", 404), true)).toEqual({ reason: "A picture is no longer on the computer; attach it again", picturesGone: true });
+    expect(sendFailure(new RequestError("not a live agent terminal on this machine", 404), true)).toEqual({ reason: "This terminal has ended, so the message wasn't sent", picturesGone: false });
+    expect(sendFailure(new RequestError("not a live agent terminal on this machine", 404), false).picturesGone).toBe(false);
+    expect(sendFailure(new RequestError("The bridge is restarting", 503), true)).toEqual({ reason: "The bridge is restarting", picturesGone: false });
+    expect(sendFailure(new Error("Network request failed"), true)).toEqual({ reason: "Network request failed", picturesGone: false });
   });
 });

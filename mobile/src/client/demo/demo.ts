@@ -5,7 +5,7 @@
 import { RequestError, type AttachResult, type Connection, type ConnectionSink, type PictureFile, type PictureSource } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta, Sidebar } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
-import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON, type DemoDraft, UNSENT_REASON } from "./chatDemo";
+import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON, type DemoDraft, UNCONFIRMED_REASON, UNSENT_REASON } from "./chatDemo";
 import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, demoSidebar } from "./data";
 import { ledgerTurn } from "./liveLedger";
 import { DEMO_MAX_BYTES } from "./pictures";
@@ -221,13 +221,19 @@ export class DemoConnection implements Connection {
     // As on the bridge: a send replaces a suggestion, and is appended to typed text.
     this.drafts.delete(terminal);
     const body = opts?.overDraft && draft && !draft.suggestion ? draft.text + text : text;
-    // Every second picture send loses its Enter, as Claude Code can while it shrinks a big
-    // picture: the message waits in the input box, and Enter (keys) sends it.
-    if (attachments.length && ++this.pictureSends % 2 === 0) {
+    // The bridge's two "don't send again" answers. Every fourth picture send went, but the bridge
+    // couldn't confirm it (the box changed at the desktop). Every other second one lost its Enter,
+    // as Claude Code can while it shrinks a big picture: it waits in the box, and Enter sends it.
+    const nth = attachments.length ? ++this.pictureSends : 0;
+    if (nth && nth % 4 === 0) {
+      this.deliverTurn(terminal, body, text, attachments);
+      return { ok: false, reason: UNCONFIRMED_REASON, unconfirmed: true };
+    }
+    if (nth && nth % 2 === 0) {
       const tokens = attachments.map((_, i) => `[Image #${i + 1}]`).join(" ");
       this.drafts.set(terminal, { text: `${tokens} ${body}`.trim(), suggestion: false, unsent: { text: body, attachments } });
       if (this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
-      return { ok: false, reason: UNSENT_REASON, unsent: true } as Gate;
+      return { ok: false, reason: UNSENT_REASON, unsent: true };
     }
     this.deliverTurn(terminal, body, text, attachments);
     return { ok: true, working: gate.working };
