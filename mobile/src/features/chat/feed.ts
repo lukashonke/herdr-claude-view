@@ -6,9 +6,9 @@
 //                        subagent, run-fold ("Worked for 5m 18s · 12 steps"), notice, command,
 //                        and the person's not-yet-transcribed sends at the end.
 //
-// A finished turn folds its work behind one run-fold row and keeps its final reply open. The
-// live turn (the last one while the agent works or waits) shows its work, and its last group
-// is marked live so the row can shimmer. Which folds, groups and calls are open is UI state,
+// A finished turn folds its calls and thoughts behind one run-fold row; everything Claude wrote
+// stays in view, also what it said between the calls. The live turn (the last one while the
+// agent works or waits) shows its work, and its last group is marked live so the row can shimmer. Which folds, groups and calls are open is UI state,
 // passed in as a set of row ids.
 import type { Block } from "@/client/protocol";
 import type { ToolResult } from "@/state/session";
@@ -126,38 +126,48 @@ export function feed(input: FeedInput): FeedEntry[] {
     const last = ti === all.length - 1;
     if (turn.head) out.push(turn.head.kind === "user" ? { type: "user", id: turn.head.id, block: turn.head } : { type: "command", id: turn.head.id, block: turn.head });
 
-    const durationNotice = turn.body.find((b): b is NoticeBlock => b.kind === "notice" && b.tone === "duration");
-    const body = turn.body.filter((b) => !(b.kind === "notice" && b.tone === "duration"));
-    const live = last && input.active && !durationNotice;
-
-    // The final reply: trailing text (and notices) after the last piece of work.
-    let replyStart = body.length;
-    while (replyStart > 0 && (body[replyStart - 1]!.kind === "text" || body[replyStart - 1]!.kind === "notice")) replyStart--;
-    const work = body.slice(0, replyStart);
-    const tools = work.filter((b): b is ToolBlock => b.kind === "tool");
-
-    if (!live && tools.length > 0) {
-      const id = `fold:${turn.id}`;
+    const parts = stretches(turn.body);
+    parts.forEach((part, pi) => {
+      const live = last && input.active && pi === parts.length - 1 && !part.duration;
+      const tools = part.blocks.filter((b): b is ToolBlock => b.kind === "tool");
+      if (live || tools.length === 0) return pushWork(out, part.blocks, input, live);
+      // The first stretch keeps the turn's id, so an open fold stays open as the turn grows.
+      const id = `fold:${pi === 0 ? turn.id : part.blocks[0]!.id}`;
       const isOpen = open.has(id);
       out.push({
         type: "fold",
         id,
-        label: durationNotice ? durationNotice.text : workedFor(turn),
+        label: part.duration ? part.duration.text : workedFor(pi === 0 ? [turn.head, ...part.blocks] : part.blocks),
         steps: tools.length,
         failed: tools.filter((t) => results[t.id]?.isError).length,
         open: isOpen,
       });
-      if (isOpen) pushWork(out, work, input, false);
-      pushPlain(out, body.slice(replyStart));
-    } else {
-      pushWork(out, body, input, live);
-    }
+      if (isOpen) pushWork(out, part.blocks, input, false);
+      else pushPlain(out, part.blocks);
+    });
   });
 
   for (const p of unmatchedSends(input.pending ?? [], input.blocks)) out.push({ type: "pending", id: `pending:${p.id}`, send: p });
   return out;
 }
 
+/** A turn's body cut after each duration notice. Claude Code writes one whenever it stops, and
+ *  goes on in the same turn when a background task or a watcher wakes it: every stretch of work
+ *  gets its own fold, and only the one still going is live. The notices themselves are dropped. */
+function stretches(body: readonly Block[]): { blocks: Block[]; duration: NoticeBlock | null }[] {
+  const out: { blocks: Block[]; duration: NoticeBlock | null }[] = [];
+  let cur: Block[] = [];
+  for (const b of body) {
+    if (b.kind === "notice" && b.tone === "duration") {
+      out.push({ blocks: cur, duration: b });
+      cur = [];
+    } else cur.push(b);
+  }
+  if (cur.length || !out.length) out.push({ blocks: cur, duration: null });
+  return out;
+}
+
+/** What a closed fold leaves in view: everything Claude wrote, without the calls between. */
 function pushPlain(out: FeedEntry[], blocks: readonly Block[]) {
   for (const b of blocks) {
     if (b.kind === "text") out.push({ type: "text", id: b.id, block: b });
@@ -229,9 +239,9 @@ function pushMember(out: FeedEntry[], m: ToolBlock | ThinkingBlock, input: FeedI
   }
 }
 
-/** "Worked for 2m 4s" from the turn's first and last timestamps, when it has them. */
-function workedFor(turn: Turn): string | null {
-  const stamps = [turn.head, ...turn.body]
+/** "Worked for 2m 4s" from the first and last timestamps of a stretch, when it has them. */
+function workedFor(blocks: readonly (Block | null)[]): string | null {
+  const stamps = blocks
     .map((b) => (b && "ts" in b && b.ts ? Date.parse(b.ts) : NaN))
     .filter((t) => Number.isFinite(t));
   if (stamps.length < 2) return null;

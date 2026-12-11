@@ -134,7 +134,7 @@ Screens
    - Consecutive tool calls fold into one group row with a summary ("Read 4 files, ran 2
      commands"); it opens to one line per call; a call opens to its input and result. Failed
      calls are tinted. The live group shimmers while the agent works.
-   - A finished turn's work folds behind "Worked for 5m 18s · 12 steps"; the final reply stays open.
+   - A finished turn's calls fold behind "Worked for 5m 18s · 12 steps"; everything Claude wrote stays in view, also between the calls (0.5.1). Work after a duration notice gets its own fold.
    - Thinking rows, notices (compaction, errors), slash commands.
    - "Show earlier" pages history. Opens at the bottom; stays at the bottom only if already there;
      a jump-to-bottom button otherwise.

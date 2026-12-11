@@ -46,12 +46,31 @@ describe("turns", () => {
 });
 
 describe("feed", () => {
-  it("folds a finished turn's work and keeps the final reply open", () => {
+  it("folds a finished turn's calls and keeps everything Claude wrote in view", () => {
     const e = rows(finishedTurn());
-    expect(types(e)).toEqual(["user", "fold", "text"]);
+    expect(types(e)).toEqual(["user", "fold", "text", "text"]);
     const fold = e[1] as Extract<FeedEntry, { type: "fold" }>;
     expect(fold).toMatchObject({ label: "Worked for 5m 18s", steps: 3, failed: 1, open: false });
-    expect((e[2] as Extract<FeedEntry, { type: "text" }>).block.text).toBe("Fixed. Tests pass.");
+    expect(e.slice(2).map((x) => x.type === "text" && x.block.text)).toEqual(["Looked at it.", "Fixed. Tests pass."]);
+  });
+
+  it("shows what Claude wrote in a turn that another message cut short", () => {
+    const t = new TurnBuilder(T0);
+    t.user("Go").text("Checking the pipeline.").tool("Bash", { command: "glab ci status" }, "ok").text("One job failed, reading its log.").tool("Read", { file_path: "a" }, "x");
+    t.user("A watcher's event").text("Noted.");
+    expect(types(rows(t.ops, { active: true }))).toEqual(["user", "fold", "text", "text", "user", "text"]);
+  });
+
+  it("gives work after a duration notice its own fold, live while the agent is at it", () => {
+    const t = new TurnBuilder(T0);
+    t.user("Go").tool("Read", { file_path: "a" }, "x").text("Waiting for the build.").done(60_000);
+    t.text("The build finished, checking it.").tool("Bash", { command: "npm test" });
+    const going = rows(t.ops, { active: true });
+    expect(types(going)).toEqual(["user", "fold", "text", "text", "tool"]);
+    expect(going[4]).toMatchObject({ live: true, running: true });
+    const stopped = rows(t.ops, { active: false });
+    expect(types(stopped)).toEqual(["user", "fold", "text", "fold", "text"]);
+    expect(new Set(stopped.map((x) => x.id)).size).toBe(stopped.length);
   });
 
   it("opens a fold into groups, text and single calls", () => {
