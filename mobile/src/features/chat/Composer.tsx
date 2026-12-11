@@ -22,7 +22,7 @@ import { ActivityIndicator, Alert, Pressable, TextInput, View } from "react-nati
 import type { Gate } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
-import { pickFromPhotos, preparePicture, takePhoto } from "@/lib/pictureIo";
+import { pickFromPhotos, pictureWork, takePhoto } from "@/lib/pictureIo";
 import { useConnection } from "@/state/connect";
 import { useConnectionStatus, useFeature } from "@/state/hooks";
 import { getSession } from "@/state/stores";
@@ -172,7 +172,7 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
       return;
     }
     if (!connection) return;
-    const added = attachPictures(connection, key, terminal, r.pictures, preparePicture);
+    const added = attachPictures(connection, key, terminal, r.pictures, pictureWork);
     if (added < r.pictures.length) setError(`A message takes at most ${MAX_PICTURES} pictures`);
   };
 
@@ -248,7 +248,7 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
               <PictureStrip
                 pictures={pictures}
                 onRemove={(k) => removePicture(key, k)}
-                onRetry={(k) => connection && retryPicture(connection, key, terminal, k, preparePicture)}
+                onRetry={(k) => connection && retryPicture(connection, key, terminal, k, pictureWork)}
               />
             )}
             <View className="min-h-11 flex-row items-end pl-1 pr-1">

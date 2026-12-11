@@ -8,6 +8,7 @@ import type { UploadRequest } from "@/client/bridge";
 import { chatUi } from "@/features/chat/chatStore";
 import { deleteUnusedPictures, picturesInUse } from "@/features/chat/pictureFiles";
 import { firstEncoding, fitLongEdge, mimeOf, needsJpeg, sendAsIs, JPEG_QUALITY, type Encoding, type PickedPicture } from "@/features/chat/pictures";
+import type { PictureWork } from "@/features/chat/uploads";
 
 const UPLOAD_TIMEOUT_MS = 120_000;
 
@@ -119,6 +120,14 @@ function deletePictureFile(uri: string) {
     // Already gone, or the cache was cleared under us: nothing to do.
   }
 }
+
+/** Preparing pictures for the composer's uploads; `discard` deletes only this app's own copies. */
+export const pictureWork: PictureWork = {
+  prepare: preparePicture,
+  discard: (uri) => {
+    if (isPictureCopy(uri)) deletePictureFile(uri);
+  },
+};
 
 /**
  * Mount once at the root: deletes copies nobody needs as they drop out of drafts and pending
