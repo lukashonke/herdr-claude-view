@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { agentsStore, connectionStore, getSession, loadEarlier, resetLiveData, sidebarStore, storeSink } from "@/state/stores";
-import { DemoConnection } from "./demo";
+import { demoHoldsFile, DemoConnection } from "./demo";
 
 describe("DemoConnection", () => {
   let demo: DemoConnection;
@@ -290,6 +290,10 @@ describe("DemoConnection", () => {
 
     const ids = [a, r].map((x) => (x.ok ? x.picture.id : ""));
     expect(demo.pictureSource(ids[0]!)).toEqual({ uri: "file:///demo/1.png" });
+    // It shows sent pictures from the phone's file, so the app's cleanup must leave that file.
+    expect(demoHoldsFile(demo, "file:///demo/1.png")).toBe(true);
+    expect(demoHoldsFile(demo, "file:///demo/9.png")).toBe(false);
+    expect(demoHoldsFile(null, "file:///demo/1.png")).toBe(false);
     const sent = demo.send("t7", "", { attachments: ids });
     await vi.advanceTimersByTimeAsync(5);
     expect(await sent).toEqual({ ok: true, working: false });

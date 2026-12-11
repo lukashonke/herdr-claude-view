@@ -132,17 +132,18 @@ export const pictureWork: PictureWork = {
 /**
  * Mount once at the root: deletes copies nobody needs as they drop out of drafts and pending
  * sends, and at start every copy left from an earlier run (drafts live in memory only). A copy a
- * draft still holds (a development reload) is kept. Returns the stop function.
+ * draft still holds (a development reload) is kept, and so is one `held` names: a file something
+ * else still shows (the demo's "uploaded" pictures). Returns the stop function.
  */
-export function startPictureCleanup(): () => void {
+export function startPictureCleanup(held: (uri: string) => boolean = () => false): () => void {
   const used = picturesInUse(chatUi.getState());
   for (const dir of pictureFolders()) {
     try {
       if (!dir.exists) continue;
-      for (const entry of dir.list()) if (entry instanceof File && !used.has(entry.uri)) deletePictureFile(entry.uri);
+      for (const entry of dir.list()) if (entry instanceof File && !used.has(entry.uri) && !held(entry.uri)) deletePictureFile(entry.uri);
     } catch {
       // A folder we can't read is left for Android to trim.
     }
   }
-  return deleteUnusedPictures(deletePictureFile, isPictureCopy);
+  return deleteUnusedPictures(deletePictureFile, (uri) => isPictureCopy(uri) && !held(uri));
 }

@@ -281,6 +281,13 @@ export class DemoConnection implements Connection {
     return { ok: true, picture: { id, bytes: file.bytes, type: file.type } };
   }
 
+  /** Whether a phone file is one this demo "computer" holds and shows the sent picture from (a
+   *  real bridge keeps its own copy): the app's picture cleanup must leave it. */
+  holdsFile(uri: string): boolean {
+    for (const held of this.attached.values()) if (held === uri) return true;
+    return false;
+  }
+
   pictureSource(id: string): PictureSource | null {
     const uri = this.attached.get(id);
     return uri ? { uri } : (this.opts.pictures?.[id] ?? null);
@@ -507,4 +514,9 @@ function lastUserText(turns: readonly Turn[] | undefined): string | undefined {
   for (const turn of [...(turns ?? [])].reverse())
     for (const op of [...turn].reverse()) if (op.op === "block" && op.block.kind === "user") return op.block.text;
   return undefined;
+}
+
+/** Whether `connection` is the demo and holds this phone file (see DemoConnection.holdsFile). */
+export function demoHoldsFile(connection: Connection | null, uri: string): boolean {
+  return connection instanceof DemoConnection && connection.holdsFile(uri);
 }
