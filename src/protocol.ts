@@ -238,10 +238,14 @@ export type ServerFrame =
 //      attached image ("[Image #1]" in its box), exactly as if it was pasted at the desktop: no
 //      permission prompt, nothing written into the project. 404 when an id is unknown or expired
 //      (upload again), 409 when the terminal isn't Claude Code. Claude Code can lose the Enter
-//      while it shrinks a big picture; the bridge then presses Enter again (a send with pictures
-//      can take some seconds longer), and if the message still sits in the input box it answers
-//      409 "The message is in Claude's input box in the terminal but wasn't sent; press Enter to
-//      send it": the message is there, so don't send it again; offer the Enter key instead.
+//      while it shrinks a big picture. The bridge then presses Enter again, only while the input
+//      box holds exactly what it pasted and Claude is idle or done; a send with pictures can take
+//      some seconds longer, and two to one terminal go one after the other. Two more 409s, both
+//      meaning "don't send it again", since the message may already be there:
+//      "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send
+//      it" (still there, untouched: offer the Enter key), and "Couldn't confirm the message was
+//      sent: Claude's input box changed in the terminal; check it there" (someone typed into the
+//      box, or a dialog hid it while Claude was working).
 //      In the chat, the user block of that turn carries `attachments` (see UserBlock below).
 //
 // New terminals (0.4.0):

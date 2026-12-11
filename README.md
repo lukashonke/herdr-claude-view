@@ -213,10 +213,16 @@ the machine's name.
   pictures pastes their paths alone on one line before the text: Claude Code turns such a line
   into attached images, as if they were pasted at the desktop, with no permission prompt and no
   Read tool. Claude Code can lose the Enter while it shrinks a big picture (seen with a noisy
-  4.4 MB PNG, not with a smoother 5.1 MB one), leaving the message whole in its input box: after
-  a send with pictures the bridge reads the box, presses Enter again while it still holds that
-  very message, unchanged, at most 3 times, and otherwise answers 409 saying the message waits
-  there. The write log notes each extra Enter. In the chat, the prompt's user block lists the phone's pictures by id
+  4.4 MB PNG, not with a smoother 5.1 MB one), leaving the message whole in its input box; `hc`
+  can't paste without pressing Enter, so the bridge checks afterwards. It presses Enter again
+  (at most 3 times in about 10 s) only while the box holds exactly what it pasted (the draft
+  that was there, this send's picture tokens, then the text or its paste token; spaces and line
+  breaks aside, as the box wraps), and only when herdr says Claude is idle or done, reading the
+  box once more right before the press: an idle Claude can't open a dialog by itself. If the box
+  changed in any other way (someone typed or pasted into it) it stops at once and answers 409
+  "Couldn't confirm the message was sent…"; if the message is still there untouched, 409 "The
+  message is in Claude's input box … press Enter to send it". Picture sends to one terminal go
+  one at a time. The write log notes each extra Enter. In the chat, the prompt's user block lists the phone's pictures by id
   (`GET /m/attachments/:id` loads one), learned from the line in which Claude Code records each
   picture's source file; the picture data in the transcript never goes to the phone. The log
   records time, terminal, size and type, never content.

@@ -245,11 +245,14 @@ no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
   files' paths, alone on the first line, above the text. Claude Code turns a pasted line of image
   paths into attached images (`[Image #1]`), the same as a picture pasted at the desktop: no
   permission prompt and no Read tool, also in manual mode (checked on Claude Code 2.1.345).
-- Claude Code can lose the Enter while it shrinks a big picture. The bridge presses Enter again
-  while the input box still holds that message (so a send with pictures can take some seconds
-  longer); if it still does, the send answers 409 "The message is in Claude's input box in the
-  terminal but wasn't sent; press Enter to send it". Don't resend then (it would paste a second
-  copy): offer the Enter key (`POST /m/t/:id/keys`).
+- Claude Code can lose the Enter while it shrinks a big picture. The bridge presses Enter again,
+  only while the input box holds exactly what it pasted and Claude is idle or done (so a send
+  with pictures can take some seconds longer). Two 409s can follow; don't resend after either
+  (it would paste a second copy):
+  - "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send
+    it": offer the Enter key (`POST /m/t/:id/keys`).
+  - "Couldn't confirm the message was sent: Claude's input box changed in the terminal; check it
+    there": someone typed into the box, or a dialog hid it while Claude was working. Show it as is.
 - In the chat, that turn's `user` block has `images` (all pictures) and `attachments` (the ids of
   the phone's ones, in order); thumbnails from `GET /m/attachments/:aid` with the token header.
   Pictures pasted at the desktop are counted in `images` only: draw a plain placeholder.
