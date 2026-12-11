@@ -164,7 +164,6 @@ export function wantsAttention(s: UpdateState): boolean {
   return hasBuild(s);
 }
 
-/** "48.1 MB" / "820 kB". */
 /** Whether the row should say its new state aloud. Only a change of phase while the row is on
  *  screen: not the first state it shows (opening Settings), not each step of a download's
  *  progress (that stays readable on focus), and not a row that disappears. */
@@ -187,6 +186,7 @@ export function downloadReason(message: string): string {
   return "The download stopped before it finished.";
 }
 
+/** "48.1 MB" / "820 kB". */
 export function sizeText(bytes: number): string {
   if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1000))} kB`;
