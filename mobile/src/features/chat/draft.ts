@@ -62,15 +62,33 @@ export function sendOutcome(g: Gate): "sent" | "unsent" | "unconfirmed" | "refus
 /** The notice for an unsent message the owner cleared out of the box. */
 export const CLEARED_REASON = "Cleared from Claude's input box, so it wasn't sent";
 
+/** The notice for an unsent message whose box changed before the send's answer came back. */
+export const BOX_CHANGED_REASON = "Couldn't confirm the message was sent: Claude's input box changed in the terminal; check it there";
+
+/** The session's input-box gate around a send: `before` when the send started, `now` (and whether
+ *  the meta is fresh) when its answer came back. */
+export interface BoxAround {
+  before: Gate | null;
+  now: Gate | null;
+  fresh: boolean;
+}
+
 /**
  * What the composer keeps of a send the bridge answered with `g`: an unsent message (with the
- * session's gate `seen` at that moment) or an unconfirmed one, to offer Enter or Put back. Null
- * for a send that went (it replaces any kept one) or was refused (it goes back into the field).
+ * gate seen at the answer) or an unconfirmed one, to offer Enter or Put back. Null for a send that
+ * went (it replaces any kept one) or was refused (it goes back into the field).
+ * The bridge sends a meta only when it changes, so one that came during the send (the person
+ * pressed Enter or cleared the box at the desktop while the bridge was retrying) may be the last:
+ * when it already shows the box without the message, the message counts as unconfirmed (it may
+ * have gone), never unsent, which would hold Send off for good.
  */
-export function unfinishedAfter(g: Gate, message: { text: string; pictures: readonly DraftPicture[] }, seen: Gate | null): UnfinishedSend | null {
+export function unfinishedAfter(g: Gate, message: { text: string; pictures: readonly DraftPicture[] }, box: BoxAround): UnfinishedSend | null {
   const outcome = sendOutcome(g);
   if (g.ok || (outcome !== "unsent" && outcome !== "unconfirmed")) return null;
-  return outcome === "unsent" ? { kind: "unsent", reason: g.reason, ...message, seen } : { kind: "kept", reason: g.reason, ...message, seen: null };
+  if (outcome === "unconfirmed") return { kind: "kept", reason: g.reason, ...message, seen: null };
+  const unsent: UnfinishedSend = { kind: "unsent", reason: g.reason, ...message, seen: box.before };
+  if (unsentSettled(unsent, box.now, box.fresh)) return { kind: "kept", reason: BOX_CHANGED_REASON, ...message, seen: null };
+  return { ...unsent, seen: box.now };
 }
 
 /** An unsent message the owner cleared out of the box: kept to put back. */

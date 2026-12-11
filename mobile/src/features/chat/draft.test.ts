@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Gate } from "@/client/protocol";
 import { RequestError } from "@/client/connection";
-import { clearedUnsent, CLEARED_REASON, deliver, gateDraft, quoteDraft, quoteMessage, sendFailure, sendOutcome, sendStep, unfinishedAfter, unsentSettled } from "./draft";
+import { BOX_CHANGED_REASON, clearedUnsent, CLEARED_REASON, deliver, gateDraft, quoteDraft, quoteMessage, sendFailure, sendOutcome, sendStep, unfinishedAfter, unsentSettled } from "./draft";
 import type { DraftPicture } from "./pictures";
 
 describe("sendStep", () => {
@@ -90,10 +90,30 @@ const ready = (id: string): DraftPicture => ({ key: id, uri: `file:///cache/${id
 
 describe("unfinishedAfter", () => {
   const message = { text: "look at this", pictures: [ready("att1")] };
-  const seen: Gate = { ok: true, working: false };
+  const before: Gate = { ok: true, working: false };
+  const seen = { before, now: before, fresh: true };
+  const unsentAnswer: Gate = { ok: false, reason: "wasn't sent; press Enter", unsent: true };
+  const pasted: Gate = { ok: false, reason: "text in the box", draft: "[Image #1] look at this" };
 
   it("keeps an unsent message with the gate seen at that moment, to offer Enter and block other sends", () => {
-    expect(unfinishedAfter({ ok: false, reason: "wasn't sent; press Enter", unsent: true }, message, seen)).toEqual({ kind: "unsent", reason: "wasn't sent; press Enter", ...message, seen });
+    expect(unfinishedAfter(unsentAnswer, message, seen)).toEqual({ kind: "unsent", reason: "wasn't sent; press Enter", ...message, seen: before });
+    // The meta with the pasted message came during the send: it still holds the message.
+    expect(unfinishedAfter(unsentAnswer, message, { before, now: pasted, fresh: true })).toEqual({ kind: "unsent", reason: "wasn't sent; press Enter", ...message, seen: pasted });
+  });
+
+  it("keeps it as unconfirmed when a meta during the send already shows the box without it", () => {
+    // Enter pressed at the desktop in the bridge's last retry: that meta came first, the unsent
+    // answer second, and no meta follows. Unsent would hold Send off for good.
+    expect(unfinishedAfter(unsentAnswer, message, { before, now: { ok: true, working: true }, fresh: true })).toEqual({ kind: "kept", reason: BOX_CHANGED_REASON, ...message, seen: null });
+    // Cleared at the desktop, or other text typed there.
+    expect(unfinishedAfter(unsentAnswer, message, { before: pasted, now: { ok: true, working: false }, fresh: true })?.kind).toBe("kept");
+    expect(unfinishedAfter(unsentAnswer, message, { before, now: { ok: false, reason: "r", draft: "something else" }, fresh: true })?.kind).toBe("kept");
+  });
+
+  it("stays unsent when the meta can't tell: none came during the send, it is stale, or a prompt covers the box", () => {
+    expect(unfinishedAfter(unsentAnswer, message, { before, now: before, fresh: true })?.kind).toBe("unsent");
+    expect(unfinishedAfter(unsentAnswer, message, { before, now: { ok: true, working: true }, fresh: false })?.kind).toBe("unsent");
+    expect(unfinishedAfter(unsentAnswer, message, { before, now: { ok: false, reason: "Claude is asking for permission" }, fresh: true })?.kind).toBe("unsent");
   });
 
   it("keeps an unconfirmed message (also a text-only one) to put back on a tap", () => {

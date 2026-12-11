@@ -121,6 +121,7 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
     const body = text.trim();
     const id = `s${++sendSeq}`;
     const sent = takePictures(key);
+    const boxBefore = latest.meta?.input ?? null;
     const pending = { id, text: body, state: "sending" as const, baseline: countUserText(latest.blocks, body) };
     addPending(key, sent.length ? { ...pending, pictures: sent.map((p) => ({ uri: p.uri })) } : pending);
     setDraft(key, "");
@@ -136,7 +137,8 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
       const g = await deliver(connection, terminal, body, step === "send-over-draft", attachmentIds(sent));
       // Unsent (it waits in the box: Enter sends it) or unconfirmed (it may have gone): kept
       // aside, never put back on its own, since a second send would paste it again.
-      const left = unfinishedAfter(g, { text: body, pictures: sent }, getSession(terminal).meta?.input ?? null);
+      const now = getSession(terminal);
+      const left = unfinishedAfter(g, { text: body, pictures: sent }, { before: boxBefore, now: now.meta?.input ?? null, fresh: now.metaFresh });
       if (g.ok) {
         setUnfinished(key, null);
         updatePending(key, id, { state: g.working ? "queued" : "sent" });
