@@ -64,6 +64,12 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   const pane = usePane();
   const agent = useAgent(terminal);
   const gone = useAgentGone(terminal);
+  // An ended terminal leaves the agents list: its header keeps the name and place it last had.
+  const lastAgent = useRef(agent);
+  useEffect(() => {
+    if (agent) lastAgent.current = agent;
+  });
+  const known = agent ?? lastAgent.current;
   const session = useSession(terminal);
   // The chat under this view lets its watch go after a while, and its meta then ages: the
   // inbox's state is live.
@@ -137,7 +143,7 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
   const kb = useReanimatedKeyboardAnimation();
   const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }));
   const state = meta?.state ?? agent?.state ?? session.meta?.state ?? "unknown";
-  const where = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
+  const where = [known?.space, known?.tab].filter(Boolean).join(" · ");
   // An ended terminal with no last screen has nothing to zoom.
   const zoomButtons =
     gone && !screen ? undefined : (
@@ -159,12 +165,12 @@ export function TerminalScreen({ terminal, primary, note }: { terminal: string; 
           subtitle={
             <View className="min-w-0">
               <Text variant="headline" numberOfLines={1} ellipsizeMode="middle">
-                {meta?.title || agent?.title || terminal}
+                {meta?.title || known?.title || session.meta?.title || terminal}
               </Text>
               <View className="mt-0.5 flex-row items-center gap-2">
                 {!gone && <StatusChip state={state} size="sm" />}
                 <Text variant="caption" tone="muted" numberOfLines={1} className="shrink">
-                  {[primary ? agent?.program : "Terminal", where].filter(Boolean).join(" · ")}
+                  {[primary ? known?.program : "Terminal", where].filter(Boolean).join(" · ")}
                 </Text>
               </View>
             </View>
