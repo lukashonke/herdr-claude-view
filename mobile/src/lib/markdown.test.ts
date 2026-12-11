@@ -76,10 +76,16 @@ describe("hostile input", () => {
   });
 
   it("parses the worst known pattern just under the limit within a time bound", () => {
+    // About 300 ms alone in Node, and the suite runs files in parallel: the best of three runs
+    // keeps other work's load out, and the bound still fails if the limit were doubled (the
+    // parse is quadratic, so about four times as long).
     const src = "a*".repeat(Math.floor(MAX_MARKDOWN_CHARS / 2));
-    const t = performance.now();
-    parseMarkdown(src);
-    expect(performance.now() - t).toBeLessThan(500);
+    const runs = [0, 1, 2].map(() => {
+      const t = performance.now();
+      parseMarkdown(src);
+      return performance.now() - t;
+    });
+    expect(Math.min(...runs)).toBeLessThan(1000);
   });
 
   it("flattens quotes nested deeper than a few levels instead of nesting thousands of views", () => {
