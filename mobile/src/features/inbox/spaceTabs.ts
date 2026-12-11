@@ -118,6 +118,38 @@ export function stripStep(open: Spot, tabs: readonly Spot[], view: Spot, room: n
   return Math.abs(to.x - view.x) < 0.5 ? { kind: "stay" } : { kind: "scroll", x: to.x };
 }
 
+/** A check the strip may not act on: the room changed `max` times in a row for one layout. */
+export type StripAction = StripStep | { kind: "held" };
+
+/**
+ * The strip's checks over time: stripStep, with a hard stop on room changes in a row. The rule
+ * settles after one room change for a given layout (the tests below), so the stop only matters
+ * should the native strip ever disagree. The count belongs to one layout (open tab, tab count,
+ * strip width): a density change or an unfold lays the strip out at several widths in a row, each
+ * with its own room, and a count carried across them would stop the strip for good.
+ */
+export class StripSettler {
+  private count = 0;
+  private layout = "";
+
+  constructor(private readonly max: number) {}
+
+  check(open: Spot, tabs: readonly Spot[], view: Spot, room: number, pad: number, layout: string): StripAction {
+    if (layout !== this.layout) {
+      this.layout = layout;
+      this.count = 0;
+    }
+    const step = stripStep(open, tabs, view, room, pad);
+    if (step.kind !== "room") {
+      this.count = 0;
+      return step;
+    }
+    if (this.count >= this.max) return { kind: "held" };
+    this.count += 1;
+    return step;
+  }
+}
+
 /** What the tab strip's edges show: whether each cuts a tab, and whether the strip is scrolled
  *  past its first tab with its left edge on a tab start (more tabs that way, none cut). */
 export type StripEdges = { cutStart: boolean; moreStart: boolean; cutEnd: boolean };

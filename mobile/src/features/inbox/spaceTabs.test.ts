@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
-import { besideCandidate, needYouElsewhere, spaceEntry, spaceTabs, stripEdges, stripStep, tabScroll } from "./spaceTabs";
+import { besideCandidate, needYouElsewhere, spaceEntry, spaceTabs, stripEdges, StripSettler, stripStep, tabScroll } from "./spaceTabs";
 
 const agent = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal">): AgentSummary => ({
   program: "claude-code",
@@ -254,5 +254,52 @@ describe("stripStep: the strip comes to rest", () => {
     expect(stripStep(tabs[4]!, tabs, { x: 300, width: 250 }, 34, PAD)).toEqual({ kind: "stay" });
     expect(stripStep(tabs[4]!, tabs, { x: 0, width: 250 }, 0, PAD)).toEqual({ kind: "room", room: 34 });
     expect(stripStep(tabs[4]!, tabs, { x: 0, width: 250 }, 34, PAD)).toEqual({ kind: "scroll", x: 300 });
+  });
+});
+
+describe("StripSettler", () => {
+  const PAD = 8;
+  // A strip like the first pane's on the tablet: six tabs, the open one (a shell) last.
+  const tabs = [8, 180, 352, 524, 696, 897.6].map((x, i) => ({ x, width: i === 5 ? 76.27 : 164 }));
+  const open = tabs[5]!;
+
+  /** The strip as the component runs it: each width gets one check before the next layout lands
+   *  (the re-check after a room change waits for the content to grow, and the next width comes
+   *  first); at the last width the checks run until one finds nothing to do. A room change takes
+   *  effect, a scroll lands clamped to the content. Returns where the strip rests. */
+  function run(settler: StripSettler, widths: number[], x0: number) {
+    let x = x0;
+    let room = 0;
+    widths.forEach((width, n) => {
+      const checks = n === widths.length - 1 ? 6 : 1;
+      for (let i = 0; i < checks; i++) {
+        const a = settler.check(open, tabs, { x, width }, room, PAD, `t13|6|${width}`);
+        if (a.kind === "room") room = a.room;
+        else if (a.kind === "scroll") x = Math.max(0, Math.min(a.x, open.x + open.width + PAD + room - width));
+        else break;
+      }
+    });
+    return { x, room };
+  }
+
+  it("keeps the open tab in view after a density change lays the strip out at many widths", () => {
+    // Each of these widths needs its own room (37, 0, 22, 0, 37 dp), and the next one lands before the
+    // strip re-checks: room changes in a row, but each for a different layout.
+    const widths = [331, 631, 316.3, 631, 331];
+    const end = run(new StripSettler(3), widths, 350.9);
+    const last = widths[widths.length - 1]!;
+    expect(open.x).toBeGreaterThanOrEqual(end.x - 0.5);
+    expect(open.x + open.width).toBeLessThanOrEqual(end.x + last + 0.5);
+  });
+
+  it("still holds a room that keeps changing for one layout", () => {
+    const settler = new StripSettler(3);
+    const view = { x: 0, width: 250 };
+    const five = [8, 108, 208, 308, 408].map((x) => ({ x, width: 100 }));
+    // Asked again with the room it had before (a native strip that never grows): held after three.
+    const kinds = [0, 1, 2, 3, 4].map(() => settler.check(five[4]!, five, view, 0, PAD, "a").kind);
+    expect(kinds).toEqual(["room", "room", "room", "held", "held"]);
+    // A new layout starts a fresh count.
+    expect(settler.check(five[4]!, five, { x: 0, width: 251 }, 0, PAD, "b").kind).toBe("room");
   });
 });
