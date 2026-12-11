@@ -105,3 +105,16 @@ export function tabScroll(open: Spot, tabs: readonly Spot[], view: Spot, pad: nu
   if (room > view.width / 4) return { x: Math.max(0, contentEnd - view.width), room: 0 };
   return { x, room };
 }
+
+/** What the tab strip's edges show: whether each cuts a tab, and whether the strip is scrolled
+ *  past its first tab with its left edge on a tab start (more tabs that way, none cut). */
+export type StripEdges = { cutStart: boolean; moreStart: boolean; cutEnd: boolean };
+
+/** The strip's edges at scroll `x`, for a strip `width` wide over content `contentWidth` wide. */
+export function stripEdges(x: number, width: number, contentWidth: number, tabs: readonly Spot[], pad: number): StripEdges {
+  const scrolled = x > 0.5;
+  const onTabStart = tabs.some((t) => Math.abs(t.x - pad - x) < 1);
+  return { cutStart: scrolled && !onTabStart, moreStart: scrolled && onTabStart, cutEnd: width > 0 && x + width < contentWidth - 0.5 };
+}
+
+export const sameEdges = (a: StripEdges, b: StripEdges) => a.cutStart === b.cutStart && a.moreStart === b.moreStart && a.cutEnd === b.cutEnd;

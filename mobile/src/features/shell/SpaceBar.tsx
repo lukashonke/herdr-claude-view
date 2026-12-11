@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AgentDot } from "@/features/inbox/AgentDot";
 import { isShell, priorityLook } from "@/features/inbox/model";
 import { useListOptions } from "@/features/inbox/prefs";
-import { besideCandidate, spaceTabs, tabScroll, type SpaceTab, type SpaceTabs } from "@/features/inbox/spaceTabs";
+import { besideCandidate, sameEdges, spaceTabs, stripEdges, tabScroll, type SpaceTab, type SpaceTabs, type StripEdges } from "@/features/inbox/spaceTabs";
 import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows";
 import { haptic } from "@/lib/haptics";
 import type { SpaceInfo } from "@/features/inbox/spaces";
@@ -83,8 +83,17 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   const canBeside = useCanOpenBeside();
   const scroll = useRef<ScrollViewInstance>(null);
   const spots = useRef(new Map<string, { x: number; width: number }>());
-  const [view, setView] = useState({ width: 0, x: 0 });
-  const [contentWidth, setContentWidth] = useState(0);
+  // The scroll offset, strip width and content width, kept in refs so that scrolling doesn't
+  // render; the strip renders when its width or what its edges show changes.
+  const x = useRef(0);
+  const widthNow = useRef(0);
+  const contentWidth = useRef(0);
+  const [width, setWidth] = useState(0);
+  const [edges, setEdges] = useState<StripEdges>({ cutStart: false, moreStart: false, cutEnd: false });
+  const syncEdges = () => {
+    const next = stripEdges(x.current, widthNow.current, contentWidth.current, [...spots.current.values()], STRIP_PAD);
+    setEdges((cur) => (sameEdges(cur, next) ? cur : next));
+  };
   // Empty space after the last tab, so the strip can scroll to a tab start near its end.
   const [room, setRoom] = useState(0);
   // Set while the strip grows its room: whether the scroll that waits for it animates.
@@ -93,11 +102,16 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   // Keep the open tab in view: on opening, on switching, and when tabs come and go around it. The
   // strip stops where a tab starts, so its left edge never shows half a tab (next to another
   // pane, that half would read as the end of the neighbour's strip).
-  const bringIntoView = (animated: boolean) => {
+  const bringIntoView = (animated: boolean, resync = false) => {
     const spot = spots.current.get(terminal);
-    if (!spot || view.width === 0) return;
-    const to = tabScroll(spot, [...spots.current.values()], view, STRIP_PAD);
-    if (to === null) return;
+    if (!spot || width === 0) return;
+    const to = tabScroll(spot, [...spots.current.values()], { x: x.current, width }, STRIP_PAD);
+    if (to === null) {
+      // A new width can move the strip without a scroll event (a density change keeps the offset
+      // in pixels, so it changes in dp): scrolling to the offset we know puts both back in step.
+      if (resync) scroll.current?.scrollTo({ x: x.current, animated: false });
+      return;
+    }
     // The strip grows first when it needs room after the last tab; it scrolls once it has grown.
     if (to.room !== room) {
       pending.current = animated;
@@ -110,18 +124,20 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   useEffect(() => {
     bringIntoView(layoutDone.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [terminal, view.width, tabs.length]);
+  }, [terminal, tabs.length]);
+  useEffect(() => {
+    bringIntoView(layoutDone.current, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [width]);
 
   const onTabLayout = (t: string) => (e: LayoutChangeEvent) => {
-    const { x, width } = e.nativeEvent.layout;
-    spots.current.set(t, { x, width });
+    spots.current.set(t, { x: e.nativeEvent.layout.x, width: e.nativeEvent.layout.width });
+    syncEdges();
     if (t === terminal) {
       bringIntoView(layoutDone.current);
       layoutDone.current = true;
     }
   };
-
-  const cutsAtStart = view.x > 0.5 && ![...spots.current.values()].some((t) => Math.abs(t.x - STRIP_PAD - view.x) < 1);
 
   const pick = (tab: SpaceTab) => {
     const target = tab.agent.terminal;
@@ -139,13 +155,24 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
         horizontal
         showsHorizontalScrollIndicator={false}
         accessibilityRole="tablist"
-        onLayout={(e) => setView((v) => ({ ...v, width: e.nativeEvent.layout.width }))}
-        onScroll={(e) => setView((v) => ({ ...v, x: e.nativeEvent.contentOffset.x }))}
-        scrollEventThrottle={64}
+        onLayout={(e) => {
+          widthNow.current = e.nativeEvent.layout.width;
+          setWidth(widthNow.current);
+          syncEdges();
+        }}
+        onScroll={(e) => {
+          x.current = e.nativeEvent.contentOffset.x;
+          syncEdges();
+        }}
+        // Every scroll event: Android drops a throttled one without sending the last offset later,
+        // and a stale offset leaves the open tab out of view and the edges wrong (seen when a
+        // layout moved the strip right after a scroll).
+        scrollEventThrottle={16}
         className="flex-1"
         contentContainerStyle={{ paddingLeft: STRIP_PAD, paddingRight: STRIP_PAD + room }}
         onContentSizeChange={(w) => {
-          setContentWidth(w);
+          contentWidth.current = w;
+          syncEdges();
           const animated = pending.current ?? layoutDone.current;
           pending.current = null;
           // Whenever the tabs change size, check the open tab again from the latest state: a
@@ -157,7 +184,7 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
         // A tab cut at an edge fades out to nothing: more tabs that way, and two panes' strips side
         // by side never run into each other. Only an edge that cuts a tab fades (Android draws a
         // set fade at full strength however the strip is scrolled).
-        fadingEdgeLength={{ start: cutsAtStart ? FADE : 0, end: view.x + view.width < contentWidth - 0.5 ? FADE : 0 }}
+        fadingEdgeLength={{ start: edges.cutStart ? FADE : 0, end: edges.cutEnd ? FADE : 0 }}
       >
         {tabs.map((tab) => (
           <Tab

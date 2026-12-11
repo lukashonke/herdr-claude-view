@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
-import { besideCandidate, needYouElsewhere, spaceEntry, spaceTabs, tabScroll } from "./spaceTabs";
+import { besideCandidate, needYouElsewhere, spaceEntry, spaceTabs, stripEdges, tabScroll } from "./spaceTabs";
 
 const agent = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal">): AgentSummary => ({
   program: "claude-code",
@@ -160,5 +160,28 @@ describe("tabScroll", () => {
   it("starts at the open tab when it is wider than the strip", () => {
     const wide = [...tabs.slice(0, 2), { x: 208, width: 400 }];
     expect(tabScroll(wide[2]!, wide, { x: 0, width: 250 }, 8)).toEqual({ x: 200, room: 0 });
+  });
+});
+
+describe("stripEdges", () => {
+  // Five tabs 100 wide from x 8; the content is 516 wide.
+  const tabs = [8, 108, 208, 308, 408].map((x) => ({ x, width: 100 }));
+
+  it("shows nothing at the start of a strip that has not scrolled", () => {
+    expect(stripEdges(0, 250, 516, tabs, 8)).toEqual({ cutStart: false, moreStart: false, cutEnd: true });
+  });
+
+  it("tells a left edge on a tab start (more that way) from one that cuts a tab", () => {
+    expect(stripEdges(100, 250, 516, tabs, 8)).toEqual({ cutStart: false, moreStart: true, cutEnd: true });
+    expect(stripEdges(60, 250, 516, tabs, 8)).toEqual({ cutStart: true, moreStart: false, cutEnd: true });
+  });
+
+  it("cuts nothing at the end once the strip reaches the content's end", () => {
+    expect(stripEdges(266, 250, 516, tabs, 8).cutEnd).toBe(false);
+    expect(stripEdges(0, 600, 516, tabs, 8).cutEnd).toBe(false);
+  });
+
+  it("cuts nothing at the end before the strip has a width", () => {
+    expect(stripEdges(0, 0, 516, tabs, 8).cutEnd).toBe(false);
   });
 });
