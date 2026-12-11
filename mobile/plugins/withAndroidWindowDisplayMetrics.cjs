@@ -10,6 +10,7 @@ const DISPLAY_METRICS_METHODS = `
   override fun setContentView(view: View?) {
     super.setContentView(view)
     bindWindowDisplayMetrics()
+    laidOutDensityDpi = resources.displayMetrics.densityDpi
     // After a rotation, ReactRootView's global layout listener resets metrics to the
     // display's. Pre-draw runs after every global layout listener in that traversal.
     window.decorView.viewTreeObserver.addOnPreDrawListener {
@@ -31,6 +32,34 @@ const DISPLAY_METRICS_METHODS = `
         densityDpi = activityMetrics.densityDpi
       },
     )
+  }
+
+  private var laidOutDensityDpi = 0
+
+  // Fabric learns the density only when the React root measures, and Android skips measuring
+  // a view whose pixel size is unchanged. A density change right after a size change (an
+  // unfold) would otherwise leave the app laid out at the old dp size until relaunch.
+  // requestLayout() marks the root PFLAG_FORCE_LAYOUT, which makes measure() call onMeasure
+  // even with the same pixel spec.
+  private fun relayoutReactRootOnDensityChange() {
+    val densityDpi = resources.displayMetrics.densityDpi
+    if (densityDpi == laidOutDensityDpi) {
+      return
+    }
+    laidOutDensityDpi = densityDpi
+    findReactRoot(window.decorView)?.requestLayout()
+  }
+
+  private fun findReactRoot(view: View): ReactRootView? {
+    if (view is ReactRootView) {
+      return view
+    }
+    if (view is ViewGroup) {
+      for (index in 0 until view.childCount) {
+        findReactRoot(view.getChildAt(index))?.let { return it }
+      }
+    }
+    return null
   }
 `;
 
@@ -57,59 +86,69 @@ function addImport(contents, importLine) {
   );
 }
 
-module.exports = function withAndroidWindowDisplayMetrics(config) {
+const CONFIGURATION_CHANGED_CALLS = `
+    bindWindowDisplayMetrics()
+    relayoutReactRootOnDensityChange()`;
+
+/** Adds the display-metrics code to the Kotlin source of the Expo template's MainActivity. */
+function transformMainActivity(contents) {
+  if (contents.includes("bindWindowDisplayMetrics()")) {
+    return contents;
+  }
+  if (contents.includes("DisplayMetricsHolder.initDisplayMetrics(this)")) {
+    throw new Error(
+      "withAndroidWindowDisplayMetrics: MainActivity has an older version of this plugin's code; run expo prebuild with --clean.",
+    );
+  }
+
+  contents = addImport(contents, "import android.util.DisplayMetrics");
+  contents = addImport(contents, "import android.view.View");
+  contents = addImport(contents, "import android.view.ViewGroup");
+  contents = addImport(contents, "import com.facebook.react.ReactRootView");
+  contents = addImport(contents, "import com.facebook.react.uimanager.DisplayMetricsHolder");
+  contents = insertAfter(
+    contents,
+    "class MainActivity : ReactActivity() {",
+    DISPLAY_METRICS_METHODS,
+    "the MainActivity class declaration",
+  );
+  // Extend the tablet-orientation override, after ReactHost resets metrics.
+  const overrideStart = contents.indexOf(
+    "override fun onConfigurationChanged(newConfig: Configuration) {",
+  );
+  if (overrideStart !== -1) {
+    return (
+      contents.slice(0, overrideStart) +
+      insertAfter(
+        contents.slice(overrideStart),
+        "super.onConfigurationChanged(newConfig)",
+        CONFIGURATION_CHANGED_CALLS,
+        "the super call in the onConfigurationChanged override",
+      )
+    );
+  }
+  contents = addImport(contents, "import android.content.res.Configuration");
+  return insertAfter(
+    contents,
+    "class MainActivity : ReactActivity() {",
+    `
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)${CONFIGURATION_CHANGED_CALLS}
+  }
+`,
+    "the MainActivity class declaration",
+  );
+}
+
+function withAndroidWindowDisplayMetrics(config) {
   return withMainActivity(config, (nextConfig) => {
-    let contents = nextConfig.modResults.contents;
     if (nextConfig.modResults.language !== "kt") {
       throw new Error("withAndroidWindowDisplayMetrics: MainActivity must be Kotlin.");
     }
-    if (contents.includes("bindWindowDisplayMetrics()")) {
-      return nextConfig;
-    }
-    if (contents.includes("DisplayMetricsHolder.initDisplayMetrics(this)")) {
-      throw new Error(
-        "withAndroidWindowDisplayMetrics: MainActivity has an older version of this plugin's code; run expo prebuild with --clean.",
-      );
-    }
-
-    contents = addImport(contents, "import android.util.DisplayMetrics");
-    contents = addImport(contents, "import android.view.View");
-    contents = addImport(contents, "import com.facebook.react.uimanager.DisplayMetricsHolder");
-    contents = insertAfter(
-      contents,
-      "class MainActivity : ReactActivity() {",
-      DISPLAY_METRICS_METHODS,
-      "the MainActivity class declaration",
-    );
-    // Extend the tablet-orientation override, after ReactHost resets metrics.
-    const overrideStart = contents.indexOf(
-      "override fun onConfigurationChanged(newConfig: Configuration) {",
-    );
-    if (overrideStart !== -1) {
-      contents =
-        contents.slice(0, overrideStart) +
-        insertAfter(
-          contents.slice(overrideStart),
-          "super.onConfigurationChanged(newConfig)",
-          "\n    bindWindowDisplayMetrics()",
-          "the super call in the onConfigurationChanged override",
-        );
-    } else {
-      contents = addImport(contents, "import android.content.res.Configuration");
-      contents = insertAfter(
-        contents,
-        "class MainActivity : ReactActivity() {",
-        `
-  override fun onConfigurationChanged(newConfig: Configuration) {
-    super.onConfigurationChanged(newConfig)
-    bindWindowDisplayMetrics()
-  }
-`,
-        "the MainActivity class declaration",
-      );
-    }
-
-    nextConfig.modResults.contents = contents;
+    nextConfig.modResults.contents = transformMainActivity(nextConfig.modResults.contents);
     return nextConfig;
   });
-};
+}
+
+module.exports = withAndroidWindowDisplayMetrics;
+module.exports.transformMainActivity = transformMainActivity;
