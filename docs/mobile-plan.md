@@ -118,7 +118,9 @@ Screens
    that most needs you. Worktree spaces sit under their checkout. A Default / Personal switch under
    the header follows the desktop's workspace; an amber dot marks the other one when an agent
    there needs you. **List options** (sliders button): match the Mac's sidebar (its order and
-   priority styling, and its workspace) or not; workspace Default / Personal / Both; group by
+   priority styling, and its workspace) or not; workspace Default / Personal / Both; view
+   Agents or *Spaces* (0.4.2: a row per open space, with what its agents are doing, and no agent
+   rows; a tap opens the space); group by
    Space / *State* (*Needs you* / *Done* / *Working* / *Idle*, the space avatar in place of the
    program icon) / None; sort by Priority or Recent; density; and toggles for avatars, git,
    previews, nested helpers, idle agents, low-priority spaces, a read-only Hibernated row and

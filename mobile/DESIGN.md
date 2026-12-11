@@ -96,6 +96,8 @@ something from text, such as a row height, use `useTypeScale()` and never a hard
 8. The list stays quiet: color already says the state and the priority, so no labels or counts
    repeat it. A space header is avatar, name and git only (the agent count is spoken, not
    shown), and the All / Needs you / Unread chips are off unless List options turns them on.
+   The spaces view is the exception: its rows stand for agents that aren't listed, so each says
+   in words what they are doing ("1 needs you · 2 working").
 
 ## The agent header
 

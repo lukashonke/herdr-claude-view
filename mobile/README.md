@@ -203,6 +203,15 @@ workspace), which lands in `sidebarStore`. All list logic is pure and tested in
 `model.ts` builds the rows (`buildInbox`), and `options.ts` holds the List options and reads
 saved ones of any older shape. `prefs.ts` persists them.
 
+- **View Spaces** (0.4.2; *Agents* is the default): one row per open space and no agent rows,
+  in the order of *Group by space* below, also a space without agents, as on the desktop. A row
+  shows the avatar, name and git state, a state dot and counts ("1 needs you · 2 working · 3
+  idle", from `spaceLine`), the time of the newest activity and the unread dot. A tap opens the
+  space on the agent that most needs you (it stays on the agent open there already); in a space
+  without agents it starts a terminal there, as a long press does in any space; a swipe marks
+  the whole space read. The chips and the idle and low-priority toggles shape the rows as they
+  shape the agents; a search lists agents again, under their spaces. Group by, Sort and the
+  preview and helpers toggles don't apply, so the sheet hides them.
 - **Group by space** (default): the desktop's order with Match on, lowered spaces dimmed in
   place and high ones tinted; with Match off, the space with the most urgent agent first. Spaces
   the sidebar doesn't know follow, then agents in no space.
@@ -284,7 +293,7 @@ From 720 dp (two panes of 360 dp) a second agent can sit right of the first
 Screenshots: `docs/screenshots/mobile/{light,dark}-inbox.png`, `{light,dark}-list-options.png`,
 `{light,dark}-wide.png` (a space open beside the list), `{light,dark}-wide-collapsed.png` (the list
 hidden), `{light,dark}-chat-{folded,unfolded}.png` (a chat with its space's tabs),
-`{light,dark}-two-panes.png` (two agents beside the list), `{light,dark}-new-terminal.png` and `{light,dark}-new-space.png`.
+`{light,dark}-two-panes.png` (two agents beside the list), `{light,dark}-new-terminal.png`, `{light,dark}-new-space.png` and `{light,dark}-spaces-view.png`.
 
 ## New terminal
 
