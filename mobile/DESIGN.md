@@ -26,6 +26,8 @@ native `thumbColor`), use `useColors()` from `src/theme/appearance.ts`.
 | `code-bg`, `code-fg`, `inline-code-bg`, `hl-*` | Code blocks, inline code, syntax colors. |
 | `diff-add-*`, `diff-del-*` | Diff lines. |
 | `backdrop` | Behind sheets. |
+| `scrim` | Over a thumbnail while it uploads or failed; behind the viewer's controls. |
+| `viewer`, `viewer-fg`, `viewer-control` | The picture viewer's background (black in both themes) and its text and icons; the upload ring's track. |
 
 State colors carry meaning: amber `blocked` is shown as "Needs you" and is the only color that
 asks for action. Never use a state color for decoration.
@@ -109,8 +111,12 @@ instead of a title:
 - **Tabs**: one per agent of the space, helpers right after their parent with a `↳` mark. A tab
   is the state dot, the title (cut at 240 dp) and the unread dot. The open tab is `fg` semibold
   over a 2 dp accent line; the others are `fg-muted`. The strip scrolls sideways and keeps the
-  open tab in view. The order never follows state, so a tab never moves under the finger.
-  When the bridge can start terminals, the strip ends in a `fg-muted` + (New terminal).
+  open tab in view, always stopping where a tab starts, so its left edge never shows half a tab;
+  an edge that cuts a tab fades it out over 48 dp, and an edge that cuts nothing doesn't fade.
+  Next to another pane, a cut-off tab never reads as the neighbour's. The order never follows
+  state, so a tab never moves under the finger. When the bridge can start terminals, a
+  `fg-muted` + (New terminal, 44 dp) is pinned at the strip's right end, outside the scrolling
+  tabs, which fade out under it; without that feature the tabs take the full width.
 - A terminal that runs no agent (a shell started from the phone) has a small terminal glyph in
   the dot's place, in tabs and in list rows, and no label: its status line says "No agent
   running".
@@ -121,6 +127,17 @@ An agent in no known space keeps the plain bar: title, state chip and "space · 
 
 While the list is hidden, the toggle carries an amber badge (`blocked` with `blocked-fg`) with the
 number of agents that need the person, the open one left out.
+
+## Pictures
+
+- **Composer**: thumbnails are 64 dp with a 22 dp remove button (44 dp touch area) on their
+  corner, in a row above the field. Uploading shows a ring on `scrim`; failed adds an `error`
+  edge and a retry mark. The note above the composer says why Send waits.
+- **Feed**: the person's pictures sit above their bubble, right-aligned, 168 dp for one and
+  104 dp tiles for more (2 by 2 for four). A picture that can't be shown is a `surface-2` tile
+  with a `fg-subtle` icon, never an error.
+- **Viewer**: `viewer` black in both themes, light status bar, controls on `scrim` so they show
+  over a white screenshot.
 
 ## Primitives (`src/ui`)
 

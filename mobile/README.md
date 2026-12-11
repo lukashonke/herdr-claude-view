@@ -282,7 +282,7 @@ hidden), `{light,dark}-chat-{folded,unfolded}.png` (a chat with its space's tabs
 
 ## New terminal
 
-When the bridge lists the `terminals` feature (`useFeature`), a **+** at the end of an agent's tabs
+When the bridge lists the `terminals` feature (`useFeature`), a **+** pinned at the right end of an agent's tabs
 and a long press on a space's header in the list (TalkBack: *New terminal*) open a sheet
 (`src/features/shell/NewTerminalSheet.tsx`, steps in `newTerminal.ts`): the space, an optional
 *Run* line typed into the shell once it is ready (the last one comes back), and Start. Start posts
@@ -291,6 +291,48 @@ the + was in (in place of the open tab), or in the first pane from the list. Pro
 sheet; a refusal or a terminal that doesn't show up says why. A terminal that runs no agent has a
 terminal glyph instead of the state dot and "No agent running"; once Claude Code starts in it and
 gets its first message it becomes a normal chat. An older bridge shows no +.
+
+## Pictures in a message
+
+The composer's picture button (TalkBack: *Add pictures*) offers *Choose from photos* (several at
+once) and *Take a photo*. A message takes up to 4 pictures, with or without text. Pure rules are in
+`src/features/chat/pictures.ts`, the upload steps in `uploads.ts`, the phone side (picker, resize,
+upload) in `src/lib/pictureIo.ts`:
+
+- **Prepare**: the picture is scaled to a long edge of 2000 px and saved again. A PNG (a
+  screenshot) stays PNG while it is under 1.5 MB, otherwise it becomes JPEG at 0.82; a GIF goes as
+  it is.
+- **Upload**: right away, to `POST /m/t/:id/attach`. Each thumbnail shows a progress ring, then
+  nothing (ready) or a retry mark with a red edge (failed; a tap uploads it again). Its X removes it.
+- **Send** waits for every picture: the note above the composer says why ("Waiting for 2 pictures
+  to upload", "The picture didn't upload…"). A closed gate disables the picture button with the
+  same reason as the field. A send queued while Claude works carries its pictures.
+- **Draft**: the pictures belong to the chat's draft and survive switching tabs, folding and a
+  failed send. If the bridge no longer has a picture (404 on send), the picture turns failed and
+  a tap uploads it again.
+- **Feed**: a user message shows its pictures above the bubble, 168 dp for one and 104 dp tiles
+  for more (`MessagePictures.tsx`). Pictures pasted at the desktop show a quiet placeholder, as
+  does one that fails to load. A tap opens the viewer.
+- **Viewer** (`PictureViewer.tsx`, the `/picture` route): black, light status bar, pinch and
+  double tap to zoom, drag to pan when zoomed, swipe sideways for the next picture and down to
+  close. A tap hides the controls. It is a route, not a `Modal`, because Android gives a modal
+  its own window whose status bar icons can't be made light.
+- **Demo**: the demo has three invented pictures (`assets/demo/pictures/`), refuses
+  non-chat terminals like the bridge, and fails every third new upload once, so the retry path
+  can be seen.
+
+Screenshots: `docs/screenshots/mobile/{light,dark}-chat-pictures.png`,
+`{light,dark}-picture-viewer.png` and `{light,dark}-wide-pictures.png`.
+
+## Typing in the Screen view
+
+The Screen view ends in a text line (*Type into the terminal*) above the key bar. Its send button
+types the text, then Enter (`POST /m/t/:id/send`), so keyboard dictation works as it does in chat.
+For a shell the line has no autocapitalize and no autocorrect, because it takes commands. The
+bridge's refusals (a terminal not in `HERDR_CLAUDE_VIEW_WRITE_ALLOW`, a closed gate) show as a
+plain reason under the line. With the keyboard up, the key bar and the text line stay as two rows
+above it, and the terminal keeps the rest (about 300 dp on a folded phone, 230 dp on the wide
+layout). Screenshots: `docs/screenshots/mobile/{light,dark}-screen-typing.png`.
 
 ## Where the next work goes
 
