@@ -306,6 +306,9 @@ the machine's name.
   answering while it loads; watchers get the session once it has been read to its end. The config
   folder of a running Claude comes from its environment (`ps eww`, after the command line), cached
   per pid and process start time.
+- **Background counts.** The same screen read gives `meta.background`: the counts on Claude
+  Code's mode line ("6 background tasks · 12 agents"), in its own words. Only the last lines of
+  the screen are searched, and only for the words Claude uses there (`src/footer.ts`).
 - **Dialogs.** When the agent is blocked, the screen is read and turned into a `Prompt` only for
   dialogs known for sure: a permission request ("Do you want to …?"), questions from
   AskUserQuestion, and plan approval. A dialog with several questions is read a step at a time

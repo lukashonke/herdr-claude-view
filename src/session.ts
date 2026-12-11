@@ -2,6 +2,7 @@
 // someone watches it (shared by every phone that does), paged backwards by turns, and the session's
 // meta (title, state, send gate, the blocked dialog as a Prompt).
 
+import { backgroundOf } from "./footer.ts";
 import { gateOf } from "./input.ts";
 import { hcOn, json } from "./hc.ts";
 import { infoOf, type Inbox } from "./agents.ts";
@@ -275,7 +276,8 @@ export function metaOf(t: any, screen: unknown, title: string): SessionMeta {
   const state: AgentState = ["idle", "working", "done", "blocked", "error"].includes(st) ? st : "unknown";
   const input: Gate = gateOf(t, typeof screen === "string" ? screen : undefined) ?? { ok: false, reason: "Can't read the terminal's screen" };
   const prompt = state === "blocked" && typeof screen === "string" ? parsePrompt(screen, t.status, blockedState(t)) : null;
-  return { title, state, input, prompt };
+  const background = typeof screen === "string" ? backgroundOf(screen) : [];
+  return { title, state, input, prompt, ...(background.length ? { background } : {}) };
 }
 
 /** Every watched (or recently paged) session, one per terminal. */

@@ -203,10 +203,19 @@ export interface PromptOption {
  *  `move`; before, only `option`. */
 export type AnswerBody = { option: string; text?: string } | { move: "back" | "next" };
 
+/** One count from Claude Code's own mode line, in its words: `{ count: 6, label: "background tasks" }`. */
+export interface Background {
+  count: number;
+  label: string;
+}
+
 export interface SessionMeta {
   title: string;
   state: AgentState;
   input: Gate;
+  /** From 0.5.2: what Claude Code says runs behind the chat (shells, background tasks, agents),
+   *  as its screen's mode line counts them. Absent when it names nothing or the line can't be read. */
+  background?: Background[];
   /** Set only while the agent is blocked AND its dialog could be read for sure. When the agent is
    *  blocked and this is null, the app shows the raw screen with a key bar instead. */
   prompt: Prompt | null;
