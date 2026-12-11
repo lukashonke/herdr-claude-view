@@ -1,6 +1,8 @@
 // New terminal: a plain shell in a new desktop tab of a space, with an optional line typed into it
 // (the last one comes back). Start asks the bridge, then waits for the terminal in the agents list
-// and opens it where the person asked; a refusal or a terminal that doesn't show up says why.
+// and opens it where the person asked, however long that takes; past ARRIVE_MS it says it is slow.
+// Once the bridge has started it, Start is not offered again (a retry would start a second
+// shell); only a refusal or a request that didn't get through offers it, with the reason.
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
@@ -9,7 +11,7 @@ import { haptic } from "@/lib/haptics";
 import { getConnection } from "@/state/connect";
 import { useAgents } from "@/state/hooks";
 import { Banner, Button, Icons, Sheet, Text, TextField } from "@/ui";
-import { answered, check, IDLE, RUN_MAX, runLine, started, type Launch } from "./newTerminal";
+import { answered, canStart, check, IDLE, RUN_MAX, runLine, started, type Launch } from "./newTerminal";
 import { useNewTerminal, type NewTerminalTarget } from "./newTerminalStore";
 
 export function NewTerminalSheet() {
@@ -33,10 +35,11 @@ function Body({ target, onClose }: { target: NewTerminalTarget; onClose: () => v
   const [run, setRun] = useState(lastRun);
   const [launch, setLaunch] = useState<Launch>(IDLE);
   const { byTerminal } = useAgents();
-  const busy = launch.phase === "starting" || launch.phase === "waiting";
+  const busy = !canStart(launch) && launch.phase !== "arrived";
+  const slow = (launch.phase === "starting" || launch.phase === "waiting") && launch.slow;
 
   const start = async () => {
-    if (busy) return;
+    if (!canStart(launch)) return;
     const line = runLine(run);
     setLastRun(line ?? "");
     setLaunch(started(Date.now()));
@@ -45,7 +48,7 @@ function Body({ target, onClose }: { target: NewTerminalTarget; onClose: () => v
     setLaunch((l) => answered(l, r.ok ? { ok: true, id: r.terminal } : r));
   };
 
-  // Arrived once the agents list has it; a clock tick ends the wait when it takes too long.
+  // Arrived once the agents list has it; a clock tick says when it takes longer than usual.
   useEffect(() => {
     setLaunch((l) => check(l, (id) => !!byTerminal[id], Date.now()));
   }, [byTerminal]);
@@ -63,7 +66,13 @@ function Body({ target, onClose }: { target: NewTerminalTarget; onClose: () => v
   }, [launch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Progress takes the help line's place, so nothing moves while it starts.
-  const line = launch.phase === "starting" ? "Starting the terminal…" : launch.phase === "waiting" ? "Waiting for it to show up in Herdr…" : "Typed into the terminal once it is ready, such as claude.";
+  const line = slow
+    ? "Taking longer than usual. It opens here when it shows up in Herdr."
+    : launch.phase === "starting"
+      ? "Starting the terminal…"
+      : launch.phase === "waiting"
+        ? "Waiting for it to show up in Herdr…"
+        : "Typed into the terminal once it is ready, such as claude.";
   return (
     <View className="gap-4 pb-1 pt-2">
       <View className="flex-row items-center gap-2.5" accessible accessibilityLabel={`In ${target.space.name}`}>
@@ -95,7 +104,8 @@ function Body({ target, onClose }: { target: NewTerminalTarget; onClose: () => v
       </View>
       {launch.phase === "failed" && <Banner tone="error" title="Couldn't open the terminal" message={launch.reason} />}
       <View className="flex-row justify-end gap-2">
-        <Button label="Cancel" variant="secondary" onPress={onClose} />
+        {/* Closing while it starts stops nothing: the terminal still shows up in the list. */}
+        <Button label={slow ? "Close" : "Cancel"} variant="secondary" onPress={onClose} />
         <Button label="Start" variant="primary" icon={Icons.Terminal} loading={busy} onPress={start} />
       </View>
     </View>
