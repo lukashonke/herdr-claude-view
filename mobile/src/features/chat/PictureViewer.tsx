@@ -6,7 +6,7 @@
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, View, useWindowDimensions } from "react-native";
 import { GestureDetector, useCompetingGestures, useExclusiveGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
@@ -23,18 +23,29 @@ import { Icon, Icons, Text, type IconComponent } from "@/ui";
 const MAX_ZOOM = 5;
 const DOUBLE_TAP_ZOOM = 2.5;
 
-/** The pictures the viewer shows; set by openPictures just before it navigates there. */
-const viewerState = createStore<{ pictures: readonly (PictureSource | null)[]; index: number }>(() => ({ pictures: [], index: 0 }));
+/** The pictures the viewer shows; set by openPictures just before it navigates there. `open`
+ *  while the viewer is on screen. */
+const viewerState = createStore<{ pictures: readonly (PictureSource | null)[]; index: number; open: boolean }>(() => ({ pictures: [], index: 0, open: false }));
 
 /** Show pictures full screen, starting at `index`. */
 export function openPictures(pictures: readonly (PictureSource | null)[], index: number) {
-  viewerState.setState({ pictures, index });
+  viewerState.setState({ pictures, index, open: true });
   router.push("/picture");
+}
+
+/**
+ * Whether the viewer is up. A chat under it still counts as on screen and keeps following its
+ * agent: the person only looks at a picture from it and comes straight back, so letting the watch
+ * go (and the meta age) would only make the chat catch up on return.
+ */
+export function useViewerOpen(): boolean {
+  return useStore(viewerState, (s) => s.open);
 }
 
 /** The viewer as its own screen (route /picture), so the status bar can turn light over it. */
 export function PictureViewer() {
   const { pictures, index } = useStore(viewerState);
+  useEffect(() => () => viewerState.setState({ open: false }), []);
   const [at, setAt] = useState(index);
   // A tap on the picture hides the controls, the next shows them again.
   const [chrome, setChrome] = useState(true);

@@ -18,7 +18,9 @@ import { detailParts, PLAN_TITLE } from "./prompt";
 const LONG_DETAIL_LINES = 6;
 const LONG_DETAIL_CHARS = 420;
 
-export function BlockedCard({ terminal, meta, onShowScreen, maxHeight }: { terminal: string; meta: SessionMeta; onShowScreen: () => void; maxHeight: number }) {
+/** `stale`: the meta is from before the current watch; the card stays (no layout jump) but its
+ *  options wait for a fresh meta, since the dialog may have been answered at the desktop. */
+export function BlockedCard({ terminal, meta, stale = false, onShowScreen, maxHeight }: { terminal: string; meta: SessionMeta; stale?: boolean; onShowScreen: () => void; maxHeight: number }) {
   const p = meta.prompt;
   if (!p)
     return (
@@ -35,10 +37,10 @@ export function BlockedCard({ terminal, meta, onShowScreen, maxHeight }: { termi
         <Button label="Screen" icon={Icons.Terminal} size="sm" variant="secondary" onPress={onShowScreen} />
       </View>
     );
-  return <PromptCard terminal={terminal} meta={meta} prompt={p} maxHeight={maxHeight} />;
+  return <PromptCard terminal={terminal} meta={meta} prompt={p} stale={stale} maxHeight={maxHeight} />;
 }
 
-function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string; meta: SessionMeta; prompt: Prompt; maxHeight: number }) {
+function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal: string; meta: SessionMeta; prompt: Prompt; stale: boolean; maxHeight: number }) {
   const connection = useConnection();
   const colors = useColors();
   // The option being answered, and the meta it was answered against: a newer meta ends it.
@@ -66,7 +68,7 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
   const clamp = (s: string | null) => (isLong(s) && !expanded ? LONG_DETAIL_LINES : undefined);
 
   const answer = async (option: string) => {
-    if (!connection || busy || sending.current) return;
+    if (!connection || busy || stale || sending.current) return;
     sending.current = true;
     haptic("tap");
     setError(null);
@@ -140,8 +142,9 @@ function PromptCard({ terminal, meta, prompt: p, maxHeight }: { terminal: string
                 key={o.id}
                 accessibilityRole="button"
                 accessibilityLabel={o.description ? `${o.label}. ${o.description}` : o.label}
-                accessibilityState={{ disabled: busy, selected: o.selected, busy: pressed }}
-                disabled={busy}
+                accessibilityState={{ disabled: busy || stale, selected: o.selected, busy: pressed }}
+                // Off, not dimmed, while stale: the fresh meta comes within a moment.
+                disabled={busy || stale}
                 onPress={() => answer(o.id)}
                 className={cn(
                   "min-h-11 flex-row items-center gap-3 rounded-md border px-3 py-2.5",

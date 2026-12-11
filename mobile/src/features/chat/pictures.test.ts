@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { addPicture, chatKey, chatUi, forgetComputer, getPictures, removePicture, restorePictures, takePictures, updatePicture } from "./chatStore";
 import {
+  attachAllowed,
   attachmentIds,
   firstEncoding,
   fitLongEdge,
@@ -35,6 +36,18 @@ describe("preparing a picture", () => {
     expect(needsJpeg(firstEncoding("image/png"), 400_000)).toBe(false);
     expect(needsJpeg(firstEncoding("image/png"), 2_400_000)).toBe(true);
     expect(needsJpeg(firstEncoding("image/jpeg"), 2_400_000)).toBe(false);
+  });
+});
+
+describe("offering pictures", () => {
+  it("only on a bridge that takes them, with room, while a message could go", () => {
+    const open = { feature: true, closed: false, offline: false, pictures: [] };
+    expect(attachAllowed(open)).toBe(true);
+    // A bridge from before 0.4.0: no picker, no camera permission, no upload that ends in a 404.
+    expect(attachAllowed({ ...open, feature: false })).toBe(false);
+    expect(attachAllowed({ ...open, closed: true })).toBe(false);
+    expect(attachAllowed({ ...open, offline: true })).toBe(false);
+    expect(attachAllowed({ ...open, pictures: ["a", "b", "c", "d"].map((k) => ready(k)) })).toBe(false);
   });
 });
 

@@ -15,13 +15,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, TextInput, View } from "react-native";
 
-import { RequestError } from "@/client/connection";
 import type { Gate } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
 import { pickFromPhotos, preparePicture, takePhoto } from "@/lib/pictureIo";
 import { useConnection } from "@/state/connect";
-import { useFeature } from "@/state/hooks";
+import { useConnectionStatus, useFeature } from "@/state/hooks";
 import { getSession } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
@@ -29,19 +28,24 @@ import { Button, Icon, Icons, Text } from "@/ui";
 import { BOTTOM_WIDTH } from "./layout";
 import { addPending, getPictures, removePicture, restorePictures, setDraft, takePictures, updatePending, useDraft, usePictures } from "./chatStore";
 import { AttachButton, AttachSheet, PictureStrip, type PictureSourceKind } from "./ComposerPictures";
-import { attachmentIds, hasMessage, MAX_PICTURES, pictureHold, roomFor } from "./pictures";
+import { attachAllowed, attachmentIds, hasMessage, MAX_PICTURES, pictureHold, roomFor } from "./pictures";
 import { attachPictures, retryPicture } from "./uploads";
 import { useChatKey } from "./useChatKey";
 import { countUserText } from "./feed";
-import { deliver, gateDraft, quoteDraft, sendStep, unsentInBox } from "./draft";
+import { deliver, gateDraft, quoteDraft, sendFailure, sendOutcome, sendStep } from "./draft";
 import { ChatIcons } from "./chatIcons";
 
 const MAX_LINES = 6;
 
 let sendSeq = 0;
 
-export function Composer({ terminal, gate }: { terminal: string; gate: Gate | null }) {
+/**
+ * `gate`: the input box's state from the session's meta, also a stale one (from before the chat
+ * was covered): the composer keeps showing it, and only `fresh` lets a send go.
+ */
+export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Gate | null; fresh: boolean }) {
   const connection = useConnection();
+  const online = useConnectionStatus().kind === "online";
   const colors = useColors();
   const type = useTypeScale();
   const key = useChatKey(terminal);
@@ -51,6 +55,9 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A send that may have gone or may sit in the box (the bridge couldn't confirm it): said
+  // quietly, and the message is not put back.
+  const [unsure, setUnsure] = useState<string | null>(null);
   // Set by a send the bridge refused for text in the box that no meta had reported yet: the
   // notice shows it at once. Cleared by the next gate.
   const [refusedOver, setRefusedOver] = useState<string | null>(null);
@@ -68,12 +75,14 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const draft = gateDraft(gate) ?? refusedOver;
   const closed = gate && !gate.ok && !draft ? gate.reason : null;
   const working = !!gate?.ok && gate.working;
-  const offline = !connection || !gate;
+  // Only a connection that isn't up reads as offline. A meta from before a re-watch keeps the
+  // field as it was, and Send waits for the fresh one.
+  const offline = !connection || !online;
   const hold = pictureHold(pictures);
-  const canSend = hasMessage(text, pictures) && !closed && !offline && !sending;
+  const canSend = hasMessage(text, pictures) && !closed && !offline && !!gate && fresh && !sending;
   // A bridge from before 0.4.0 can't take pictures: no button at all, not a disabled one.
   const picturesOn = useFeature("pictures");
-  const canAttach = picturesOn && !closed && !offline && roomFor(pictures) > 0;
+  const canAttach = attachAllowed({ feature: picturesOn, closed: !!closed, offline, pictures });
   // The text the notice shows, as of the last commit (what the person can have seen).
   const shown = useRef<string | null>(null);
   useEffect(() => {
@@ -97,6 +106,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     setDraft(key, "");
     setSending(true);
     setError(null);
+    setUnsure(null);
     const putBack = (picturesGone = false) => {
       updatePending(key, id, null);
       setDraft(key, body);
@@ -105,13 +115,20 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     };
     try {
       const g = await deliver(connection, terminal, body, step === "send-over-draft", attachmentIds(sent));
+      const outcome = sendOutcome(g);
       if (g.ok) {
         updatePending(key, id, { state: g.working ? "queued" : "sent" });
         haptic("success");
-      } else if (unsentInBox(g)) {
-        // The message and its pictures are in the box: not back into the draft.
+      } else if (outcome === "unsent") {
+        // The message and its pictures wait in the box: Enter sends them, a second send would
+        // paste them again.
         updatePending(key, id, null);
         setUnsent({ reason: g.reason, text: body });
+        haptic("warning");
+      } else if (outcome === "unconfirmed") {
+        // It may be in the box with someone's edits, or sent: nothing to resend or press.
+        updatePending(key, id, null);
+        setUnsure(g.reason);
         haptic("warning");
       } else {
         putBack();
@@ -121,8 +138,9 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
         haptic("warning");
       }
     } catch (e) {
-      putBack(e instanceof RequestError && e.status === 404 && sent.length > 0);
-      setError(e instanceof Error ? e.message : String(e));
+      const f = sendFailure(e, sent.length > 0);
+      putBack(f.picturesGone);
+      setError(f.reason);
       haptic("error");
     } finally {
       inflight.current = false;
@@ -172,7 +190,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
     ]);
   };
 
-  const note = error ?? closed ?? hold;
+  const note = error ?? unsure ?? closed ?? hold;
   const picturesFailed = pictures.some((p) => p.state.kind === "failed");
   const lineHeight = type.body.line;
 
@@ -190,8 +208,11 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
             <Text variant="label" tone={error ? "error" : "muted"} className="flex-1" numberOfLines={3}>
               {note}
             </Text>
-            {!!error && (
-              <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10} onPress={() => setError(null)} className="size-8 items-center justify-center">
+            {!!(error || unsure) && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Dismiss" hitSlop={10} onPress={() => {
+                  setError(null);
+                  setUnsure(null);
+                }} className="size-8 items-center justify-center">
                 <Icon icon={Icons.X} size={14} tone="fg-subtle" />
               </Pressable>
             )}
@@ -213,6 +234,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
                 onChangeText={(t) => {
                   setDraft(key, t);
                   if (error) setError(null);
+                  if (unsure) setUnsure(null);
                 }}
                 editable={!closed && !offline}
                 multiline

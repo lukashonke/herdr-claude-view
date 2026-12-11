@@ -116,3 +116,9 @@ export function pictureLabel(p: DraftPicture, index: number, count: number): str
       return `${which}, didn't upload: ${p.state.reason}`;
   }
 }
+
+/** Whether the composer offers adding pictures: only on a bridge that takes them (the "pictures"
+ *  feature), with room left, while a message could go. */
+export function attachAllowed(o: { feature: boolean; closed: boolean; offline: boolean; pictures: readonly DraftPicture[] }): boolean {
+  return o.feature && !o.closed && !o.offline && roomFor(o.pictures) > 0;
+}

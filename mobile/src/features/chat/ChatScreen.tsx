@@ -27,6 +27,7 @@ import { BlockedCard } from "./BlockedCard";
 import { clearPending, prunePending, savedPlace, savePlace, takeTabSwitch, toggleRow, useOpenRows, usePending, type Place } from "./chatStore";
 import { useChatKey } from "./useChatKey";
 import { Composer } from "./Composer";
+import { useViewerOpen } from "./PictureViewer";
 import { feed, unmatchedSends, type FeedEntry } from "./feed";
 import { FeedContext, type FeedActions } from "./feedContext";
 import { FEED_VIEWABILITY, FeedRow, WORK_ROW } from "./FeedRows";
@@ -41,7 +42,9 @@ const RESTORE_RETRIES_MS = [50, 150, 300, 600, 1000, 1400];
 
 
 export function ChatScreen({ terminal }: { terminal: string }) {
-  useWatch(terminal, useIsFocused());
+  // The picture viewer doesn't cover the chat for this: see useViewerOpen.
+  const viewing = useViewerOpen();
+  useWatch(terminal, useIsFocused() || viewing);
   const agent = useAgent(terminal);
   const session = useSession(terminal);
   // A meta from before the current watch (the chat was covered, or just reopened) may be out of
@@ -241,8 +244,9 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   const showScreen = () => pane.showScreen(terminal);
   const kb = useReanimatedKeyboardAnimation();
   const bottomStyle = useAnimatedStyle(() => ({ height: Math.max(-kb.height.value, insets.bottom) }));
-  // Never offer a dialog's options from a meta older than this watch: it may have been answered.
-  const blocked = state === "blocked" && !!meta && session.metaFresh;
+  // A dialog stays on screen across a re-watch (no jump to the composer and back), but its
+  // options only work on a fresh meta: an older one may have been answered at the desktop.
+  const blocked = state === "blocked" && !!meta && (session.metaFresh || meta.state === "blocked");
   const subtitle = [agent?.space, agent?.tab].filter(Boolean).join(" · ");
   const screenButton = <IconButton icon={Icons.Terminal} label="Show the terminal screen" onPress={showScreen} />;
 
@@ -337,10 +341,10 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
       {/* While Claude waits on a dialog the card takes the composer's place: nothing can be sent anyway. */}
       {blocked ? (
         <View className="w-full self-center" style={{ maxWidth: BOTTOM_WIDTH + 24 }}>
-          <BlockedCard terminal={terminal} meta={meta!} onShowScreen={showScreen} maxHeight={height * 0.62} />
+          <BlockedCard terminal={terminal} meta={meta!} stale={!session.metaFresh} onShowScreen={showScreen} maxHeight={height * 0.62} />
         </View>
       ) : (
-        (meta || connection) && <Composer terminal={terminal} gate={session.metaFresh ? (meta?.input ?? null) : null} />
+        (meta || connection) && <Composer terminal={terminal} gate={meta?.input ?? null} fresh={session.metaFresh} />
       )}
       <Animated.View style={bottomStyle} className="bg-screen" />
     </View>
