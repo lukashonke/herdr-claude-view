@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CHECK_INTERVAL_MS, classifyCheck, demoBuild, downloadReason, parseAppBuild, shouldCheck, sizeText, updateStep, wantsAttention, type AppBuild, type UpdateState } from "./model";
+import { announces, CHECK_INTERVAL_MS, classifyCheck, demoBuild, downloadReason, parseAppBuild, shouldCheck, sizeText, updateStep, wantsAttention, type AppBuild, type UpdateState } from "./model";
 
 const build = (versionCode = 5, sha = "a"): AppBuild => ({ version: `0.4.${versionCode - 4}`, versionCode, bytes: 1000, sha256: sha.repeat(64), md5: "b".repeat(32) });
 const json = (b: AppBuild) => JSON.stringify(b);
@@ -118,6 +118,19 @@ describe("updateStep", () => {
 
   it("reset forgets the last computer", () => {
     expect(updateStep({ phase: "ready", build: build() }, { type: "reset" })).toEqual({ phase: "idle" });
+  });
+});
+
+describe("announces", () => {
+  it("speaks phase changes, not progress, not the first state, not a vanishing row", () => {
+    expect(announces(null, "available")).toBe(false);
+    expect(announces("available", "downloading")).toBe(true);
+    expect(announces("downloading", "downloading")).toBe(false);
+    expect(announces("downloading", "verifying")).toBe(true);
+    expect(announces("downloading", "downloadFailed")).toBe(true);
+    expect(announces("verifying", "ready")).toBe(true);
+    expect(announces("current", "idle")).toBe(false);
+    expect(announces("checking", "unsupported")).toBe(false);
   });
 });
 

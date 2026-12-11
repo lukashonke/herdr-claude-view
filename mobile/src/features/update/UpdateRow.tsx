@@ -1,20 +1,35 @@
 // The update's place in Settings → About: one row that says where the update stands and offers
 // the next step. Quiet by design: no dialog, no banner; the Settings button's dot points here.
-import type { ReactNode } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { useEffect, useRef, type ReactNode } from "react";
+import { AccessibilityInfo, ActivityIndicator, View } from "react-native";
 
 import { spokenTime } from "@/lib/time";
 import { useColors } from "@/theme/appearance";
 import { Button, Icon, Icons, Text, type IconTone } from "@/ui";
 import type { IconComponent } from "@/ui/icons";
-import { sizeText, type UpdateState } from "./model";
+import { announces, sizeText, type UpdateState } from "./model";
 import { allowInstalls, cancelUpdate, checkForUpdate, downloadUpdate, installUpdate, useUpdate } from "./runtime";
+
+const ANNOUNCE_AFTER_MS = 400;
 
 /** The row for the current update state, or null when there is nothing to say. */
 export function UpdateRow({ computer }: { computer: string }) {
   const state = useUpdate((s) => s.state);
   const demo = useUpdate((s) => s.demo);
   const view = describe(state, computer, demo);
+  // Say the new state when the phase changes (download started, finished, failed, …), once it has
+  // held for a moment, so a phase that passes at once (ready → permission) isn't spoken and cut off.
+  // The download's "x MB of y MB" is not announced step by step; it is read when the row is focused.
+  const spoken = useRef<UpdateState["phase"] | null>(null);
+  useEffect(() => {
+    const prev = spoken.current;
+    spoken.current = state.phase;
+    if (!view || !announces(prev, state.phase)) return;
+    const detail = state.phase === "downloading" ? "" : view.subtitle;
+    const text = detail ? `${view.title.replace(/[.…]$/, "")}. ${detail}` : view.title;
+    const timer = setTimeout(() => AccessibilityInfo.announceForAccessibility(text), ANNOUNCE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [state.phase]); // only the phase decides; `view` follows from it
   if (!view) return null;
   return <UpdateRowView {...view} progress={state.phase === "downloading" ? state.received / Math.max(1, state.total) : undefined} />;
 }
@@ -108,7 +123,7 @@ export function UpdateRowView({ title, subtitle, icon, tone = "fg-muted", busy, 
   if (busy) leading = <ActivityIndicator size="small" color={colors["fg-muted"]} />;
   else if (icon) leading = <Icon icon={icon} tone={tone} />;
   return (
-    <View className="flex-row gap-3 px-4 py-3" accessibilityLiveRegion="polite">
+    <View className="flex-row gap-3 px-4 py-3">
       <View className="w-7 items-center pt-0.5">{leading}</View>
       <View className="min-w-0 flex-1 gap-2">
         <View>

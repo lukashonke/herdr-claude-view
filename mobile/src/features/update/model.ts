@@ -165,6 +165,13 @@ export function wantsAttention(s: UpdateState): boolean {
 }
 
 /** "48.1 MB" / "820 kB". */
+/** Whether the row should say its new state aloud. Only a change of phase while the row is on
+ *  screen: not the first state it shows (opening Settings), not each step of a download's
+ *  progress (that stays readable on focus), and not a row that disappears. */
+export function announces(prev: UpdateState["phase"] | null, next: UpdateState["phase"]): boolean {
+  return prev !== null && prev !== next && next !== "idle" && next !== "unsupported";
+}
+
 /** A failed download's native error, as one sentence for the row. expo-file-system rejects with
  *  "Call to function … has been rejected." and puts the cause ("Unable to download a file: HTTP
  *  404", "…: Failed to connect to …") on a later line. */
