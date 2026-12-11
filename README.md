@@ -185,16 +185,21 @@ the machine's name.
   and the same `x` test proves the box is empty. It never presses `esc esc` on an empty box,
   which opens Claude's Rewind menu, or `ctrl+c`, which arms "ctrl+c again to exit"; a menu that
   opens anyway is closed with one `esc` and reported. It takes about a second.
-- **One answer per dialog.** An option id is the option's number and 64 bits of SHA-256 over the
-  dialog (its kind, question, the command or plan, every option) and the blocked state it was
-  read in (herdr's `status_ms` and `turn`). An answer re-reads the screen and presses the digit
-  only if Claude is still blocked, the dialog parses to the same id, and nothing was answered in
-  that blocked state yet. A double tap or a retry gets 409, also when the next dialog looks the
-  same. A dialog whose top (or the plan's frame) scrolled off the screen isn't read at all: what
-  would be approved can't be shown, and the app shows the screen instead. **One race remains:**
-  the person can answer on the computer between the bridge's read and herdr's key press (`hc keys`
-  waits for about 3 s of quiet first). The digit then lands in whatever is on the screen: as a
-  stray character in Claude's input box, or as a choice in a dialog that opened meanwhile.
+- **One answer per dialog screen.** An option id is the option's number and 64 bits of SHA-256
+  over the dialog (its kind, question, the command or plan, its steps, every option and its
+  tick) and the blocked state it was read in (herdr's `status_ms` and `turn`). An answer re-reads
+  the screen and presses keys only if Claude is still blocked, the dialog parses to the same id,
+  and that screen wasn't answered yet. A double tap or a retry gets 409, also when the next
+  dialog looks the same. A dialog with several steps changes with every answer, so each step
+  takes one; a step that didn't change can be tried again after 8 s. The keys are planned from
+  where the cursor is: a digit picks or ticks an option only from a plain option (in a text
+  field it would be typed), so the cursor is moved first when needed; free text is pasted into
+  the option's field with `hc send --force`. A dialog whose top (or the plan's frame) scrolled
+  off the screen isn't read at all: what would be approved can't be shown, and the app shows the
+  screen instead. **One race remains:** the person can answer on the computer between the
+  bridge's read and herdr's key press (`hc keys` waits for about 3 s of quiet first). The keys
+  then land in whatever is on the screen: as stray characters in Claude's input box, or as a
+  choice in a dialog that opened meanwhile.
 - **Errors don't stop the server.** A transcript that vanishes or can't be read mid-read gives
   nothing rather than an exception; timer and promise callbacks log their errors, and the process
   logs any uncaught error and keeps serving the page and the phone. Every write is logged to the server log with
@@ -250,6 +255,13 @@ the machine's name.
   shows) and gives its shell the `hcv.phone` label (`hc label`), so it counts toward the same 10
   and shows in the inbox. A `run` line is typed as for a new terminal. Every one is logged
   without its folder, name or `run` text.
+- **Closing and renaming.** `POST /m/spaces/:id` and `POST /m/t/:id/tab` (the tab that holds
+  that terminal) take `{ op: "close" }` or `{ op: "rename", name }`. The bridge checks in
+  `herdr-app ls` that the space or the tab is open on this machine, then runs the Herdr app's own
+  command (`space.close`, `tab.close` with `confirmed: true`, `space.rename`, `tab.rename`).
+  Closing ends the terminals inside without a question on the computer: the app asks first.
+  Hibernating, waking and priorities are not here: the Herdr app has no commands for them.
+  Logged with the space id or the terminal, never the name.
 - **The app's update.** `GET /m/app` describes `mobile/dist/herdr-chat.apk` (next to the bridge's
   code; `HERDR_CLAUDE_VIEW_APP_DIR` overrides the folder) from its sidecar `herdr-chat.json`, and
   `GET /m/app/apk` serves the file. A build is offered only while the APK's size, SHA-256 and MD5
@@ -295,10 +307,14 @@ the machine's name.
   folder of a running Claude comes from its environment (`ps eww`, after the command line), cached
   per pid and process start time.
 - **Dialogs.** When the agent is blocked, the screen is read and turned into a `Prompt` only for
-  dialogs known for sure: a permission request ("Do you want to …?"), one single-choice question
-  from AskUserQuestion, and plan approval. Options that open a text field ("Type something else",
-  "Tell Claude what to change") are left out. Several questions, multiple choice and any other
-  dialog give `prompt: null`, and the app shows the screen with a key bar.
+  dialogs known for sure: a permission request ("Do you want to …?"), questions from
+  AskUserQuestion, and plan approval. A dialog with several questions is read a step at a time
+  (`steps` names them all; the last step reviews the answers), multiple choice carries each
+  option's tick and its Next/Submit row, and an option that opens a text field ("Type something
+  else", "Tell Claude what to change") is an `input` option that takes typed text. Footers are
+  matched in any case: Claude Code 2.1 writes them in lower case. Amending a permission ("tab
+  to amend") and any other dialog are not read: `prompt: null`, and the app shows the screen
+  with a key bar.
 
 ### Settings
 

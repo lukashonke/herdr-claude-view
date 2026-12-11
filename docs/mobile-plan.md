@@ -228,8 +228,14 @@ no layout jumps when rows fold. `mobile/DESIGN.md` records the tokens and rules 
   stale answer gets 409 "The dialog changed": show the reason and wait for the next `meta`. The
   bridge presses the option's digit after herdr's ~3 s quiet wait, so disable the buttons and
   show progress until the next `meta` arrives.
-- Recognized dialogs: permission requests, one single-choice question, plan approval. Options
-  can carry `description`. Everything else is `prompt: null`: show the Screen fallback.
+- Recognized dialogs: permission requests, questions (one or several, single or multiple
+  choice), plan approval. Options can carry `description`. Everything else is `prompt: null`:
+  show the Screen fallback.
+- From 0.5.0 a dialog with several questions comes a step at a time: `steps` lists them, each
+  answer brings the next `meta` with the next step (new option ids every time), `checked` and
+  `confirm` describe a multiple-choice list, an `input` option takes `{ option, text }`, and
+  `{ move: "back" | "next" }` goes between steps (and presses Next/Submit). The terminal marks
+  the current step by color only, so the bridge can't say which one it is.
 - **Interrupt** answers 409 unless the agent is working. After an interrupt, Claude Code puts the
   interrupted prompt back into its input box, so the gate closes with "There's text in Claude's
   input box". Offer "Clear the draft" (keys `esc`, `esc`) ONLY when the gate reports a draft:
@@ -324,3 +330,15 @@ no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
   doesn't write the desktop's own state, where the Personal list lives.
 - A dev bridge with `HERDR_CLAUDE_VIEW_WRITE_ALLOW` set refuses new spaces (403) unless
   `space:new` is listed. Reading folders is never held back by it.
+
+## 0.5.0: every dialog, closing and renaming (bridge side)
+
+- `POST /m/t/:id/answer` takes `{ option }`, `{ option, text }` or `{ move }` (see `Prompt` in
+  `src/protocol.ts`). 409 with a reason when the dialog changed, the answer doesn't fit the
+  option, or that screen was answered already.
+- Feature `"manage"`: `POST /m/spaces/:id` and `POST /m/t/:id/tab` with `{ op: "close" }` or
+  `{ op: "rename", name }` (one line, at most 60 characters, "" for the automatic name) → Action.
+  404 not open any more, 502 Herdr refused. The app confirms a close itself; the `agents` and
+  `sidebar` frames show the result.
+- A dev bridge with `HERDR_CLAUDE_VIEW_WRITE_ALLOW` set needs `space:<id>` for a space, and the
+  terminal itself for its tab.

@@ -203,6 +203,12 @@ workspace), which lands in `sidebarStore`. All list logic is pure and tested in
 `model.ts` builds the rows (`buildInbox`), and `options.ts` holds the List options and reads
 saved ones of any older shape. `prefs.ts` persists them.
 
+- **Space and tab actions** (0.5.0, when the bridge lists `"manage"`): a long press on a space
+  (its header, or its row in the Spaces view) and a tap on the space's name above an open chat
+  open a sheet with *New terminal*, *Rename space…* and *Close space…*; a long press on a tab in
+  the tab strip offers *Open beside*, *Rename tab…* and *Close tab…*, and the agent actions
+  sheet has the last two as well. Closing asks first and says how many terminals end; a chat
+  whose terminal was closed goes back to the list. `ManageSheet.tsx`, wording in `manage.ts`.
 - **View Spaces** (0.4.2; *Agents* is the default): one row per open space and no agent rows,
   in the order of *Group by space* below, also a space without agents, as on the desktop. A row
   shows the avatar, name and git state, a state dot and counts ("1 needs you · 2 working · 3
