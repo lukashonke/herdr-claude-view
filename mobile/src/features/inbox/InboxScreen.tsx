@@ -357,7 +357,7 @@ function InboxHeader({ elevated }: { elevated: boolean }) {
               haptic("tap");
               setSwitcher(true);
             }}
-            className="min-h-11 justify-center self-start"
+            className="min-h-11 max-w-full justify-center self-start"
           >
             {title}
             <Text variant="caption" tone={status.kind === "denied" ? "error" : status.kind === "offline" ? "blocked" : "muted"} numberOfLines={1}>
