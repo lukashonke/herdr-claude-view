@@ -104,6 +104,9 @@ send a message, interrupt, press keys, answer the dialog, mark seen.
   in that space's folder, optionally with one command line typed into it. Together with typing,
   this means a paired phone can run any command as you. Treat the token like an SSH key:
   `herdr-claude-view pair --rotate` revokes it.
+- **Make a new space**: see the names of the folders on this computer (hidden ones left out) to
+  pick one, and open a Herdr space in it with a plain shell, optionally with one command line
+  typed into it.
 - Download the phone app's own Android build, when `mobile/dist` has one (see below).
 
 <p>
@@ -234,19 +237,26 @@ the machine's name.
   spaces (`herdr-app ls`), then runs `hc run --bg --no-parent` with no program (the login shell)
   in the space's folder and Herdr's `herdr.space` and a new `herdr.tab` label; the Herdr app
   adopts that as a new tab in the space without switching the desktop's view. With no parent it
-  outlives the bridge. A `name` also names the tab (`herdr-app do tab.rename`, the only command
-  the bridge sends the app). A `run` line (one line, no control characters) is typed once the
+  outlives the bridge. A `name` also names the tab (`herdr-app do tab.rename`, besides
+  `space.new` the only command the bridge sends the app). A `run` line (one line, no control characters) is typed once the
   shell shows its prompt. The terminal carries the `hcv.phone` label, which keeps it in the inbox
   as a `shell` row while no agent runs in it. At most 10 of them may be open at once (counted by
   that label, one start at a time); more get 429 until some are closed. Every start is logged
   with its space, never the `run` text.
+- **New spaces.** `GET /m/folders?path=…` lists one folder's subfolders by name (no files, no
+  hidden folders, at most 500), with the folders that hold the open spaces' folders as places to
+  start from. `POST /m/spaces` checks that the folder exists, then asks the Herdr app for the
+  space (`herdr-app do space.new` with `focus: false`, so the desktop keeps showing what it
+  shows) and gives its shell the `hcv.phone` label (`hc label`), so it counts toward the same 10
+  and shows in the inbox. A `run` line is typed as for a new terminal. Every one is logged
+  without its folder, name or `run` text.
 - **The app's update.** `GET /m/app` describes `mobile/dist/herdr-chat.apk` (next to the bridge's
   code; `HERDR_CLAUDE_VIEW_APP_DIR` overrides the folder) from its sidecar `herdr-chat.json`, and
   `GET /m/app/apk` serves the file. A build is offered only while the APK's size, SHA-256 and MD5
   match the sidecar; they are checked again only when either file's size or mtime changes.
 - **Write allowlist for development.** With `HERDR_CLAUDE_VIEW_WRITE_ALLOW=t7,my-test` (addresses
   or names), every write to any other terminal is refused. New terminals are refused too, except
-  in spaces listed as `space:<id>`.
+  in spaces listed as `space:<id>`, and new spaces unless `space:new` is listed.
 
 ### What the bridge reads
 
@@ -299,7 +309,7 @@ the machine's name.
 | `HERDR_CLAUDE_VIEW_LISTEN_INSECURE` | (none) | `1` also allows other IP addresses (a LAN). Never `0.0.0.0` or `::`. |
 | `HERDR_CLAUDE_VIEW_STATE` | `~/.local/state/herdr-claude-view` | Hook mappings, the token, the server log. |
 | `HERDR_APP_HOME` | `~/.config/herdr-app` | Where the Herdr app keeps shared.json (read for the phone's sidebar). |
-| `HERDR_CLAUDE_VIEW_WRITE_ALLOW` | (none) | Only these terminals (addresses or names) accept writes, and new terminals start only in spaces listed as `space:<id>`. |
+| `HERDR_CLAUDE_VIEW_WRITE_ALLOW` | (none) | Only these terminals (addresses or names) accept writes, new terminals start only in spaces listed as `space:<id>`, and new spaces are made only with `space:new` listed. |
 | `HERDR_CLAUDE_VIEW_APP_DIR` | `mobile/dist` next to the code | Where the phone app's release build and its sidecar are. |
 
 A development bridge, beside the real server, that can only write to one throwaway terminal:

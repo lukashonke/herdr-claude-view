@@ -175,6 +175,15 @@ and keeps waiting. Start comes back only after a refusal or a failed request, ne
 bridge has started one. A shell that runs
 no agent shows a terminal glyph instead of the state dot, and "No agent running".
 
+New space (0.4.1, when the bridge lists `"spaces"`): "New space" as the agent list's last row
+(and the empty list's button) opens a sheet in two steps. First the folder: the computer's
+folders one level at a time (it opens where the last space's folder was, else in the home folder),
+an Up button, the home folder and the bridge's `places` as chips, a field that filters the folder
+shown, and "Use <folder>". Then an optional name (the folder's name otherwise) and the same Run
+line as a new terminal. Create waits for the space's shell in the agents list and opens it, with
+the new terminal's rules (never offered again once the bridge made the space). The space lands in
+the desktop's Default workspace.
+
 Demo mode: with no machine paired, "Try the demo" runs the whole app on bundled invented data
 (a fake connection that implements the same client interface). This is also how screens are
 developed and screenshotted without the real bridge, and how the two sides are built in parallel.
@@ -295,3 +304,21 @@ no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
   `{ "version": "0.4.0", "versionCode": 5, "bytes": 45123456, "sha256": "<64 hex>", "md5": "<32 hex>" }`.
   Write the sidecar after the APK (a rename into place), so the bridge never pairs a new APK with
   an old sidecar for long; a mismatch only means "no build" until both agree.
+
+## 0.4.1: new spaces (bridge side)
+
+- `hello.features` / `Health.features` gain `"spaces"`.
+- `GET /m/folders?path=<absolute>` → `Folders` (`{ path, parent, home, folders, more?, places }`);
+  no `path`: the home folder. Names only, sorted with numbers in order, hidden folders left out,
+  links to folders included, at most 500 (`more: true` beyond). `places`: the folders holding the
+  open spaces' folders, the ones holding most first, at most 8, never the home folder or the top.
+  400 not absolute, 404 no such folder, 403 unreadable.
+- `POST /m/spaces` `{ folder, name?, run? }` → `{ space, terminal }`. The Herdr app makes the space
+  (`space.new`, `focus: false`); its shell gets the `hcv.phone` label and so shows as a "shell"
+  row, titled after its folder, and counts toward the 10 phone-started terminals (429 beyond).
+  `name`: one line of at most 60 characters. `run` as for a new terminal. 404 no such folder,
+  502 Herdr couldn't make it (its own reason when it gave one).
+- The new space is in the `sidebar` frame within about 3 s, in the Default workspace: the bridge
+  doesn't write the desktop's own state, where the Personal list lives.
+- A dev bridge with `HERDR_CLAUDE_VIEW_WRITE_ALLOW` set refuses new spaces (403) unless
+  `space:new` is listed. Reading folders is never held back by it.

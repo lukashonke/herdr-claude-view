@@ -30,7 +30,8 @@ Tailscale app signed in on the phone). The bridge is part of the desktop ⌘I se
    ```
 
    The link under the code should start `herdrchat://pair?url=http%3A%2F%2F100.`. Anyone with it
-   can read your agents' chats and terminals, type into them, and start new terminals: that is,
+   can read your agents' chats and terminals, type into them, start new terminals and spaces, and
+   see your folders' names: that is,
    run any command as you on this computer. Treat it like an SSH key; `pair --rotate` makes a new
    token and unpairs every phone.
 3. **Install the app**: `mobile/dist/herdr-chat.apk` (build it with `npm run android:release` in
@@ -283,7 +284,7 @@ From 720 dp (two panes of 360 dp) a second agent can sit right of the first
 Screenshots: `docs/screenshots/mobile/{light,dark}-inbox.png`, `{light,dark}-list-options.png`,
 `{light,dark}-wide.png` (a space open beside the list), `{light,dark}-wide-collapsed.png` (the list
 hidden), `{light,dark}-chat-{folded,unfolded}.png` (a chat with its space's tabs),
-`{light,dark}-two-panes.png` (two agents beside the list) and `{light,dark}-new-terminal.png`.
+`{light,dark}-two-panes.png` (two agents beside the list), `{light,dark}-new-terminal.png` and `{light,dark}-new-space.png`.
 
 ## New terminal
 
