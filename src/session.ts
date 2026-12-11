@@ -236,6 +236,12 @@ export class SessionFeed {
     this.broadcast({ type: "unavailable", terminal: this.terminal, reason });
   }
 
+  /** A key was just pressed in the terminal: read the gate and the dialog again now and once
+   *  more shortly after (the screen redraws within a moment), not at the next tick. */
+  pokeMeta() {
+    for (const ms of [250, 1000]) setTimeout(() => void this.refreshMeta().catch(() => {}), ms);
+  }
+
   private async refreshMeta() {
     if (this.metaBusy) return;
     this.metaBusy = true;
@@ -284,6 +290,11 @@ export class Sessions {
   ) {}
 
   /** The terminal's feed; null when the bridge already follows as many as it may. */
+  /** See SessionFeed.pokeMeta; nothing when no phone watches the terminal. */
+  poke(terminal: string) {
+    this.feeds.get(terminal)?.pokeMeta();
+  }
+
   get(terminal: string): SessionFeed | null {
     let f = this.feeds.get(terminal);
     if (!f) {

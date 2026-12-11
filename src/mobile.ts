@@ -431,6 +431,7 @@ export class Mobile {
       const r = await hc(["send", "--force", "--json", "--", terminal, plan.text], 20_000);
       if (r.code !== 0) return failed(r, "Couldn't type the text");
     }
+    this.sessions.poke(terminal);
     return action(200);
   }
 

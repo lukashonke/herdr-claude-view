@@ -4,6 +4,7 @@
 // a blocked agent with a readable prompt and one without, and a live session (see liveLedger.ts).
 import type { AgentSummary, Prompt, Screen, Sidebar } from "../protocol";
 import { turn, type Turn } from "./build";
+import type { DemoQuestion } from "./dialog";
 import { DEMO_PICTURE } from "./pictures";
 
 export const DEMO_MACHINE = "demo-mac";
@@ -302,20 +303,33 @@ export const CHECKOUT_PROMPT: Prompt = {
   ],
 };
 
-/** A single-choice question whose options carry a description line (t11). */
-export const CACHE_PROMPT: Prompt = {
-  kind: "question",
-  title: "Which cache should I add for session lookups?",
-  detail: "",
-  options: [
-    { id: "memory", label: "In-process LRU", description: "Fastest, but each of the 6 pods keeps its own copy, so a logout takes up to 60 s to reach all of them.", selected: true },
-    { id: "redis", label: "Redis", description: "One shared cache. Adds about 1 ms per lookup and a dependency we already run.", selected: false },
-    { id: "none", label: "No cache, add an index", description: "An index on sessions(token_hash) alone brings p95 to about 6 ms.", selected: false },
-  ],
-};
+/** A dialog with two questions (t11): one choice with descriptions, then multiple choice. */
+export const CACHE_QUESTIONS: readonly DemoQuestion[] = [
+  {
+    label: "Cache",
+    title: "Which cache should I add for session lookups?",
+    options: [
+      { label: "In-process LRU", description: "Fastest, but each of the 6 pods keeps its own copy, so a logout takes up to 60 s to reach all of them." },
+      { label: "Redis", description: "One shared cache. Adds about 1 ms per lookup and a dependency we already run." },
+      { label: "No cache, add an index", description: "An index on sessions(token_hash) alone brings p95 to about 6 ms." },
+    ],
+  },
+  {
+    label: "Rollout",
+    title: "Where should it go live first?",
+    multi: true,
+    options: [
+      { label: "Staging", description: "Safe, but the traffic there is synthetic." },
+      { label: "EU pods", description: "A third of real traffic." },
+      { label: "Everywhere", description: "All six pods at once." },
+    ],
+  },
+];
 
-/** The dialog each blocked demo agent shows. A blocked agent missing here has an unreadable one. */
-export const DEMO_PROMPTS: Readonly<Record<string, Prompt>> = { t1: CHECKOUT_PROMPT, t11: CACHE_PROMPT };
+/** The dialog each blocked demo agent shows, unless it has questions (DEMO_QUESTIONS). A blocked
+ *  agent in neither has an unreadable one. */
+export const DEMO_PROMPTS: Readonly<Record<string, Prompt>> = { t1: CHECKOUT_PROMPT };
+export const DEMO_QUESTIONS: Readonly<Record<string, readonly DemoQuestion[]>> = { t11: CACHE_QUESTIONS };
 
 // ------------------------------------------------------------------ sessions
 

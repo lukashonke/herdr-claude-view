@@ -4,6 +4,19 @@ import type { Prompt } from "@/client/protocol";
 /** Claude's plan approval arrives as a permission prompt with this title. */
 export const PLAN_TITLE = "Would you like to proceed?";
 
+/** The last step of a dialog with several questions: the answers so far, and whether to send them. */
+export const REVIEW_TITLE = "Review your answers";
+
+/** A dialog that takes several answers: it has steps, or a multiple-choice list with its own
+ *  row to go on. Each answer brings the same dialog back changed, not the next one. */
+export const isStepwise = (p: Pick<Prompt, "steps" | "confirm">) => !!p.steps || !!p.confirm;
+
+/** What the row under the options offers. `skip`: go on without answering this step. */
+export function stepActions(p: Pick<Prompt, "steps" | "confirm" | "title">): { back: boolean; next: "Next" | "Submit" | "Skip" | null } {
+  const review = p.title === REVIEW_TITLE;
+  return { back: !!p.steps, next: p.confirm ?? (p.steps && !review ? "Skip" : null) };
+}
+
 export interface DetailParts {
   /** The dialog's own heading ("Bash command", "Create file", "Edit file"), shown small. */
   label: string | null;

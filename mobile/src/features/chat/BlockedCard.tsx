@@ -2,21 +2,30 @@
 // and one button per option. The bridge presses the option's key after herdr's quiet wait
 // (about 3 s), so a pressed option shows progress and every button stays off until the next
 // `meta` arrives. A refusal (409: "already answered", "The dialog changed") shows its reason and
-// keeps the buttons off until the next `meta`: the bridge takes one answer per dialog. When the dialog could not be
-// read (`prompt: null`), the card offers the terminal screen instead.
+// keeps the buttons off until the next `meta`: the bridge takes one answer per dialog screen.
+//
+// A dialog with several questions comes a step at a time: each answer brings the next `meta` with
+// the next step (or the same one with a box ticked), the names of all steps stay on top, and the
+// row under the options goes back and on. A free-text option is a text field with its own send
+// button. When the dialog could not be read (`prompt: null`), the card offers the terminal screen
+// instead.
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, View } from "react-native";
 
-import type { Prompt, SessionMeta } from "@/client/protocol";
+import type { AnswerBody, Prompt, SessionMeta } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
 import { useConnection } from "@/state/connect";
 import { useColors } from "@/theme/appearance";
-import { Button, Icon, Icons, Text } from "@/ui";
-import { detailParts, PLAN_TITLE } from "./prompt";
+import { Button, Icon, IconButton, Icons, Text, TextField } from "@/ui";
+import { detailParts, isStepwise, PLAN_TITLE, stepActions } from "./prompt";
 
 const LONG_DETAIL_LINES = 6;
 const LONG_DETAIL_CHARS = 420;
+/** A step that didn't change this long after an answer (going back from the first one, a key the
+ *  dialog ignored) can be answered again. */
+const STEP_WAIT_MS = 10_000;
+const ANSWER_MAX = 2000;
 
 /** `stale`: the meta is from before the current watch; the card stays (no layout jump) but its
  *  options wait for a fresh meta, since the dialog may have been answered at the desktop. */
@@ -44,7 +53,9 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
   const connection = useConnection();
   const colors = useColors();
   // The option being answered, and the meta it was answered against: a newer meta ends it.
-  const [answering, setAnswering] = useState<{ option: string; meta: SessionMeta } | null>(null);
+  const [answering, setAnswering] = useState<{ what: string; meta: SessionMeta } | null>(null);
+  // What is typed into the free-text options, by their place in the list (ids change every step).
+  const [texts, setTexts] = useState<Record<number, string>>({});
   // The meta whose answer the bridge refused: retrying the same dialog only gets refused again.
   const [refused, setRefused] = useState<SessionMeta | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +68,14 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
   useEffect(() => {
     setError(null);
     setExpanded(false);
+    setTexts({});
   }, [p.title, p.detail]);
+  const stepwise = isStepwise(p);
+  useEffect(() => {
+    if (!answering || !stepwise) return;
+    const t = setTimeout(() => setAnswering((a) => (a === answering ? null : a)), STEP_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [answering, stepwise]);
 
   const waiting = !!answering && answering.meta === meta;
   const busy = waiting || refused === meta;
@@ -67,14 +85,16 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
   const long = isLong(code) || isLong(note);
   const clamp = (s: string | null) => (isLong(s) && !expanded ? LONG_DETAIL_LINES : undefined);
 
-  const answer = async (option: string) => {
+  const actions = stepActions(p);
+
+  const answer = async (body: AnswerBody) => {
     if (!connection || busy || stale || sending.current) return;
     sending.current = true;
     haptic("tap");
     setError(null);
-    setAnswering({ option, meta });
+    setAnswering({ what: "move" in body ? body.move : body.option, meta });
     try {
-      const r = await connection.answer(terminal, option);
+      const r = await connection.answer(terminal, body);
       if (r.ok) haptic("success");
       else {
         setAnswering(null);
@@ -101,6 +121,7 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
         </Text>
       </View>
       <ScrollView nestedScrollEnabled bounces={false} contentContainerClassName="gap-2.5 px-3.5 pb-3.5 pt-3">
+        {!!p.steps && <Steps steps={p.steps} />}
         <Text weight="semibold">{p.title}</Text>
         {(!!code || !!note) && (
           <View className="gap-1.5">
@@ -136,34 +157,70 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
         )}
         <View className="gap-2">
           {p.options.map((o, i) => {
-            const pressed = answering?.option === o.id && waiting;
+            const pressed = answering?.what === o.id && waiting;
+            if (o.input) {
+              const text = texts[i] ?? o.value ?? "";
+              const line = text.replace(/[\r\n]+/g, " ").trim();
+              // Emptied: takes a typed answer back. Nothing typed and nothing to take back: off.
+              const can = !busy && !stale && (!!line || !!o.value) && line !== (o.value ?? "");
+              const submit = () => can && answer({ option: o.id, text: line });
+              return (
+                <TextField
+                  key={i}
+                  value={text}
+                  onChangeText={(t) => setTexts((all) => ({ ...all, [i]: t }))}
+                  placeholder={o.label}
+                  accessibilityLabel={o.label}
+                  maxLength={ANSWER_MAX}
+                  editable={!busy && !stale}
+                  returnKeyType="send"
+                  submitBehavior="blurAndSubmit"
+                  onSubmitEditing={submit}
+                  className={cn(busy && !pressed && "opacity-50")}
+                  trailing={
+                    pressed ? (
+                      <View className="size-11 items-center justify-center">
+                        <ActivityIndicator size={14} color={colors.fg} />
+                      </View>
+                    ) : (
+                      <IconButton icon={o.checked !== undefined ? Icons.Check : Icons.ArrowUp} label={o.checked !== undefined ? "Add this answer" : "Send this answer"} size={18} disabled={!can} tone={can ? "accent-text" : "fg-subtle"} onPress={submit} />
+                    )
+                  }
+                />
+              );
+            }
+            const box = o.checked !== undefined;
+            // In a list of boxes the tick says what is chosen; the cursor means nothing on a phone.
+            const on = box ? !!o.checked : o.selected && !stepwise;
             return (
               <Pressable
                 key={o.id}
-                accessibilityRole="button"
+                accessibilityRole={box ? "checkbox" : "button"}
                 accessibilityLabel={o.description ? `${o.label}. ${o.description}` : o.label}
-                accessibilityState={{ disabled: busy || stale, selected: o.selected, busy: pressed }}
+                accessibilityState={{ disabled: busy || stale, busy: pressed, ...(box ? { checked: !!o.checked } : { selected: on }) }}
                 // Off, not dimmed, while stale: the fresh meta comes within a moment.
                 disabled={busy || stale}
-                onPress={() => answer(o.id)}
+                onPress={() => answer({ option: o.id })}
                 className={cn(
                   "min-h-11 flex-row items-center gap-3 rounded-md border px-3 py-2.5",
-                  o.selected ? "border-accent bg-accent-soft" : "border-border bg-surface-2",
+                  on ? "border-accent bg-accent-soft" : "border-border bg-surface-2",
                   busy && !pressed && "opacity-50",
                   "active:opacity-80",
                 )}
               >
-                <View className={cn("size-6 items-center justify-center rounded-full", o.selected ? "bg-accent" : "bg-surface-3")}>
+                <View className={cn("size-6 items-center justify-center", box ? "rounded-sm border" : "rounded-full", box ? (on ? "border-accent bg-accent" : "border-border-strong bg-surface") : on ? "bg-accent" : "bg-surface-3")}>
                   {pressed ? (
-                    <ActivityIndicator size={12} color={o.selected ? colors["accent-fg"] : colors.fg} />
+                    <ActivityIndicator size={12} color={on ? colors["accent-fg"] : colors.fg} />
+                  ) : box ? (
+                    on && <Icon icon={Icons.Check} size={14} tone="accent-fg" />
                   ) : (
-                    <Text variant="caption" weight="semibold" tone={o.selected ? "on-accent" : "muted"}>
+                    <Text variant="caption" weight="semibold" tone={on ? "on-accent" : "muted"}>
                       {i + 1}
                     </Text>
                   )}
                 </View>
                 <View className="min-w-0 flex-1 gap-0.5">
-                  <Text variant="label" weight={o.selected ? "semibold" : "medium"} tone={o.selected ? "accent" : "default"}>
+                  <Text variant="label" weight={on ? "semibold" : "medium"} tone={on ? "accent" : "default"}>
                     {o.label}
                   </Text>
                   {!!o.description && (
@@ -176,9 +233,28 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
             );
           })}
         </View>
+        {(actions.back || !!actions.next) && (
+          <View className="flex-row items-center justify-between gap-2">
+            {actions.back ? (
+              <Button label="Back" icon={Icons.ChevronLeft} size="sm" variant="ghost" disabled={busy || stale} loading={answering?.what === "back" && waiting} onPress={() => answer({ move: "back" })} />
+            ) : (
+              <View />
+            )}
+            {!!actions.next && (
+              <Button
+                label={actions.next}
+                size="sm"
+                variant={actions.next === "Skip" ? "ghost" : "primary"}
+                disabled={busy || stale}
+                loading={answering?.what === "next" && waiting}
+                onPress={() => answer({ move: "next" })}
+              />
+            )}
+          </View>
+        )}
         {waiting && (
           <Text variant="caption" tone="subtle">
-            Answering… Claude picks it up in a few seconds.
+            {stepwise ? "Answering… the next step comes in a few seconds." : "Answering… Claude picks it up in a few seconds."}
           </Text>
         )}
         {!!error && (
@@ -190,6 +266,26 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
           </View>
         )}
       </ScrollView>
+    </View>
+  );
+}
+
+/** The names of a dialog's steps, the answered ones ticked. Which one is on screen the terminal
+ *  shows by color only, so it isn't marked here. */
+function Steps({ steps }: { steps: NonNullable<Prompt["steps"]> }) {
+  return (
+    <View className="flex-row flex-wrap items-center gap-x-1.5 gap-y-1" accessibilityLabel={`Steps: ${steps.map((s) => (s.done ? `${s.label}, answered` : s.label)).join("; ")}`}>
+      {steps.map((s, i) => (
+        <View key={i} className="flex-row items-center gap-1.5">
+          {i > 0 && <Icon icon={Icons.ChevronRight} size={12} tone="fg-subtle" />}
+          <View className={cn("min-h-6 flex-row items-center gap-1 rounded-full px-2", s.done ? "bg-accent-soft" : "bg-surface-2")}>
+            {s.done && <Icon icon={Icons.Check} size={11} tone="accent-text" />}
+            <Text variant="caption" weight="medium" tone={s.done ? "accent" : "muted"} numberOfLines={1}>
+              {s.label}
+            </Text>
+          </View>
+        </View>
+      ))}
     </View>
   );
 }

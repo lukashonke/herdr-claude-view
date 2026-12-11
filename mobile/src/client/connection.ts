@@ -13,6 +13,8 @@ import type {
   Screen,
   SessionMeta,
   Sidebar,
+  AnswerBody,
+  ManageBody,
 } from "./protocol";
 
 export type ConnectionStatus =
@@ -98,7 +100,13 @@ export interface Connection {
   /** Empty Claude's input box (only when the gate reports a `draft` and Claude isn't working). */
   clearDraft(terminal: string): Promise<ActionResult>;
   interrupt(terminal: string): Promise<ActionResult>;
-  answer(terminal: string, option: string): Promise<ActionResult>;
+  /** Answer the dialog a blocked agent shows: an option (with the text for a free-text one), or
+   *  a move between the steps of a dialog with several questions. */
+  answer(terminal: string, answer: AnswerBody): Promise<ActionResult>;
+  /** Close or rename an open space on the computer. Closing ends its terminals. */
+  manageSpace(space: string, body: ManageBody): Promise<ActionResult>;
+  /** Close or rename the desktop tab that holds this terminal. Closing ends its terminals. */
+  manageTab(terminal: string, body: ManageBody): Promise<ActionResult>;
   keys(terminal: string, keys: KeyName[]): Promise<ActionResult>;
   seen(terminal: string): Promise<ActionResult>;
   /** Start a plain shell in a new desktop tab of an open space (`run` is typed into it once it is

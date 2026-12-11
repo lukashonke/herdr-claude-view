@@ -16,6 +16,8 @@ import type {
   Screen,
   SendBody,
   ServerFrame,
+  AnswerBody,
+  ManageBody,
 } from "./protocol";
 import { step, toStatus, type LinkEffect, type LinkEvent, type LinkState } from "./reconnect";
 
@@ -386,8 +388,12 @@ export class BridgeConnection implements Connection {
     return this.action(terminal, "interrupt");
   }
 
-  answer(terminal: string, option: string): Promise<ActionResult> {
-    return this.action(terminal, "answer", { option });
+  answer(terminal: string, answer: AnswerBody): Promise<ActionResult> {
+    return this.action(terminal, "answer", answer);
+  }
+
+  manageTab(terminal: string, body: ManageBody): Promise<ActionResult> {
+    return this.action(terminal, "tab", body);
   }
 
   keys(terminal: string, keys: KeyName[]): Promise<ActionResult> {
@@ -431,6 +437,10 @@ export class BridgeConnection implements Connection {
       if (e instanceof RequestError && e.status === 404) return { ok: false, reason: TOO_OLD_FOR_SPACES };
       return { ok: false, reason: e instanceof RequestError ? e.message : errorText(e) };
     }
+  }
+
+  manageSpace(space: string, body: ManageBody): Promise<ActionResult> {
+    return this.request<ActionResult>("POST", `/m/spaces/${encodeURIComponent(space)}`, body, "any-json");
   }
 
   private action(terminal: string, name: string, body?: unknown): Promise<ActionResult> {

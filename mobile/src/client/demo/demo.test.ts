@@ -79,7 +79,7 @@ describe("DemoConnection", () => {
     await vi.advanceTimersByTimeAsync(5);
     expect((await sent).ok).toBe(false);
 
-    const res = demo.answer("t1", "yes");
+    const res = demo.answer("t1", { option: "yes" });
     await vi.advanceTimersByTimeAsync(5);
     expect(await res).toEqual({ ok: true });
     // Like the bridge, the dialog closes a moment after the answer was accepted.
@@ -92,18 +92,71 @@ describe("DemoConnection", () => {
     expect(getSession("t1").results[tool.id]?.isError).toBe(false);
   });
 
-  it("the question prompt carries option descriptions; answering it finishes the agent", async () => {
+  it("a dialog with two questions is answered a step at a time, then reviewed and sent", async () => {
     demo.start();
     demo.watch("t11");
     await vi.advanceTimersByTimeAsync(600);
-    const prompt = getSession("t11").meta!.prompt!;
-    expect(prompt.kind).toBe("question");
-    expect(prompt.options.every((o) => (o.description ?? "").length > 0)).toBe(true);
-    const res = demo.answer("t11", "redis");
-    await vi.advanceTimersByTimeAsync(5);
-    expect(await res).toEqual({ ok: true });
+    const now = () => getSession("t11").meta!.prompt!;
+    const answer = async (a: Parameters<typeof demo.answer>[1]) => {
+      const res = demo.answer("t11", a);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(await res).toEqual({ ok: true });
+      await vi.advanceTimersByTimeAsync(600);
+    };
+    expect(now().steps?.map((s) => [s.label, s.done])).toEqual([["Cache", false], ["Rollout", false], ["Submit", false]]);
+    expect(now().options.slice(0, 3).every((o) => (o.description ?? "").length > 0)).toBe(true);
+    expect(now().options.at(-1)).toMatchObject({ input: true });
+    await answer({ option: now().options[1]!.id });
+    // Multiple choice: ticks, a typed answer, then Next.
+    expect(now()).toMatchObject({ title: "Where should it go live first?", confirm: "Next" });
+    await answer({ option: now().options[0]!.id });
+    await answer({ option: now().options[3]!.id, text: "One canary pod" });
+    expect(now().options.map((o) => o.checked)).toEqual([true, false, false, true]);
+    expect(now().options[3]!.value).toBe("One canary pod");
+    await answer({ move: "next" });
+    expect(now()).toMatchObject({ title: "Review your answers", detail: "Cache:  Redis\nRollout:  Staging, One canary pod" });
+    // Back to change an answer, and on again.
+    await answer({ move: "back" });
+    expect(now().title).toBe("Where should it go live first?");
+    await answer({ move: "next" });
+    await answer({ option: now().options[0]!.id });
     await vi.advanceTimersByTimeAsync(4500);
     expect(agentsStore.getState().byTerminal.t11?.state).toBe("done");
+  });
+
+  it("a stale option id is refused", async () => {
+    demo.start();
+    demo.watch("t11");
+    await vi.advanceTimersByTimeAsync(600);
+    const res = demo.answer("t11", { option: "1.gone" });
+    await vi.advanceTimersByTimeAsync(5);
+    expect((await res).ok).toBe(false);
+  });
+
+  it("spaces and tabs are renamed and closed", async () => {
+    demo.start();
+    await vi.advanceTimersByTimeAsync(600);
+    const space = sidebarStore.getState().sidebar!.spaces[0]!;
+    const inside = () => Object.values(agentsStore.getState().byTerminal).filter((a) => a.spaceId === space.id);
+    const first = inside()[0]!;
+    let res = demo.manageTab(first.terminal, { op: "rename", name: "Renamed tab" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(await res).toEqual({ ok: true });
+    expect(agentsStore.getState().byTerminal[first.terminal]?.tab).toBe("Renamed tab");
+    res = demo.manageSpace(space.id, { op: "rename", name: "Renamed" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(sidebarStore.getState().sidebar!.spaces[0]!.name).toBe("Renamed");
+    res = demo.manageTab(first.terminal, { op: "close" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(agentsStore.getState().byTerminal[first.terminal]).toBeUndefined();
+    res = demo.manageSpace(space.id, { op: "close" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(await res).toEqual({ ok: true });
+    expect(sidebarStore.getState().sidebar!.spaces.some((s) => s.id === space.id)).toBe(false);
+    expect(inside()).toEqual([]);
+    res = demo.manageSpace(space.id, { op: "close" });
+    await vi.advanceTimersByTimeAsync(600);
+    expect((await res).ok).toBe(false);
   });
 
   it("the other blocked agent has no readable prompt", async () => {
@@ -190,10 +243,10 @@ describe("DemoConnection", () => {
     await vi.advanceTimersByTimeAsync(600);
     const prompt = getSession("t20").meta!.prompt!;
     expect(prompt.title).toBe("Would you like to proceed?");
-    const res = demo.answer("t20", prompt.options[0]!.id);
+    const res = demo.answer("t20", { option: prompt.options[0]!.id });
     await vi.advanceTimersByTimeAsync(5);
     expect(await res).toEqual({ ok: true });
-    const again = demo.answer("t20", prompt.options[0]!.id);
+    const again = demo.answer("t20", { option: prompt.options[0]!.id });
     await vi.advanceTimersByTimeAsync(5);
     expect((await again).ok).toBe(false);
     await vi.advanceTimersByTimeAsync(1600);

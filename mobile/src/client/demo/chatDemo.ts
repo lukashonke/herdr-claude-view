@@ -97,6 +97,7 @@ export const PLAN_PROMPT: Prompt = {
     { id: "auto", label: "Yes, and auto-accept edits", selected: true },
     { id: "manual", label: "Yes, and manually approve edits", selected: false },
     { id: "no", label: "No, keep planning", selected: false },
+    { id: "change", label: "Tell Claude what to change", selected: false, input: true },
   ],
 };
 
