@@ -220,9 +220,9 @@ describe("the /m/ server", () => {
     expect((await socket({ type: "watch", terminal: "t1" })).frames[0]?.type).toBe("denied");
     const ok = await socket({ type: "auth", token, client: { name: "t", version: "0" } });
     expect(ok.frames.map((f) => f.type)).toEqual(["hello", "agents"]);
-    expect(ok.frames[0]).toMatchObject({ type: "hello", protocol: 1, features: ["pictures", "terminals", "app"] });
+    expect(ok.frames[0]).toMatchObject({ type: "hello", protocol: 1, features: ["pictures", "terminals", "app", "spaces"] });
     const health = await fetch(`http://${base}/m/health`, { headers: auth });
-    expect(await health.json()).toMatchObject({ ok: true, protocol: 1, features: ["pictures", "terminals", "app"] });
+    expect(await health.json()).toMatchObject({ ok: true, protocol: 1, features: ["pictures", "terminals", "app", "spaces"] });
     const rn = await socket({ type: "auth", token, client: { name: "t", version: "0" } }, { origin: `http://${base}` });
     expect(rn.frames.map((f) => f.type)).toEqual(["hello", "agents"]);
     const upgrade = (origin: string) =>

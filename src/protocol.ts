@@ -30,7 +30,7 @@ export type ProtocolVersion = 1;
  * "terminals": POST /m/terminals and "shell" rows in `agents`.
  * "app": GET /m/app and /m/app/apk (a build may still be absent: 404).
  */
-export type Feature = "pictures" | "terminals" | "app";
+export type Feature = "pictures" | "terminals" | "app" | "spaces";
 
 // ------------------------------------------------------------------ agents (the inbox)
 
@@ -271,6 +271,19 @@ export type ServerFrame =
 //      allowlist, 429 already 10 live terminals started from the phone (close some at the
 //      computer), 502 herdr couldn't start it. Every `reason` can be shown as is.
 //
+// New spaces (0.4.1, feature "spaces"):
+// GET  /m/folders?path=<absolute path>         -> Folders
+//      That folder's subfolders on the computer, for picking where a new space goes. Without
+//      `path`: the owner's home folder. 400 not an absolute path, 404 no such folder, 403 the
+//      computer doesn't let it be read.
+// POST /m/spaces           NewSpaceBody        -> NewSpace
+//      A new space on the desktop in that folder, with one plain shell in its first tab, made
+//      without switching what the desktop shows. The space is in the next `sidebar` frame and the
+//      shell in the next `agents` frame, as with POST /m/terminals (and it counts toward the
+//      same 10). With `run`: typed into the shell once it is ready.
+//      400 bad body, 404 no such folder, 403 refused by the write allowlist, 429 already 10 live
+//      terminals started from the phone, 502 Herdr couldn't make it.
+//
 // The app's own update (0.4.0, Android):
 // GET  /m/app                                  -> AppBuild, or 404 `{ ok: false, reason }` when
 //      the computer has no build to offer (none built, or the file doesn't match its sidecar).
@@ -335,6 +348,39 @@ export interface NewTerminalBody {
 
 /** The terminal started by POST /m/terminals: its address, the id for every other call. */
 export interface NewTerminal {
+  terminal: string;
+}
+
+/** One folder on the computer and the folders in it (GET /m/folders). */
+export interface Folders {
+  /** The folder listed: absolute, normalized. */
+  path: string;
+  /** The folder it is in; null at the top. */
+  parent: string | null;
+  /** The owner's home folder, so paths under it can be shown as "~/…". */
+  home: string;
+  /** The names of the folders in it, by name; hidden ones (".git") are left out. At most 500. */
+  folders: string[];
+  /** There are more than 500: the rest is left out. */
+  more?: boolean;
+  /** Folders worth starting from: the ones that hold the open spaces' folders, those holding the
+   *  most spaces first. At most 8, absolute, never the home folder. */
+  places: string[];
+}
+
+export interface NewSpaceBody {
+  /** An existing folder on the computer, absolute: the space's terminals start in it. */
+  folder: string;
+  /** The space's name, one line of at most 60 characters. Without it the desktop calls the space
+   *  after its folder. */
+  name?: string;
+  /** As NewTerminalBody.run. */
+  run?: string;
+}
+
+/** The space made by POST /m/spaces: its id (SpaceSummary.id) and its shell's address. */
+export interface NewSpace {
+  space: string;
   terminal: string;
 }
 

@@ -13,17 +13,18 @@ import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hcError, hcOn, isLocal, json } from "./hc.ts";
 import { clearDraft, MAX_MESSAGE, sendMessage, sendPictures, sendPlain } from "./input.ts";
 import { optionKey, parsePrompt } from "./prompt.ts";
-import type { ActionResult, Attachment, ClientFrame, Feature, Health, KeyName, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
+import type { ActionResult, Attachment, ClientFrame, Feature, Health, KeyName, NewSpace, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 import { safely } from "./safe.ts";
-import { SidebarSource } from "./sidebar.ts";
+import { appSpaces, run, SidebarSource } from "./sidebar.ts";
+import { checkSpaceBody, listFolders, startSpace } from "./spaces.ts";
 import { checkBody, startTerminal } from "./terminals.ts";
 import { blockedState, Sessions } from "./session.ts";
 
 export const PROTOCOL = 1 as const;
 export const SERVER = "herdr-claude-view";
 export const MACHINE = hostname().replace(/\.local$/, "");
-export const FEATURES: Feature[] = ["pictures", "terminals", "app"];
+export const FEATURES: Feature[] = ["pictures", "terminals", "app", "spaces"];
 const AUTH_WAIT = 5000;
 const MAX_WATCHES = 8;
 /** The largest frame a client may send: Bun closes a socket that sends more, before buffering it all.
@@ -51,7 +52,7 @@ export interface MobileOptions {
   stateDir?: string;
   /** Accepted Host header values (see hostsFor). Set later with listenOn() when not known yet. */
   hosts?: Set<string>;
-  /** Terminal addresses or names that may be written to, and `space:<id>` for the spaces new
+  /** Terminal addresses or names that may be written to, `space:new` for making spaces, and `space:<id>` for the spaces new
    *  terminals may be started in; empty: any agent terminal, any space. */
   writeAllow?: string[];
   /** The Herdr app's CLI (new terminals: its spaces, naming a tab). */
@@ -242,6 +243,31 @@ export class Mobile {
           const r = await startTerminal(checked.body, { herdrApp: this.herdrApp, log: this.log });
           this.logWrite(r.ok ? r.terminal : "-", what, r.ok ? "ok" : `refused (${r.status}): ${r.reason}`);
           return r.ok ? Response.json({ terminal: r.terminal } satisfies NewTerminal) : fail(r.status, r.reason);
+        }),
+      },
+      "/m/folders": {
+        GET: guard(async (req) => {
+          const ls = await run([...this.herdrApp, "ls"]);
+          const r = await listFolders(new URL(req.url).searchParams.get("path"), (ls?.code === 0 && appSpaces(json(ls.out))) || []);
+          return r.ok ? Response.json(r.folders) : fail(r.status, r.reason);
+        }),
+      },
+      "/m/spaces": {
+        POST: guard(async (req) => {
+          const raw = await readJson(req);
+          if (!raw) return fail(413, "request too big");
+          const checked = checkSpaceBody(raw.value);
+          if (!checked.ok) return fail(400, checked.reason);
+          const { name, run: line } = checked.body;
+          // The folder and the name stay out of the log, like every other content.
+          const what = `new space${name ? " with a name" : ""}${line ? " with a line to run" : ""}`;
+          if (this.allow.length && !this.allow.includes("space:new")) {
+            this.logWrite("-", what, "refused: not in the write allowlist");
+            return fail(403, "making spaces is not allowed here");
+          }
+          const r = await startSpace(checked.body, { herdrApp: this.herdrApp, log: this.log });
+          this.logWrite(r.ok ? r.terminal : "-", what, r.ok ? `ok, space ${r.space}` : `refused (${r.status}): ${r.reason}`);
+          return r.ok ? Response.json({ space: r.space, terminal: r.terminal } satisfies NewSpace) : fail(r.status, r.reason);
         }),
       },
       "/m/app": {

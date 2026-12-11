@@ -12,7 +12,7 @@ import { hc, hcOn, json, type HcResult } from "./hc.ts";
 import type { NewTerminalBody } from "./protocol.ts";
 import { appSpaces, run } from "./sidebar.ts";
 
-const MAX_RUN = 1000;
+export const MAX_RUN = 1000;
 /** Live terminals started from the phone at once: each is a desktop tab that outlives the bridge,
  *  so a retry loop in the app or a leaked token can't open tabs without end. */
 export const MAX_PHONE_TERMINALS = 10;
@@ -26,10 +26,16 @@ export function checkBody(b: unknown): Checked {
   if (!o || typeof o !== "object") return { ok: false, reason: "expected { space, run?, name? }" };
   const { space, run, name } = o;
   if (typeof space !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(space)) return { ok: false, reason: "bad space id" };
-  if (run !== undefined && (typeof run !== "string" || run.length > MAX_RUN || /[\x00-\x1f\x7f]/.test(run)))
-    return { ok: false, reason: `run must be one line of at most ${MAX_RUN} characters` };
+  const bad = badRun(run);
+  if (bad) return { ok: false, reason: bad };
   if (name !== undefined && (typeof name !== "string" || !NAME.test(name))) return { ok: false, reason: "name must be 1-32 of a-z 0-9 - _" };
-  return { ok: true, body: { space, ...(run?.trim() ? { run } : {}), ...(name ? { name } : {}) } };
+  return { ok: true, body: { space, ...(typeof run === "string" && run.trim() ? { run } : {}), ...(name ? { name } : {}) } };
+}
+
+/** Why a `run` line is refused, or null: absent, or one line without control characters. */
+export function badRun(run: unknown): string | null {
+  if (run === undefined) return null;
+  return typeof run !== "string" || run.length > MAX_RUN || /[\x00-\x1f\x7f]/.test(run) ? `run must be one line of at most ${MAX_RUN} characters` : null;
 }
 
 export interface StartDeps {
@@ -42,22 +48,37 @@ export type Started = { ok: true; terminal: string } | { ok: false; status: numb
 
 let starting: Promise<unknown> = Promise.resolve();
 
-/** Starts the shell and returns its address; names its tab and types `run` afterwards, in the
- *  background. One start at a time, so two requests can't both pass the cap. */
-export function startTerminal(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
-  const next = starting.then(() => start(body, deps));
+/** One start from the phone at a time (a terminal or a space), so two requests can't both pass
+ *  the cap. */
+export function oneAtATime<T>(start: () => Promise<T>): Promise<T> {
+  const next = starting.then(start);
   starting = next.catch(() => {});
   return next;
 }
 
-async function start(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
-  // Counted by herdr, or not started at all: a failed or hung count never lets a start through.
+/** Starts the shell and returns its address; names its tab and types `run` afterwards, in the
+ *  background. */
+export function startTerminal(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
+  return oneAtATime(() => start(body, deps));
+}
+
+export type Refused = { ok: false; status: number; reason: string };
+
+/** Why no more terminals may be started from the phone right now, or null. Counted by herdr, or
+ *  not started at all: a failed or hung count never lets a start through. */
+export async function overCap(): Promise<Refused | null> {
   const counted = await hc(["ls", "--json", "--label", `${PHONE_LABEL}=1`]);
   const mine = counted.code === 0 ? json(counted.out)?.terminals : null;
   if (!Array.isArray(mine)) return { ok: false, status: 502, reason: "herdr isn't answering on the computer" };
   const live = mine.filter((t: { state?: string }) => t?.state === "live").length;
   if (live >= MAX_PHONE_TERMINALS)
     return { ok: false, status: 429, reason: `${live} terminals started from the phone are still open; close some on the computer first (at most ${MAX_PHONE_TERMINALS})` };
+  return null;
+}
+
+async function start(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
+  const over = await overCap();
+  if (over) return over;
   const ls = await run([...deps.herdrApp, "ls"]);
   const spaces = ls?.code === 0 ? appSpaces(json(ls.out)) : null;
   if (!spaces) return { ok: false, status: 502, reason: "The Herdr app isn't answering on the computer" };
@@ -83,7 +104,7 @@ function refusal(r: HcResult): Started {
   return { ok: false, status: 502, reason: e?.message ? `herdr couldn't start it: ${e.message}` : "herdr couldn't start it" };
 }
 
-const isDir = (p: string) => {
+export const isDir = (p: string) => {
   try {
     return existsSync(p) && statSync(p).isDirectory();
   } catch {
@@ -106,7 +127,7 @@ async function nameTab(tab: string, name: string, deps: StartDeps) {
  * that is still loading prints nothing either: typed then, the terminal echoes the line above the
  * prompt as well. So first the screen must show something, then settle.
  */
-async function typeRun(address: string, line: string, deps: StartDeps, poll = 200) {
+export async function typeRun(address: string, line: string, deps: StartDeps, poll = 200) {
   for (let i = 0; i < 50; i++) {
     const text = json((await hcOn("read", address)).out)?.text;
     if (typeof text === "string" && text.trim()) break;
