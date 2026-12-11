@@ -25,7 +25,10 @@ import Ellipsis from "lucide-react-native/icons/ellipsis";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import FlaskConical from "lucide-react-native/icons/flask-conical";
 import GitBranch from "lucide-react-native/icons/git-branch";
+import CornerLeftUp from "lucide-react-native/icons/corner-left-up";
 import Folder from "lucide-react-native/icons/folder";
+import FolderPlus from "lucide-react-native/icons/folder-plus";
+import House from "lucide-react-native/icons/house";
 import ImageIcon from "lucide-react-native/icons/image";
 import ImageOff from "lucide-react-native/icons/image-off";
 import ImagePlus from "lucide-react-native/icons/image-plus";
@@ -83,8 +86,11 @@ export const Icons = {
   Ellipsis,
   EyeOff,
   FlaskConical,
+  CornerLeftUp,
   Folder,
+  FolderPlus,
   GitBranch,
+  House,
   Image: ImageIcon,
   ImageOff,
   ImagePlus,

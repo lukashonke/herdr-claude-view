@@ -7,6 +7,7 @@ import { Pressable, View } from "react-native";
 
 import type { AgentSummary } from "@/client/protocol";
 import { relativeTime, spokenTime } from "@/lib/time";
+import { cn } from "@/lib/cn";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { Icon, Icons, Text } from "@/ui";
 import { AgentDot } from "./AgentDot";
@@ -304,6 +305,28 @@ export function HibernatedRow({ count, onPress }: { count: number; onPress: () =
           Hibernated · {count}
         </Text>
         <Icon icon={Icons.ChevronRight} size={14} tone="fg-subtle" />
+      </Pressable>
+    </View>
+  );
+}
+
+/** The list's last row: makes a space on the computer. `tight`: right under the hibernated row. */
+export function NewSpaceRow({ onPress, tight }: { onPress: () => void; tight: boolean }) {
+  const colors = useColors();
+  return (
+    <View className={cn("px-4 pb-2", tight ? "pt-0" : "pt-4")}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="New space"
+        accessibilityHint="Makes a space in a folder on the computer"
+        onPress={onPress}
+        android_ripple={{ color: colors["surface-3"], foreground: true }}
+        className="min-h-11 flex-row items-center gap-2.5 overflow-hidden rounded-xl border border-border bg-surface px-3.5"
+      >
+        <Icon icon={Icons.Plus} size={16} tone="fg-muted" />
+        <Text variant="label" tone="muted" className="flex-1" numberOfLines={1}>
+          New space
+        </Text>
       </Pressable>
     </View>
   );

@@ -10,6 +10,7 @@ import { SpaceAvatar } from "@/features/inbox/SpaceRows";
 import { haptic } from "@/lib/haptics";
 import { getConnection } from "@/state/connect";
 import { useAgents } from "@/state/hooks";
+import { useTypeScale } from "@/theme/appearance";
 import { Banner, Button, Icons, Sheet, Text, TextField } from "@/ui";
 import { answered, canStart, check, IDLE, RUN_MAX, runLine, started, type Launch } from "./newTerminal";
 import { useNewTerminal, type NewTerminalTarget } from "./newTerminalStore";
@@ -35,6 +36,7 @@ function Body({ target, onClose }: { target: NewTerminalTarget; onClose: () => v
   const [run, setRun] = useState(lastRun);
   const [launch, setLaunch] = useState<Launch>(IDLE);
   const { byTerminal } = useAgents();
+  const type = useTypeScale();
   const busy = !canStart(launch) && launch.phase !== "arrived";
   const slow = (launch.phase === "starting" || launch.phase === "waiting") && launch.slow;
 
@@ -98,7 +100,8 @@ function Body({ target, onClose }: { target: NewTerminalTarget; onClose: () => v
           editable={!busy}
           accessibilityHint="Typed into the terminal once it is ready, such as claude"
         />
-        <Text variant="label" tone="muted" numberOfLines={2} accessibilityLiveRegion="polite">
+        {/* Two lines tall whatever it says, so the sheet keeps its height. */}
+        <Text variant="label" tone="muted" numberOfLines={2} accessibilityLiveRegion="polite" style={{ minHeight: type.label.line * 2 }}>
           {line}
         </Text>
       </View>

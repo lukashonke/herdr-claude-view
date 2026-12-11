@@ -33,7 +33,8 @@ import { agentsInWorkspace, buildInbox, FILTER_LABEL, keepUnchanged, needsYou, p
 import type { Density } from "./options";
 import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
 import { markRead } from "./markRead";
-import { HibernatedRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
+import { HibernatedRow, NewSpaceRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
+import { useNewSpace } from "../shell/newSpaceStore";
 import { useNewTerminal } from "../shell/newTerminalStore";
 import { useSecondShown } from "../shell/paneLead";
 import { usePanes } from "../shell/paneStore";
@@ -221,6 +222,12 @@ function InboxView() {
     },
     [wide, selectedParam],
   );
+  // A new space's terminal opens the same way.
+  const canMakeSpaces = useFeature("spaces");
+  const newSpace = useCallback(() => {
+    haptic("select");
+    useNewSpace.getState().open({ go: (t) => openAgent(t, { wide, chat: true, replace: wide && !!selectedParam }) });
+  }, [wide, selectedParam]);
   const onPress = useCallback((a: AgentSummary) => open(a), [open]);
   // Every agent of the space counts, also those the filter, search or options hide.
   const openSpace = useCallback(
@@ -298,7 +305,13 @@ function InboxView() {
         <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom }} refreshControl={<Refresher />}>
           <ConnectionBanner className="mx-4 mb-2 mt-1" />
           {/* Raised a little above the true center, where the eye expects it. */}
-          <EmptyState className="pb-24" icon={Icons.Inbox} title="No agents running" message="Start Claude Code or another coding agent in a Herdr terminal and it shows up here." />
+          <EmptyState
+            className="pb-24"
+            icon={Icons.Inbox}
+            title="No agents running"
+            message="Start Claude Code or another coding agent in a Herdr terminal and it shows up here."
+            action={canMakeSpaces ? { label: "New space", onPress: newSpace } : undefined}
+          />
         </ScrollView>
       );
     return (
@@ -322,6 +335,8 @@ function InboxView() {
         keyboardDismissMode="on-drag"
         ListHeaderComponent={<ListTop />}
         ListEmptyComponent={<NoMatches filter={filter} query={searchOpen ? query : ""} workspace={inbox.workspace} hidden={inbox.hiddenByOptions} />}
+        // Not among search results: a search looks for agents.
+        ListFooterComponent={canMakeSpaces && !searchOpen && inbox.items.length > 0 ? <NewSpaceRow onPress={newSpace} tight={inbox.items.at(-1)?.type === "hibernated"} /> : null}
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         refreshControl={<Refresher />}
         onScroll={(e) => {
