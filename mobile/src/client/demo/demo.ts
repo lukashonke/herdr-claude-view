@@ -9,12 +9,13 @@ import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSes
 import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, demoSidebar } from "./data";
 import { ledgerTurn } from "./liveLedger";
 import { DEMO_MAX_BYTES } from "./pictures";
-import type { NewTerminalResult } from "../connection";
+import type { FoldersResult, NewSpaceResult, NewTerminalResult } from "../connection";
 import type { Feature } from "../protocol";
+import { demoFolders, demoSpace } from "./folders";
 import { CLAUDE_STARTS_MS, nextShellId, SHELL_ARRIVES_MS, shellAgent, shellScreen, startsClaude } from "./shells";
 
 /** The demo plays a current bridge. */
-const DEMO_FEATURES: readonly Feature[] = ["pictures", "terminals", "app"];
+const DEMO_FEATURES: readonly Feature[] = ["pictures", "terminals", "app", "spaces"];
 /** Turns per page, smaller than the bridge's default so paging shows up in the demo. */
 const PAGE_TURNS = 2;
 const LIVE_STEP_MS = 2600;
@@ -403,6 +404,36 @@ export class DemoConnection implements Connection {
       if (startsClaude(opts.run)) this.later(CLAUDE_STARTS_MS, () => this.patch(terminal, { program: "claude-code", since: Date.now() }));
     });
     return { ok: true, terminal };
+  }
+
+  async folders(path?: string): Promise<FoldersResult> {
+    await this.delay();
+    if (!this.running || this.offline) return { ok: false, reason: "Not connected to the computer" };
+    const folders = demoFolders(path);
+    return folders ? { ok: true, folders } : { ok: false, reason: "No such folder on the computer" };
+  }
+
+  async newSpace(folder: string, opts?: { name?: string; run?: string }): Promise<NewSpaceResult> {
+    await this.delay();
+    if (!this.running || this.offline) return { ok: false, reason: "Not connected to the computer" };
+    if (!demoFolders(folder)) return { ok: false, reason: "No such folder on the computer" };
+    const terminal = nextShellId(this.agents, this.shells);
+    this.shells.add(terminal);
+    const space = demoSpace(this.shells.size, folder, opts?.name, this.sidebar?.current ?? "default");
+    // As on the bridge: the answer first, the space and its shell with later frames.
+    this.later(SHELL_ARRIVES_MS, () => {
+      if (this.sidebar) {
+        this.sidebar = { ...this.sidebar, spaces: [...this.sidebar.spaces, space] };
+        this.sink.sidebar(this.sidebar);
+      }
+      const shell = shellAgent(terminal, space, this.agents, undefined, Date.now());
+      this.agents = [...this.agents, { ...shell, cwd: folder, title: folder.split("/").filter(Boolean).pop() || space.name }];
+      this.emitAgents();
+      if (!opts?.run) return;
+      this.typed.set(terminal, [opts.run]);
+      if (startsClaude(opts.run)) this.later(CLAUDE_STARTS_MS, () => this.patch(terminal, { program: "claude-code", since: Date.now() }));
+    });
+    return { ok: true, space: space.id, terminal };
   }
 
   // ---------------------------------------------------------------- internals

@@ -2,13 +2,15 @@
 // repo root). No React Native imports: the platform pieces (WebSocket, fetch, timers) come in
 // through BridgeDeps, so the unit tests can drive it with fakes. App lifecycle (foreground,
 // network change) is wired outside, in src/state/lifecycle.ts, which calls reconnectNow().
-import { RequestError, type AttachResult, type Connection, type ConnectionSink, type NewTerminalResult, type PictureFile, type PictureSource } from "./connection";
+import { RequestError, type AttachResult, type Connection, type ConnectionSink, type FoldersResult, type NewSpaceResult, type NewTerminalResult, type PictureFile, type PictureSource } from "./connection";
 import type {
   ActionResult,
   ClientFrame,
   Gate,
   Health,
   KeyName,
+  Folders,
+  NewSpaceBody,
   NewTerminalBody,
   OpsPage,
   Screen,
@@ -410,6 +412,27 @@ export class BridgeConnection implements Connection {
   }
 
   /** Write calls answer `{ ok: false, reason }` with a 4xx when refused: return it as a result. */
+  async folders(path?: string): Promise<FoldersResult> {
+    try {
+      return foldersResult(await this.request<unknown>("GET", `/m/folders${path === undefined ? "" : `?path=${encodeURIComponent(path)}`}`, undefined, "any-json"));
+    } catch (e) {
+      if (e instanceof RequestError && e.status === 404) return { ok: false, reason: TOO_OLD_FOR_SPACES };
+      return { ok: false, reason: e instanceof RequestError ? e.message : errorText(e) };
+    }
+  }
+
+  async newSpace(folder: string, opts?: { name?: string; run?: string }): Promise<NewSpaceResult> {
+    const body: NewSpaceBody = { folder };
+    if (opts?.name) body.name = opts.name;
+    if (opts?.run) body.run = opts.run;
+    try {
+      return newSpaceResult(await this.request<unknown>("POST", "/m/spaces", body, "any-json"));
+    } catch (e) {
+      if (e instanceof RequestError && e.status === 404) return { ok: false, reason: TOO_OLD_FOR_SPACES };
+      return { ok: false, reason: e instanceof RequestError ? e.message : errorText(e) };
+    }
+  }
+
   private action(terminal: string, name: string, body?: unknown): Promise<ActionResult> {
     return this.request<ActionResult>("POST", `/m/t/${encodeURIComponent(terminal)}/${name}`, body ?? {}, "any-json");
   }
@@ -478,7 +501,31 @@ export function newTerminalResult(json: unknown): NewTerminalResult {
   const v = json as { terminal?: unknown } | null;
   if (v && typeof v.terminal === "string" && v.terminal) return { ok: true, terminal: v.terminal };
   if (isResult(json) && !json.ok) return { ok: false, reason: json.reason || "Herdr didn't start the terminal." };
-  return { ok: false, reason: "The bridge gave an answer the app doesn't understand." };
+  return { ok: false, reason: NOT_UNDERSTOOD };
+}
+
+// A 404 with no JSON reason: a bridge from before 0.4.1 has no such route.
+const TOO_OLD_FOR_SPACES = "This computer's bridge is too old to make spaces. Update it.";
+const NOT_UNDERSTOOD = "The bridge gave an answer the app doesn't understand.";
+
+/** The bridge's answer to GET /m/folders: a listing, or `{ ok: false, reason }`. */
+export function foldersResult(json: unknown): FoldersResult {
+  if (isResult(json) && !json.ok) return { ok: false, reason: json.reason || "The computer couldn't list that folder." };
+  const v = json as Partial<Folders> | null;
+  const strings = (a: unknown): a is string[] => Array.isArray(a) && a.every((x) => typeof x === "string");
+  if (!v || typeof v.path !== "string" || typeof v.home !== "string" || !strings(v.folders)) return { ok: false, reason: NOT_UNDERSTOOD };
+  return {
+    ok: true,
+    folders: { path: v.path, parent: typeof v.parent === "string" ? v.parent : null, home: v.home, folders: v.folders, ...(v.more === true ? { more: true } : {}), places: strings(v.places) ? v.places : [] },
+  };
+}
+
+/** The bridge's answer to POST /m/spaces: `{ space, terminal }`, or `{ ok: false, reason }`. */
+export function newSpaceResult(json: unknown): NewSpaceResult {
+  const v = json as { space?: unknown; terminal?: unknown } | null;
+  if (v && typeof v.space === "string" && v.space && typeof v.terminal === "string" && v.terminal) return { ok: true, space: v.space, terminal: v.terminal };
+  if (isResult(json) && !json.ok) return { ok: false, reason: json.reason || "Herdr didn't make the space." };
+  return { ok: false, reason: NOT_UNDERSTOOD };
 }
 
 /** The bridge's answer to an upload: the picture's id, or its reason for refusing it. */

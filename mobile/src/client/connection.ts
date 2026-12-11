@@ -5,6 +5,7 @@ import type {
   ActionResult,
   AgentSummary,
   Feature,
+  Folders,
   Gate,
   KeyName,
   Op,
@@ -65,6 +66,12 @@ export interface PictureSource {
 /** The answer to newTerminal: the new terminal's id, or why it wasn't started. */
 export type NewTerminalResult = { ok: true; terminal: string } | { ok: false; reason: string };
 
+/** The answer to folders: one folder's listing, or why it can't be shown. */
+export type FoldersResult = { ok: true; folders: Folders } | { ok: false; reason: string };
+
+/** The answer to newSpace: the new space's id and its shell's terminal id, or why it wasn't made. */
+export type NewSpaceResult = { ok: true; space: string; terminal: string } | { ok: false; reason: string };
+
 export interface Connection {
   readonly kind: "bridge" | "demo";
   /** Open the connection and keep it open (reconnecting) until stop(). */
@@ -98,6 +105,13 @@ export interface Connection {
    *  ready). It shows up in the agents list on its own, a moment later. Refusals and network
    *  failures resolve with `ok: false` and a reason to show. */
   newTerminal(space: string, opts?: { run?: string; name?: string }): Promise<NewTerminalResult>;
+  /** The folders in a folder on the computer (its home folder without `path`), for picking where
+   *  a new space goes. A refusal or a network failure resolves with `ok: false`. */
+  folders(path?: string): Promise<FoldersResult>;
+  /** Make a space in a folder on the computer, with a plain shell in it (`run` is typed into it
+   *  once it is ready). The space and its shell show up on their own, a moment later, as with
+   *  newTerminal. */
+  newSpace(folder: string, opts?: { name?: string; run?: string }): Promise<NewSpaceResult>;
 }
 
 /** A failed HTTP call: network down, bad status, or a body that is not what was expected. */
