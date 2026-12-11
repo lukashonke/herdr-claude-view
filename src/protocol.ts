@@ -132,10 +132,14 @@ export interface Sidebar {
  * input box is the ONLY obstacle. herdr can't tell Claude's grey prompt suggestion from typed
  * text, so it may be either. When it is set, the app may send anyway (SendBody.overDraft) or
  * clear it (POST /m/t/:id/clear-draft).
- * Only on a send with pictures, where the message was already pasted into the terminal, so
- * putting it back into the app's draft would invite a second paste (0.4.0):
- * `unsent`: it waits, untouched, in Claude's input box; the Enter key (POST /m/t/:id/keys) sends it.
- * `unconfirmed`: the box changed in the terminal, so whether it was sent is unknown; show as is.
+ * When the message may already be in the terminal, so putting it back into the app's draft would
+ * invite a second paste (0.4.0):
+ * `unsent` (sends with pictures): it waits, untouched, in Claude's input box; the Enter key
+ *   (POST /m/t/:id/keys) sends it.
+ * `unconfirmed`: whether it was sent is unknown; show the reason as is. On a send with pictures
+ *   when the box changed in the terminal or nothing showed Claude taking it, and on any send whose
+ *   typing timed out ("Timed out typing into the terminal; the message may be there already…").
+ * Any other refusal means nothing was typed: the message can go back into the draft.
  */
 export type Gate = { ok: true; working: boolean } | { ok: false; reason: string; draft?: string; unsent?: true; unconfirmed?: true };
 
@@ -249,8 +253,8 @@ export type ServerFrame =
 //      Gate.unconfirmed; any other refusal means nothing was pasted):
 //      "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send
 //      it" (still there, untouched: offer the Enter key), and "Couldn't confirm the message was
-//      sent: Claude's input box changed in the terminal; check it there" (someone typed into the
-//      box, or a dialog hid it while Claude was working).
+//      sent: Claude's input box changed in the terminal; check it there" (someone typed into or
+//      cleared the box, or nothing showed Claude taking the message).
 //      In the chat, the user block of that turn carries `attachments` (see UserBlock below).
 //
 // New terminals (0.4.0):

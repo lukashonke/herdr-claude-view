@@ -219,9 +219,13 @@ the machine's name.
   that was there, this send's picture tokens, then the text or its paste token; spaces and line
   breaks aside, as the box wraps), and only when herdr says Claude is idle or done, reading the
   box once more right before the press: an idle Claude can't open a dialog by itself. If the box
-  changed in any other way (someone typed or pasted into it) it stops at once and answers 409
-  "Couldn't confirm the message was sent…"; if the message is still there untouched, 409 "The
-  message is in Claude's input box … press Enter to send it". Picture sends to one terminal go
+  shows another picture-token text in two reads in a row (someone typed or pasted into it) it
+  stops and answers 409 "Couldn't confirm the message was sent…"; if the message is still there
+  untouched, 409 "The message is in Claude's input box … press Enter to send it". When Claude was
+  idle at the send, an emptied box counts as sent only with evidence from herdr (the send saw
+  Claude start, or it is working, or its turn count moved on); without it, for example when the
+  owner cleared the box, the answer is the "couldn't confirm" 409. Any send whose typing times out
+  (15 s, 75 s over a draft) may have pasted already, so it is reported as unconfirmed too. Picture sends to one terminal go
   one at a time. The write log notes each extra Enter. In the chat, the prompt's user block lists the phone's pictures by id
   (`GET /m/attachments/:id` loads one), learned from the line in which Claude Code records each
   picture's source file; the picture data in the transcript never goes to the phone. The log
