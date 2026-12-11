@@ -23,6 +23,11 @@ export function useAgents(): AgentsStore {
   return useStore(agentsStore);
 }
 
+/** Something worked out from the agents list: the caller re-renders only when it changes. */
+export function useAgentsSelect<T>(select: (s: AgentsStore) => T): T {
+  return useStore(agentsStore, select);
+}
+
 export function useSidebar(): Sidebar | null {
   return useStore(sidebarStore, (s) => s.sidebar);
 }

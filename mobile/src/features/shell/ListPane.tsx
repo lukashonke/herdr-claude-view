@@ -25,9 +25,9 @@ import { TerminalScreen } from "../screen/TerminalScreen";
 import { clampListWidth, collapseProgress, dragListWidth, listWidthRange, releaseListWidth, stepListWidth } from "./listWidth";
 import { NewTerminalSheet } from "./NewTerminalSheet";
 import { SecondPaneProvider, useFirstTerminal } from "./pane";
-import { useListHidden, useSecondShown } from "./paneLead";
+import { useComputer, useListHidden, useRememberedCheck, useSecondShown } from "./paneLead";
 import { usePanes } from "./paneStore";
-import { afterFirstOpens, backStep, dragSecondWidth, listRoom, onPanes, PANE_MIN, paneLayout, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
+import { afterFirstOpens, backStep, dragSecondWidth, listRoom, markOf, onPanes, PANE_MIN, paneLayout, releaseSplit, secondWidth, stepSplit, twoPanesFit } from "./panes";
 
 /**
  * The main layout's frame. Narrow: just `children` (the stack). Wide: the list, the stack beside
@@ -98,29 +98,55 @@ export function ListPaneFrame({ children }: { children: ReactNode }) {
 /**
  * The pane rules that hold whatever opens what (panes.ts): the first pane opening the second
  * pane's agent swaps them, the first pane emptying closes the second, Back closes the second
- * pane (its screen first), and a wide launch brings back the two remembered agents.
+ * pane (its screen first), and a remembered second pane (a launch, an unfold, another
+ * computer) shows again only beside the agent it was remembered with, the same agents still in
+ * this computer's list (checkRemembered); a launch with the first pane free brings back both.
  */
 function usePaneRules(first: string | null, two: boolean) {
   const wide = useIsWide();
   const window = useSafeAreaFrame().width;
-  const { byTerminal, received } = useAgents();
+  const { byTerminal } = useAgents();
+  const computer = useComputer();
+  const checked = usePanes((s) => s.checked);
+  const second = usePanes((s) => s.second);
+  const verdict = useRememberedCheck();
   const before = useRef(first);
 
   useEffect(() => {
     const prev = before.current;
     before.current = first;
     if (prev === first) return;
-    const { second, setSecond, setFirst } = usePanes.getState();
-    const next = afterFirstOpens(prev, first, second);
-    if (next !== second) setSecond(next);
+    const { second: now, setSecond, setFirst, checked: sure } = usePanes.getState();
+    // Unchecked, a remembered second pane only closes with the first pane; nothing else touches
+    // it, so the check still sees what it was remembered beside.
+    if (!sure) {
+      if (prev && !first && now) setSecond(null);
+      return;
+    }
+    const next = afterFirstOpens(prev, first, now);
+    if (next !== now) setSecond(next);
     if (next && first) setFirst(first);
   }, [first]);
 
-  // Keep the first pane's agent with the second pane, for a restart.
-  const second = usePanes((s) => s.second);
+  // While both show: what the two agents are and where, for the check after a restart or an unfold.
   useEffect(() => {
-    if (second && first) usePanes.getState().setFirst(first);
-  }, [second, first]);
+    if (!two || !first || !second) return;
+    const a = byTerminal[first];
+    const b = byTerminal[second.terminal];
+    if (a && b) usePanes.getState().remember(computer, markOf(a), markOf(b));
+  }, [two, first, second, byTerminal, computer]);
+
+  // Folded, or on another computer: the second pane is checked again before it shows.
+  const roomForTwo = wide && twoPanesFit(window);
+  const lastComputer = useRef(computer);
+  useEffect(() => {
+    if (!roomForTwo) usePanes.getState().setChecked(false);
+  }, [roomForTwo]);
+  useEffect(() => {
+    if (lastComputer.current === computer) return;
+    lastComputer.current = computer;
+    usePanes.getState().setChecked(false);
+  }, [computer]);
 
   // Registered after the navigator's own Back handling, so this runs first: leave Back to a page
   // that floats over the panes (Settings, a picture).
@@ -140,18 +166,20 @@ function usePaneRules(first: string | null, two: boolean) {
     return () => sub.remove();
   }, [two]);
 
-  const restored = useRef(false);
+  // The check, once there is room for two panes (folded, it waits for the unfold) and the list.
   useEffect(() => {
-    if (restored.current || !received) return;
-    restored.current = true;
+    if (checked || !roomForTwo || verdict === null) return;
     const saved = usePanes.getState();
-    // Folded: keep it for when the phone opens.
-    if (!saved.second || !wide || !twoPanesFit(window)) return;
-    const plan = restorePanes(saved, (t) => !!byTerminal[t], first);
-    if (!plan) return saved.setSecond(null);
-    if (first !== plan.first) openAgent(plan.first, { wide: true, chat: true, replace: first !== null });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [received]);
+    if (!saved.second) return;
+    // Nothing returned: the persisted store's setters return a promise, and React would call it
+    // as the effect's clean-up (it crashed the layout when the remembered agents were gone).
+    if (verdict === "close") {
+      saved.setSecond(null);
+      return;
+    }
+    saved.setChecked(true);
+    if (verdict === "restore" && saved.first) openAgent(saved.first, { wide: true, chat: true, replace: false });
+  }, [checked, roomForTwo, verdict]);
 }
 
 /** Where a drag on a line may start: only right of it (the list's line: the agent's empty side

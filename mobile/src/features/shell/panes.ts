@@ -7,6 +7,8 @@
 // - which agent each pane shows: one agent is never in both, opening it in one pane where the
 //   other shows it swaps the two;
 // - what Back closes, and what is remembered across restarts.
+import type { AgentSummary } from "@/client/protocol";
+import type { Active } from "@/state/machines";
 import { clampListWidth, DETAIL_MIN, LIST_MIN } from "./listWidth";
 
 /** Neither pane gets narrower than this: the width a chat needs at phone size. */
@@ -141,15 +143,59 @@ export function backStep(second: Beside | null, shown: boolean): "second-screen"
 
 // ------------------------------------------------------------------ remembered across restarts
 
+/**
+ * What a remembered pane's agent was, to tell it from another agent that later gets the same
+ * terminal id (herdr-core numbers its terminals afresh when it restarts). The agents list gives no
+ * session or start time; the space and the folder it runs in tell them apart well enough. Kept
+ * current while the panes show, so a shell that changed folder is still itself.
+ */
+export interface PaneMark {
+  terminal: string;
+  spaceId: string | null;
+  cwd: string | null;
+}
+
+type Marked = Pick<AgentSummary, "terminal" | "spaceId" | "cwd">;
+
+export function markOf(a: Marked): PaneMark {
+  return { terminal: a.terminal, spaceId: a.spaceId, cwd: a.cwd };
+}
+
+/** Whether `a`, the list's agent under the mark's id, is the agent the mark was taken of. */
+export function isMarked(mark: PaneMark | null, a: Marked | undefined): boolean {
+  return !!mark && !!a && a.terminal === mark.terminal && a.spaceId === mark.spaceId && a.cwd === mark.cwd;
+}
+
+export function sameMark(a: PaneMark | null, b: PaneMark | null): boolean {
+  return a === b || (!!a && !!b && a.terminal === b.terminal && a.spaceId === b.spaceId && a.cwd === b.cwd);
+}
+
+/** Which computer the app follows, as remembered with the panes: "demo" or a paired computer's
+ *  id (pairing again keeps the id, and its terminals). */
+export function computerOf(active: Active): string | null {
+  return active === null ? null : active.kind === "demo" ? "demo" : active.id;
+}
+
 export interface SavedPanes {
   /** The first pane's agent while the second was open (restored with it on a wide launch). */
   first: string | null;
   second: Beside | null;
   /** The second pane's share of the panes' area; null: halves. */
   split: number | null;
+  /** The computer the two agents were on. */
+  computer: string | null;
+  firstMark: PaneMark | null;
+  secondMark: PaneMark | null;
 }
 
 const id = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+const text = (v: unknown) => (typeof v === "string" ? v : null);
+
+function readMark(v: unknown): PaneMark | null {
+  const m = (v && typeof v === "object" ? v : null) as Record<string, unknown> | null;
+  const terminal = id(m?.terminal);
+  return m && terminal ? { terminal, spaceId: text(m.spaceId), cwd: text(m.cwd) } : null;
+}
 
 export function readSavedPanes(saved: unknown): SavedPanes {
   const s = (saved && typeof saved === "object" ? saved : {}) as Record<string, unknown>;
@@ -159,20 +205,30 @@ export function readSavedPanes(saved: unknown): SavedPanes {
     first: id(s.first),
     second: terminal ? { terminal, screen: b?.screen === true } : null,
     split: readSplit(s.split),
+    computer: id(s.computer),
+    firstMark: readMark(s.firstMark),
+    secondMark: readMark(s.secondMark),
   };
 }
 
 /**
- * A launch on a wide screen with the two panes remembered: both agents, when both still exist
- * and the first pane is free (a link that started the app wins). Null: nothing to restore, and a
- * remembered second pane whose agents are gone closes quietly.
+ * A remembered second pane about to show again: at launch, on unfolding, or with another
+ * computer's list. It shows only beside the agent it was remembered with, and only when this
+ * computer's list still has both, the same agents (`find`: the list's agent by id):
+ * - "keep": the first pane shows that agent already;
+ * - "restore": the first pane is free; open that agent there, the second pane beside it;
+ * - "close": anything else (another computer, an agent gone or its id now someone else's, a link
+ *   that opened another agent first); the pane closes quietly;
+ * - null: wait for the list.
  */
-export function restorePanes(saved: SavedPanes, exists: (terminal: string) => boolean, openFirst: string | null): { first: string; second: Beside } | null {
-  const { first, second } = saved;
-  if (!first || !second || first === second.terminal) return null;
-  if (!exists(first) || !exists(second.terminal)) return null;
-  if (openFirst && openFirst !== first) return null;
-  return { first, second };
+export function checkRemembered(saved: SavedPanes, list: { received: boolean; find(terminal: string): Marked | undefined }, first: string | null, computer: string | null): "keep" | "restore" | "close" | null {
+  const { second } = saved;
+  if (!second || !saved.first || saved.first === second.terminal) return "close";
+  if (!list.received) return null;
+  if (computer === null || saved.computer !== computer) return "close";
+  if (!isMarked(saved.secondMark, list.find(second.terminal)) || !isMarked(saved.firstMark, list.find(saved.first))) return "close";
+  if (first === null) return "restore";
+  return first === saved.first ? "keep" : "close";
 }
 
 // ------------------------------------------------------------------ routes

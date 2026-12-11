@@ -8,24 +8,48 @@ import { useSafeAreaFrame } from "react-native-safe-area-context";
 
 import { useInboxPrefs } from "@/features/inbox/prefs";
 import { needYouElsewhere } from "@/features/inbox/spaceTabs";
-import { useAgents } from "@/state/hooks";
+import { useAgents, useAgentsSelect } from "@/state/hooks";
+import { useMachines } from "@/state/machines";
 import { IconButton, Icons, Text, useIsWide } from "@/ui";
 import { useFirstTerminal, usePane } from "./pane";
 import { usePanes } from "./paneStore";
-import { listFitsBesideTwo, twoPanesFit } from "./panes";
+import { checkRemembered, computerOf, listFitsBesideTwo, twoPanesFit } from "./panes";
 
 /** An agent (its chat or its screen) is open in the first pane, so the list may be put away. */
 export function useAgentOpen(): boolean {
   return useFirstTerminal() !== null;
 }
 
-/** The second pane is on screen: wide enough for two, an agent beside an agent. */
+/** The second pane is on screen: wide enough for two, an agent beside an agent, and a remembered
+ *  one only once it has been checked against the list (or would pass the check now). */
 export function useSecondShown(): boolean {
   const wide = useIsWide();
   const window = useSafeAreaFrame().width;
   const second = usePanes((s) => s.second);
   const agentOpen = useAgentOpen();
-  return wide && twoPanesFit(window) && !!second && agentOpen;
+  const check = useRememberedCheck();
+  return wide && twoPanesFit(window) && !!second && agentOpen && check === "keep";
+}
+
+/** The computer the app follows, as the panes remember it. */
+export function useComputer(): string | null {
+  return useMachines((s) => computerOf(s.active));
+}
+
+/** checkRemembered for the panes as saved, against the list now; "keep" once checked. Worked out
+ *  in render, so a pane that passes shows in the same frame that makes room for it. */
+export function useRememberedCheck(): "keep" | "restore" | "close" | null {
+  const checked = usePanes((s) => s.checked);
+  const first = usePanes((s) => s.first);
+  const second = usePanes((s) => s.second);
+  const computer = usePanes((s) => s.computer);
+  const firstMark = usePanes((s) => s.firstMark);
+  const secondMark = usePanes((s) => s.secondMark);
+  const open = useFirstTerminal();
+  const now = useComputer();
+  return useAgentsSelect((s) =>
+    checked ? "keep" : checkRemembered({ first, second, split: null, computer, firstMark, secondMark }, { received: s.received, find: (t) => s.byTerminal[t] }, open, now),
+  );
 }
 
 /** Why the list is put away, if it is: the person hid it, or two panes leave it no room. */

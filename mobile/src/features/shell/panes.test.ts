@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { afterFirstOpens, agentOf, backStep, dragSecondWidth, listFitsBesideTwo, listRoom, onPanes, openSecond, PANE_MIN, paneLayout, readSavedPanes, readSplit, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
+import { afterFirstOpens, agentOf, backStep, checkRemembered, computerOf, dragSecondWidth, isMarked, listFitsBesideTwo, listRoom, markOf, onPanes, openSecond, PANE_MIN, paneLayout, readSavedPanes, readSplit, releaseSplit, sameMark, type SavedPanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
 import { clampListWidth } from "./listWidth";
 
 const chat = (terminal: string) => ({ terminal, screen: false });
@@ -113,20 +113,62 @@ describe("which agent each pane shows", () => {
 
 describe("remembered panes", () => {
   it("reads any saved shape field by field", () => {
-    expect(readSavedPanes({ first: "a", second: { terminal: "b", screen: true }, split: 0.6 })).toEqual({ first: "a", second: { terminal: "b", screen: true }, split: 0.6 });
-    expect(readSavedPanes({ second: { terminal: 3 }, split: "x" })).toEqual({ first: null, second: null, split: null });
-    expect(readSavedPanes(null)).toEqual({ first: null, second: null, split: null });
+    const mark = { terminal: "b", spaceId: "s1", cwd: "/w" };
+    expect(readSavedPanes({ first: "a", second: { terminal: "b", screen: true }, split: 0.6, computer: "m1", secondMark: mark })).toEqual({
+      first: "a",
+      second: { terminal: "b", screen: true },
+      split: 0.6,
+      computer: "m1",
+      firstMark: null,
+      secondMark: mark,
+    });
+    const none = { first: null, second: null, split: null, computer: null, firstMark: null, secondMark: null };
+    expect(readSavedPanes({ second: { terminal: 3 }, split: "x", firstMark: { spaceId: "s" } })).toEqual(none);
+    expect(readSavedPanes(null)).toEqual(none);
   });
 
-  it("restores both agents only when both still exist and the first pane is free", () => {
-    const saved = { first: "a", second: chat("b"), split: null };
-    const all = () => true;
-    expect(restorePanes(saved, all, null)).toEqual({ first: "a", second: chat("b") });
-    expect(restorePanes(saved, all, "a")).toEqual({ first: "a", second: chat("b") });
-    expect(restorePanes(saved, all, "z")).toBeNull();
-    expect(restorePanes(saved, (t) => t !== "b", null)).toBeNull();
-    expect(restorePanes(saved, (t) => t !== "a", null)).toBeNull();
-    expect(restorePanes({ ...saved, second: chat("a") }, all, null)).toBeNull();
+  // Agents a (first) and b (second) of space s1, remembered on computer m1.
+  const agent = (terminal: string, cwd = `/w/${terminal}`, spaceId: string | null = "s1") => ({ terminal, spaceId, cwd });
+  const saved: SavedPanes = { first: "a", second: chat("b"), split: null, computer: "m1", firstMark: markOf(agent("a")), secondMark: markOf(agent("b")) };
+  const listOf = (...agents: ReturnType<typeof agent>[]) => ({ received: true, find: (t: string) => agents.find((a) => a.terminal === t) });
+  const both = listOf(agent("a"), agent("b"));
+
+  it("keeps the second pane beside the agent it was remembered with, or restores both into a free first pane", () => {
+    expect(checkRemembered(saved, both, "a", "m1")).toBe("keep");
+    expect(checkRemembered(saved, both, null, "m1")).toBe("restore");
+  });
+
+  it("waits for the list", () => {
+    expect(checkRemembered(saved, { received: false, find: () => undefined }, "a", "m1")).toBeNull();
+  });
+
+  it("closes quietly beside another agent: a link or a notification opened it first", () => {
+    expect(checkRemembered(saved, listOf(agent("a"), agent("b"), agent("z")), "z", "m1")).toBe("close");
+  });
+
+  it("closes quietly when an agent is gone, on another computer, or when nothing is remembered", () => {
+    expect(checkRemembered(saved, listOf(agent("a")), "a", "m1")).toBe("close");
+    expect(checkRemembered(saved, listOf(agent("b")), null, "m1")).toBe("close");
+    expect(checkRemembered(saved, both, "a", "m2")).toBe("close");
+    expect(checkRemembered(saved, both, "a", null)).toBe("close");
+    expect(checkRemembered({ ...saved, computer: null }, both, "a", "m1")).toBe("close");
+    expect(checkRemembered({ ...saved, second: null }, both, "a", "m1")).toBe("close");
+    expect(checkRemembered({ ...saved, second: chat("a") }, both, "a", "m1")).toBe("close");
+  });
+
+  it("tells a reused terminal id from the remembered agent by its space and folder", () => {
+    expect(checkRemembered(saved, listOf(agent("a"), agent("b", "/elsewhere")), "a", "m1")).toBe("close");
+    expect(checkRemembered(saved, listOf(agent("a"), agent("b", "/w/b", "s2")), "a", "m1")).toBe("close");
+    expect(checkRemembered({ ...saved, secondMark: null }, both, "a", "m1")).toBe("close");
+  });
+
+  it("names the computer the app follows", () => {
+    expect(computerOf({ kind: "demo" })).toBe("demo");
+    expect(computerOf({ kind: "machine", id: "m1" })).toBe("m1");
+    expect(computerOf(null)).toBeNull();
+    expect(sameMark(markOf(agent("a")), markOf(agent("a")))).toBe(true);
+    expect(sameMark(markOf(agent("a")), null)).toBe(false);
+    expect(isMarked(markOf(agent("a")), undefined)).toBe(false);
   });
 });
 
