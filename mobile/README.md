@@ -272,8 +272,12 @@ From 720 dp (two panes of 360 dp) a second agent can sit right of the first
   never in both: opening the other pane's agent swaps the two, and both chats keep their place.
   The first pane emptying closes the second.
 - **Back**: closes the second pane's screen, then the second pane, then goes back in the first.
-- **Restarts**: both agents and the split come back on a wide launch; if either agent is gone the
-  second pane closes quietly. A folded launch keeps them for the next unfold.
+- **Restarts and unfolding**: both agents and the split come back on a wide launch. A remembered
+  second pane is checked before it shows again (at launch, on unfolding, after switching
+  computer): it comes back only beside the agent it was remembered with, on the same computer,
+  with both agents still in the list and still the same ones (their space and folder tell a reused
+  terminal id from them). Otherwise it closes quietly; a link or notification that opened another
+  agent first wins. Rules in `checkRemembered` (`panes.ts`).
 
 Screenshots: `docs/screenshots/mobile/{light,dark}-inbox.png`, `{light,dark}-list-options.png`,
 `{light,dark}-wide.png` (a space open beside the list), `{light,dark}-wide-collapsed.png` (the list
@@ -286,9 +290,11 @@ When the bridge lists the `terminals` feature (`useFeature`), a **+** pinned at 
 and a long press on a space's header in the list (TalkBack: *New terminal*) open a sheet
 (`src/features/shell/NewTerminalSheet.tsx`, steps in `newTerminal.ts`): the space, an optional
 *Run* line typed into the shell once it is ready (the last one comes back), and Start. Start posts
-`/m/terminals`, then waits up to 15 s for the terminal in the agents list and opens it in the pane
-the + was in (in place of the open tab), or in the first pane from the list. Progress shows in the
-sheet; a refusal or a terminal that doesn't show up says why. A terminal that runs no agent has a
+`/m/terminals`, then waits for the terminal in the agents list and opens it in the pane the + was
+in (in place of the open tab), or in the first pane from the list. Progress shows in the sheet;
+after 15 s it says it is taking longer than usual and keeps waiting. Once the bridge has started
+the terminal, Start is not offered again (a retry would start a second shell); a refusal or a
+request that didn't get through says why and offers it. A terminal that runs no agent has a
 terminal glyph instead of the state dot and "No agent running"; once Claude Code starts in it and
 gets its first message it becomes a normal chat. An older bridge shows no +.
 
