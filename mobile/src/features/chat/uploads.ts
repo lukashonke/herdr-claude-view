@@ -11,6 +11,18 @@ export type Prepare = (picked: PickedPicture) => Promise<PictureFile & { width: 
 let seq = 0;
 const newKey = () => `pic${Date.now().toString(36)}${(++seq).toString(36)}`;
 
+// Preparing decodes the whole picture (a 50-megapixel photo is some 200 MB of bitmap): one at a
+// time across every chat, so four big photos never sit in memory together. Uploads overlap.
+let preparing: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+  const next = preparing.then(job, job);
+  preparing = next.catch(() => undefined);
+  return next;
+}
+
+/** A picture taken out of the draft while it waited for its turn: nothing to prepare. */
+const GONE = Symbol("gone");
+
 /** Put picked pictures into the draft (as many as fit) and start getting them onto the bridge. */
 export function attachPictures(connection: Pick<Connection, "attach">, key: ChatKey, terminal: string, picked: readonly PickedPicture[], prepare: Prepare): number {
   const fit = picked.slice(0, roomFor(getPictures(key)));
@@ -35,7 +47,10 @@ async function run(connection: Pick<Connection, "attach">, key: ChatKey, termina
   let file: PictureFile = { uri: p.uri, type: p.type, bytes: p.bytes };
   if (!p.prepared) {
     try {
-      const out = await prepare({ uri: p.uri, width: p.width, height: p.height, type: p.type || null, bytes: p.bytes || null });
+      const out = await oneAtATime<Awaited<ReturnType<Prepare>> | typeof GONE>(() =>
+        getPictures(key).some((x) => x.key === p.key) ? prepare({ uri: p.uri, width: p.width, height: p.height, type: p.type || null, bytes: p.bytes || null }) : Promise.resolve(GONE),
+      );
+      if (out === GONE) return;
       file = { uri: out.uri, type: out.type, bytes: out.bytes };
       updatePicture(key, p.key, { uri: out.uri, width: out.width, height: out.height, type: out.type, bytes: out.bytes, prepared: true, state: { kind: "uploading", progress: 0 } });
     } catch {

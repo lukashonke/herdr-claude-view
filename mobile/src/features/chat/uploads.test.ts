@@ -72,6 +72,30 @@ describe("getting pictures onto the bridge", () => {
     expect(b.calls.length).toBe(3);
   });
 
+  it("prepares one picture at a time, uploads them side by side, and skips one removed while it waits", async () => {
+    const b = fakeBridge();
+    const started: string[] = [];
+    const finish: (() => void)[] = [];
+    const slow: Prepare = (p) =>
+      new Promise((done) => {
+        started.push(p.uri);
+        finish.push(() => done({ uri: `${p.uri}.jpg`, width: 2000, height: 1500, type: "image/jpeg", bytes: 400_000 }));
+      });
+    attachPictures(b, key, "t1", [picked(1), picked(2), picked(3)], slow);
+    await flush();
+    expect(started).toEqual(["content://p/1"]);
+    expect(getPictures(key).map((p) => p.state.kind)).toEqual(["preparing", "preparing", "preparing"]);
+    removePicture(key, getPictures(key)[1]!.key);
+    finish[0]!();
+    await flush();
+    // The first uploads while the third (the second was removed) is prepared.
+    expect(b.calls.map((c) => c.file.uri)).toEqual(["content://p/1.jpg"]);
+    expect(started).toEqual(["content://p/1", "content://p/3"]);
+    finish[1]!();
+    await flush();
+    expect(b.calls.map((c) => c.file.uri)).toEqual(["content://p/1.jpg", "content://p/3.jpg"]);
+  });
+
   it("forgets a picture removed while it uploads", async () => {
     const b = fakeBridge();
     attachPictures(b, key, "t1", [picked(1)], prepare);
