@@ -16,7 +16,8 @@ const KEEP_MS = 7 * 24 * 3600 * 1000;
 const TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" } as const;
 type Ext = keyof typeof TYPES;
 const ID = /^[0-9a-f]{32}$/;
-const PART = ".upload-"; // a picture being checked; swept after a minute if left behind
+const PART = ".upload-"; // a picture being checked, and its decoded copy; swept after a minute if left behind
+const MAX_DECODES = 2; // at once
 const FILE = /^([0-9a-f]{32})\.(png|jpg|webp|gif)$/;
 
 /** The picture's type from its first bytes; null when it is none of the four. */
@@ -157,12 +158,14 @@ export type Decoder = (path: string) => Promise<boolean | null>;
 
 const SIPS = Bun.which("sips");
 
-/** macOS's own image decoder (ImageIO, through `sips`), converting into a throwaway PNG. */
+/** macOS's own image decoder (ImageIO, through `sips`): the whole picture is decoded to scale it
+ *  into a throwaway PNG of at most 64 pixels (a full-size one of a noisy 8000 × 8000 picture would
+ *  be ~190 MB). ImageIO doesn't fall back to a JPEG's embedded thumbnail for this (checked). */
 export async function sipsDecode(path: string, sips = SIPS): Promise<boolean | null> {
   if (!sips) return null;
   const out = `${path}.decoded.png`;
   try {
-    const p = Bun.spawn([sips, "-s", "format", "png", path, "--out", out], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const p = Bun.spawn([sips, "-Z", "64", "-s", "format", "png", path, "--out", out], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     const timer = setTimeout(() => p.kill(9), 15_000);
     const code = await p.exited;
     clearTimeout(timer);
@@ -184,12 +187,15 @@ export class Attachments {
   private maxTotal: number;
   private keepMs: number;
   private decode: Decoder;
+  private slots: number;
+  private waiting: (() => void)[] = [];
 
-  constructor(stateDir: string, o: { maxTotal?: number; keepMs?: number; decode?: Decoder } = {}) {
+  constructor(stateDir: string, o: { maxTotal?: number; keepMs?: number; decode?: Decoder; decodes?: number } = {}) {
     this.dir = join(stateDir, "attachments");
     this.maxTotal = o.maxTotal ?? MAX_TOTAL;
     this.keepMs = o.keepMs ?? KEEP_MS;
     this.decode = o.decode ?? sipsDecode;
+    this.slots = o.decodes ?? MAX_DECODES;
   }
 
   /**
@@ -205,27 +211,38 @@ export class Attachments {
     if (pic.width > MAX_SIDE || pic.height > MAX_SIDE)
       return { ok: false, status: 422, reason: `The picture is ${pic.width}×${pic.height} pixels; Claude takes at most ${MAX_SIDE} on a side` };
     if (pic.ext === "png" && !(await pngComplete(bytes))) return damaged;
-    this.sweep();
-    if (!this.makeRoom(bytes.length)) return { ok: false, status: 507, reason: "The computer's folder for pictures is full; try again later" };
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    chmodSync(this.dir, 0o700);
-    const id = randomBytes(16).toString("hex");
-    // Written whole under a name nothing serves, decoded, then renamed: Claude never reads a
-    // half-written or undecodable picture.
-    const part = join(this.dir, `${PART}${id}.${pic.ext}`);
-    writeFileSync(part, bytes, { mode: 0o600 });
-    if ((await this.decode(part)) === false) {
-      rmSync(part, { force: true });
-      return damaged;
+    // A few decodes at a time; the others wait their turn, their bytes still in memory.
+    if (this.slots > 0) this.slots--;
+    else await new Promise<void>((go) => this.waiting.push(go));
+    try {
+      this.sweep();
+      if (!this.makeRoom(bytes.length)) return { ok: false, status: 507, reason: "The computer's folder for pictures is full; try again later" };
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+      chmodSync(this.dir, 0o700);
+      const id = randomBytes(16).toString("hex");
+      // Written whole under a name nothing serves, decoded, then renamed: Claude never reads a
+      // half-written or undecodable picture.
+      const part = join(this.dir, `${PART}${id}.${pic.ext}`);
+      writeFileSync(part, bytes, { mode: 0o600 });
+      if ((await this.decode(part)) === false) {
+        rmSync(part, { force: true });
+        return damaged;
+      }
+      renameSync(part, join(this.dir, `${id}.${pic.ext}`));
+      return { ok: true, id, bytes: bytes.length, type: TYPES[pic.ext] };
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.slots++;
     }
-    renameSync(part, join(this.dir, `${id}.${pic.ext}`));
-    return { ok: true, id, bytes: bytes.length, type: TYPES[pic.ext] };
   }
 
-  /** Deletes the oldest pictures until `bytes` more fit under the cap; false when they never can. */
+  /** Deletes the oldest pictures until `bytes` more fit under the cap; false when they never can.
+   *  Only kept pictures count and are deleted: another upload's files are left alone. */
   private makeRoom(bytes: number): boolean {
     if (bytes > this.maxTotal) return false;
     const files = this.names()
+      .filter((name) => FILE.test(name))
       .map((name) => {
         try {
           const st = statSync(join(this.dir, name));

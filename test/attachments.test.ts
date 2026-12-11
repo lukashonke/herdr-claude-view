@@ -2,7 +2,7 @@
 // side that tells the app which pictures in a prompt are its own.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, statSync, utimesSync, writeFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "fs";
 import { join } from "path";
 import { deflateSync } from "zlib";
 import { Attachments, MAX_ATTACHMENT, pasteText, pngComplete, probe, sipsDecode, sniff } from "../src/attachments.ts";
@@ -129,6 +129,16 @@ describe.skipIf(!HAS_SIPS)("sipsDecode (macOS's decoder)", () => {
   });
 });
 
+test("sipsDecode: the path as its own argument, a tiny output, removed afterwards", async () => {
+  const dir = tmp();
+  const sips = join(dir, "sips");
+  writeFileSync(sips, `#!/bin/sh\nprintf '%s\\n' "$@" > "${dir}/args"\nfor a in "$@"; do out="$a"; done\necho x > "$out"\n`, { mode: 0o755 });
+  const pic = join(dir, "a b;$(x).png");
+  expect(await sipsDecode(pic, sips)).toBe(true);
+  expect(readFileSync(join(dir, "args"), "utf8").trim().split("\n")).toEqual(["-Z", "64", "-s", "format", "png", pic, "--out", `${pic}.decoded.png`]);
+  expect(existsSync(`${pic}.decoded.png`)).toBe(false);
+});
+
 describe("Attachments", () => {
   test("saves under random ids, private, and finds them again", async () => {
     const a = new Attachments(tmp());
@@ -173,6 +183,50 @@ describe("Attachments", () => {
     expect(readdirSync(refusing.dir)).toEqual([]);
     const none = new Attachments(tmp(), { decode: async () => null });
     expect((await none.save(JPEG)).ok).toBe(true);
+  });
+
+  test("at most 2 decodes at once; the others wait their turn", async () => {
+    let now = 0;
+    let most = 0;
+    const a = new Attachments(tmp(), {
+      decode: async () => {
+        most = Math.max(most, ++now);
+        await Bun.sleep(30);
+        now--;
+        return true;
+      },
+    });
+    const all = await Promise.all(Array.from({ length: 6 }, () => a.save(JPEG)));
+    expect(all.every((r) => r.ok)).toBe(true);
+    expect(most).toBe(2);
+  });
+
+  test("a full store never deletes another upload's files, and they don't count", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((go) => (release = go));
+    let first = true;
+    const a = new Attachments(tmp(), {
+      maxTotal: PNG.length * 2,
+      decode: async () => {
+        if (first) (first = false), await held; // the first upload is still being decoded
+        return true;
+      },
+    });
+    const slow = a.save(PNG);
+    await Bun.sleep(20);
+    const part = readdirSync(a.dir).filter((n) => n.startsWith(".upload-"));
+    expect(part).toHaveLength(1);
+    const old = Date.now() / 1000 - 30; // older than every kept picture, still too young to sweep
+    utimesSync(join(a.dir, part[0]!), old, old);
+    // Two more fill the store; the third makes room from kept pictures only.
+    for (let i = 0; i < 3; i++) {
+      const s = await a.save(PNG);
+      expect(s.ok).toBe(true);
+      const t = Date.now() / 1000 - 20 + i;
+      if (s.ok) utimesSync(a.find(s.id)!.path, t, t);
+    }
+    release();
+    expect((await slow).ok).toBe(true);
   });
 
   test("a full store makes room by deleting the oldest pictures", async () => {
