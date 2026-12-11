@@ -21,6 +21,8 @@ import { describeTool, editStats, kindOf } from "./tools";
 
 /** Height of a closed work row. */
 export const WORK_ROW = 44;
+/** The feed's viewability config: rows ask whether they are on screen (`useViewability`). */
+export const FEED_VIEWABILITY = { id: "feed", itemVisiblePercentThreshold: 1 } as const;
 
 type Of<T extends FeedEntry["type"]> = Extract<FeedEntry, { type: T }>;
 
@@ -186,7 +188,7 @@ export function Shimmer({ on, children }: { on: boolean; children: ReactNode }) 
   const colors = useColors();
   const { animate } = useContext(FeedContext);
   const [visible, setVisible] = useState(true);
-  useViewability((t) => setVisible(t.isViewable));
+  useViewability((t) => setVisible(t.isViewable), FEED_VIEWABILITY.id);
   const [width, setWidth] = useState(0);
   const run = on && animate && visible && width > 0;
 

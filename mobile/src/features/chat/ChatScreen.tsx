@@ -29,7 +29,7 @@ import { useChatKey } from "./useChatKey";
 import { Composer } from "./Composer";
 import { feed, unmatchedSends, type FeedEntry } from "./feed";
 import { FeedContext, type FeedActions } from "./feedContext";
-import { FeedRow, WORK_ROW } from "./FeedRows";
+import { FEED_VIEWABILITY, FeedRow, WORK_ROW } from "./FeedRows";
 import { BOTTOM_WIDTH, GUTTER, READING_WIDTH } from "./layout";
 import { ContentWidth } from "./Markdown";
 
@@ -298,7 +298,9 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
                 maintainScrollAtEndThreshold={0.05}
                 maintainVisibleContentPosition
                 // Rows ask whether they are on screen (the live row's shimmer pauses when not).
-                viewabilityConfig={{ itemVisiblePercentThreshold: 1 }}
+                viewabilityConfig={FEED_VIEWABILITY}
+                // Rows remount when reused: their state (expanded, measured) belongs to one entry.
+                recycleItems={false}
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
                 onScroll={onScroll}
