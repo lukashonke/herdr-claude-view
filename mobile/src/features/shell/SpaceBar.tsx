@@ -87,7 +87,8 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   const [contentWidth, setContentWidth] = useState(0);
   // Empty space after the last tab, so the strip can scroll to a tab start near its end.
   const [room, setRoom] = useState(0);
-  const pending = useRef<{ x: number; animated: boolean } | null>(null);
+  // Set while the strip grows its room: whether the scroll that waits for it animates.
+  const pending = useRef<boolean | null>(null);
 
   // Keep the open tab in view: on opening, on switching, and when tabs come and go around it. The
   // strip stops where a tab starts, so its left edge never shows half a tab (next to another
@@ -99,10 +100,12 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
     if (to === null) return;
     // The strip grows first when it needs room after the last tab; it scrolls once it has grown.
     if (to.room !== room) {
-      pending.current = { x: to.x, animated };
+      pending.current = animated;
       setRoom(to.room);
     } else scroll.current?.scrollTo({ x: to.x, animated });
   };
+  const bringLatest = useRef(bringIntoView);
+  bringLatest.current = bringIntoView;
   const layoutDone = useRef(false);
   useEffect(() => {
     bringIntoView(layoutDone.current);
@@ -143,11 +146,13 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
         contentContainerStyle={{ paddingLeft: STRIP_PAD, paddingRight: STRIP_PAD + room }}
         onContentSizeChange={(w) => {
           setContentWidth(w);
-          const to = pending.current;
+          const animated = pending.current ?? layoutDone.current;
           pending.current = null;
-          // A frame later: the event comes before the native strip has grown, and a scroll now
-          // would stop at its old end.
-          if (to) requestAnimationFrame(() => scroll.current?.scrollTo(to));
+          // Whenever the tabs change size, check the open tab again from the latest state: a
+          // scroll asked for before the native strip had grown stopped at its old end (a tab
+          // that arrives last, as after a reconnect, would stay under the "+"). A frame later,
+          // because this event comes before the native strip has grown.
+          requestAnimationFrame(() => bringLatest.current(animated));
         }}
         // A tab cut at an edge fades out to nothing: more tabs that way, and two panes' strips side
         // by side never run into each other. Only an edge that cuts a tab fades (Android draws a
