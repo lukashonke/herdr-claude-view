@@ -19,7 +19,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, TextInput, View } from "react-native";
 
-import type { Gate } from "@/client/protocol";
+import type { Background, Gate } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
 import { pickFromPhotos, pictureWork, takePhoto } from "@/lib/pictureIo";
@@ -62,7 +62,10 @@ let sendSeq = 0;
  * `gate`: the input box's state from the session's meta, also a stale one (from before the chat
  * was covered): the composer keeps showing it, and only `fresh` lets a send go.
  */
-export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Gate | null; fresh: boolean }) {
+/** "6 background tasks · 12 agents": Claude Code's own counts, as its terminal words them. */
+export const backgroundText = (background: readonly Background[]) => background.map((b) => `${b.count} ${b.label}`).join(" · ");
+
+export function Composer({ terminal, gate, fresh, background }: { terminal: string; gate: Gate | null; fresh: boolean; background?: readonly Background[] }) {
   const connection = useConnection();
   const online = useConnectionStatus().kind === "online";
   const colors = useColors();
@@ -214,6 +217,14 @@ export function Composer({ terminal, gate, fresh }: { terminal: string; gate: Ga
   return (
     <View className="border-t border-border bg-screen px-3 pb-2 pt-2">
       <View className="w-full gap-2 self-center" style={{ maxWidth: BOTTOM_WIDTH }}>
+        {fresh && !!background?.length && (
+          <View accessible accessibilityLabel={`Running behind this chat: ${backgroundText(background)}`} className="flex-row items-center gap-1.5 px-1">
+            <Icon icon={Icons.Layers} size={14} tone="fg-subtle" />
+            <Text variant="label" tone="muted" numberOfLines={1} className="shrink">
+              {backgroundText(background)}
+            </Text>
+          </View>
+        )}
         {(!!draft || !!unsent) && !closed && (
           <DraftNotice
             terminal={terminal}

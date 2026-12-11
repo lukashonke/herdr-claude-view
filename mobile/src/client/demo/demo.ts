@@ -553,6 +553,8 @@ export class DemoConnection implements Connection {
       state: a?.state ?? "unknown",
       input: this.gate(terminal),
       prompt: a?.state === "blocked" ? (this.dialogOf(terminal)?.prompt() ?? DEMO_PROMPTS[terminal] ?? CHAT_PROMPTS[terminal] ?? null) : null,
+      // The billing migration runs helpers: its chat shows Claude's counts above the composer.
+      ...(terminal === "t2" && a?.state === "working" ? { background: [{ count: 2, label: "background tasks" }, { count: 3, label: "agents" }] } : {}),
     };
   }
 

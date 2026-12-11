@@ -368,7 +368,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
           <BlockedCard terminal={terminal} meta={meta!} stale={!session.metaFresh} onShowScreen={showScreen} maxHeight={height * 0.62} />
         </View>
       ) : (
-        (meta || connection) && <Composer terminal={terminal} gate={meta?.input ?? null} fresh={session.metaFresh} />
+        (meta || connection) && <Composer terminal={terminal} gate={meta?.input ?? null} fresh={session.metaFresh} background={meta?.background} />
       )}
       <Animated.View style={bottomStyle} className="bg-screen" />
     </View>

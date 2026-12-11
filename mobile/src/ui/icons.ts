@@ -36,6 +36,7 @@ import Images from "lucide-react-native/icons/images";
 import Inbox from "lucide-react-native/icons/inbox";
 import Info from "lucide-react-native/icons/info";
 import Laptop from "lucide-react-native/icons/laptop";
+import Layers from "lucide-react-native/icons/layers";
 import Loader from "lucide-react-native/icons/loader-circle";
 import PanelLeft from "lucide-react-native/icons/panel-left";
 import Mail from "lucide-react-native/icons/mail";
@@ -99,6 +100,7 @@ export const Icons = {
   Inbox,
   Info,
   Laptop,
+  Layers,
   Loader,
   Mail,
   MailOpen,
