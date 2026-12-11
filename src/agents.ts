@@ -28,6 +28,7 @@ export interface HerdrTerminal {
   labels?: Record<string, string>;
   status?: { app?: string; state?: string; kind?: string | null; msg?: string } | null;
   status_ms?: number | null;
+  created_ms?: number | null;
   foreground?: { pid?: number; cwd?: string; argv?: string[] } | null;
 }
 
@@ -87,6 +88,7 @@ export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek 
     msg: t.status?.msg || null,
     since: t.status_ms ?? 0,
     parent: t.parent ?? null,
+    started: t.created_ms ?? 0,
     unread: isUnread(t),
     pinned: !!t.labels?.["herdr.pinned"],
     preview: peek?.preview ?? null,

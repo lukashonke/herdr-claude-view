@@ -382,7 +382,7 @@ describe("inbox", () => {
 
   test("a summary from herdr's facts and the transcript", () => {
     const s = summarize(
-      t({ labels: { where: "shop / checkout fix", "herdr.pinned": "1", "herdr.seen": "4", "herdr.space": "s-shop" }, parent: "t2", status_ms: 99, status: { app: "claude-code", state: "blocked", kind: "permission", msg: "approve Bash" } }),
+      t({ labels: { where: "shop / checkout fix", "herdr.pinned": "1", "herdr.seen": "4", "herdr.space": "s-shop" }, parent: "t2", status_ms: 99, created_ms: 1_700_000_000_123, status: { app: "claude-code", state: "blocked", kind: "permission", msg: "approve Bash" } }),
       { path: "/x.jsonl", sessionId: "s", cwd: "/Users/demo/shop", guess: false },
       { title: "Checkout discount", preview: "Done." },
     );
@@ -400,12 +400,13 @@ describe("inbox", () => {
       msg: "approve Bash",
       since: 99,
       parent: "t2",
+      started: 1_700_000_000_123,
       unread: false,
       pinned: true,
       preview: "Done.",
     });
     const bare = summarize(t({ status: { app: "codex", state: "thinking" } }), null, null);
-    expect([bare.title, bare.state, bare.chat, bare.space]).toEqual(["shop", "unknown", false, null]);
+    expect([bare.title, bare.state, bare.chat, bare.space, bare.started]).toEqual(["shop", "unknown", false, null, 0]);
     expect(whereOf(t({ labels: { where: "a / b / c" } }))).toEqual({ space: "a", tab: "b / c" });
   });
 

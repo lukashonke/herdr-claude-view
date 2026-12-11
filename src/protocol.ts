@@ -68,6 +68,10 @@ export interface AgentSummary {
   since: number;
   /** The terminal that started this one (a helper agent), or null. */
   parent: string | null;
+  /** When herdr-core created this terminal, ms since the epoch (0.4.0; absent from older bridges,
+   *  0 when unknown). Fixed for the terminal's life; herdr-core numbers terminals afresh when it
+   *  restarts, so a reused `terminal` id with another `started` is another terminal. */
+  started?: number;
   /** Finished or blocked since the person last looked (herdr's own "seen" label, shared with the desktop). */
   unread: boolean;
   pinned: boolean;
