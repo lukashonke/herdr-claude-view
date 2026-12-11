@@ -80,3 +80,24 @@ export function besideCandidate(agents: readonly AgentSummary[], sidebar: Sideba
 export function needYouElsewhere(agents: readonly AgentSummary[], ...open: (string | null | undefined)[]): number {
   return agents.reduce((n, a) => n + Number(!open.includes(a.terminal) && needsYou(a)), 0);
 }
+
+type Spot = { x: number; width: number };
+
+/**
+ * Where the tab strip scrolls to bring the open tab into view, or null when it is in view
+ * already and the strip begins at a tab. Positions are in content coordinates, with `pad` before
+ * the first tab and after the last. It stops where a tab starts, so the strip's left edge never
+ * shows half a tab: the least scroll that shows the whole open tab and begins at a tab. When that is past the strip's end
+ * (the open tab is among the last), `room` is the empty space to add after the last tab so the
+ * strip can get there.
+ */
+export function tabScroll(open: Spot, tabs: readonly Spot[], view: Spot, pad: number): { x: number; room: number } | null {
+  const end = open.x + open.width;
+  const aligned = tabs.some((t) => Math.abs(t.x - pad - view.x) < 1);
+  if (aligned && open.x >= view.x && end <= view.x + view.width) return null;
+  const need = end + pad - view.width;
+  const start = open.x < view.x ? open.x : (tabs.map((t) => t.x).filter((s) => s <= open.x && s - pad >= need).sort((a, b) => a - b)[0] ?? open.x);
+  const x = Math.max(0, start - pad);
+  const contentEnd = Math.max(...tabs.map((t) => t.x + t.width)) + pad;
+  return { x, room: Math.max(0, x + view.width - contentEnd) };
+}

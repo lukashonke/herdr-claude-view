@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AgentDot } from "@/features/inbox/AgentDot";
 import { isShell, priorityLook } from "@/features/inbox/model";
 import { useListOptions } from "@/features/inbox/prefs";
-import { besideCandidate, spaceTabs, type SpaceTab, type SpaceTabs } from "@/features/inbox/spaceTabs";
+import { besideCandidate, spaceTabs, tabScroll, type SpaceTab, type SpaceTabs } from "@/features/inbox/spaceTabs";
 import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows";
 import { haptic } from "@/lib/haptics";
 import type { SpaceInfo } from "@/features/inbox/spaces";
@@ -36,6 +36,11 @@ function useSplitTarget(terminal: string) {
   const sidebar = useSidebar();
   return useMemo(() => (pane === "first" && can && !open ? besideCandidate(list, sidebar, terminal) : null), [pane, can, open, list, sidebar, terminal]);
 }
+
+/** Space before the first tab and after the last. */
+const STRIP_PAD = 8;
+/** How far in from a cut edge of the tab strip the tabs fade out. */
+const FADE = 48;
 
 /** Longest a tab's title gets before it is cut with an ellipsis. */
 const TAB_MAX = 240;
@@ -79,14 +84,24 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   const scroll = useRef<ScrollViewInstance>(null);
   const spots = useRef(new Map<string, { x: number; width: number }>());
   const [view, setView] = useState({ width: 0, x: 0 });
+  const [contentWidth, setContentWidth] = useState(0);
+  // Empty space after the last tab, so the strip can scroll to a tab start near its end.
+  const [room, setRoom] = useState(0);
+  const pending = useRef<{ x: number; animated: boolean } | null>(null);
 
-  // Keep the open tab in view: on opening, on switching, and when tabs come and go around it.
+  // Keep the open tab in view: on opening, on switching, and when tabs come and go around it. The
+  // strip stops where a tab starts, so its left edge never shows half a tab (next to another
+  // pane, that half would read as the end of the neighbour's strip).
   const bringIntoView = (animated: boolean) => {
     const spot = spots.current.get(terminal);
     if (!spot || view.width === 0) return;
-    const margin = 32;
-    if (spot.x - margin < view.x) scroll.current?.scrollTo({ x: Math.max(0, spot.x - margin), animated });
-    else if (spot.x + spot.width + margin > view.x + view.width) scroll.current?.scrollTo({ x: spot.x + spot.width + margin - view.width, animated });
+    const to = tabScroll(spot, [...spots.current.values()], view, STRIP_PAD);
+    if (to === null) return;
+    // The strip grows first when it needs room after the last tab; it scrolls once it has grown.
+    if (to.room !== room) {
+      pending.current = { x: to.x, animated };
+      setRoom(to.room);
+    } else scroll.current?.scrollTo({ x: to.x, animated });
   };
   const layoutDone = useRef(false);
   useEffect(() => {
@@ -103,6 +118,8 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
     }
   };
 
+  const cutsAtStart = view.x > 0.5 && ![...spots.current.values()].some((t) => Math.abs(t.x - STRIP_PAD - view.x) < 1);
+
   const pick = (tab: SpaceTab) => {
     const target = tab.agent.terminal;
     if (target === terminal) return;
@@ -113,35 +130,44 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   const beside = canBeside && pane.pane === "first" ? (tab: SpaceTab) => tab.agent.terminal !== terminal && (haptic("select"), openBeside(tab.agent.terminal)) : null;
 
   return (
-    <ScrollView
-      ref={scroll}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      accessibilityRole="tablist"
-      onLayout={(e) => setView((v) => ({ ...v, width: e.nativeEvent.layout.width }))}
-      onScroll={(e) => setView((v) => ({ ...v, x: e.nativeEvent.contentOffset.x }))}
-      scrollEventThrottle={64}
-      contentContainerStyle={{ paddingHorizontal: 8 }}
-      // Tabs cut at an edge fade out: more tabs that way, and two panes' strips side by side
-      // don't run into each other.
-      fadingEdgeLength={32}
-    >
-      {tabs.map((tab) => (
-        <Tab
-          key={tab.agent.terminal}
-          tab={tab}
-          open={tab.agent.terminal === terminal}
-          onPress={() => pick(tab)}
-          onBeside={beside && tab.agent.terminal !== terminal ? () => beside(tab) : undefined}
-          onLayout={onTabLayout(tab.agent.terminal)}
-        />
-      ))}
-      {canStart && (
-        <View className="h-11 justify-center">
-          <IconButton icon={Icons.Plus} size={18} label={`New terminal in ${space.name}`} tone="fg-muted" onPress={newTerminal} />
-        </View>
-      )}
-    </ScrollView>
+    <View className="flex-row">
+      <ScrollView
+        ref={scroll}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        accessibilityRole="tablist"
+        onLayout={(e) => setView((v) => ({ ...v, width: e.nativeEvent.layout.width }))}
+        onScroll={(e) => setView((v) => ({ ...v, x: e.nativeEvent.contentOffset.x }))}
+        scrollEventThrottle={64}
+        className="flex-1"
+        contentContainerStyle={{ paddingLeft: STRIP_PAD, paddingRight: STRIP_PAD + room }}
+        onContentSizeChange={(w) => {
+          setContentWidth(w);
+          const to = pending.current;
+          pending.current = null;
+          // A frame later: the event comes before the native strip has grown, and a scroll now
+          // would stop at its old end.
+          if (to) requestAnimationFrame(() => scroll.current?.scrollTo(to));
+        }}
+        // A tab cut at an edge fades out to nothing: more tabs that way, and two panes' strips side
+        // by side never run into each other. Only an edge that cuts a tab fades (Android draws a
+        // set fade at full strength however the strip is scrolled).
+        fadingEdgeLength={{ start: cutsAtStart ? FADE : 0, end: view.x + view.width < contentWidth - 0.5 ? FADE : 0 }}
+      >
+        {tabs.map((tab) => (
+          <Tab
+            key={tab.agent.terminal}
+            tab={tab}
+            open={tab.agent.terminal === terminal}
+            onPress={() => pick(tab)}
+            onBeside={beside && tab.agent.terminal !== terminal ? () => beside(tab) : undefined}
+            onLayout={onTabLayout(tab.agent.terminal)}
+          />
+        ))}
+      </ScrollView>
+      {/* Pinned at the right end, always reachable; the tabs fade out under its edge. */}
+      {canStart && <IconButton icon={Icons.Plus} size={18} label={`New terminal in ${space.name}`} tone="fg-muted" onPress={newTerminal} />}
+    </View>
   );
 }
 

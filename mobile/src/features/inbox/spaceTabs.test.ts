@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
-import { besideCandidate, needYouElsewhere, spaceEntry, spaceTabs } from "./spaceTabs";
+import { besideCandidate, needYouElsewhere, spaceEntry, spaceTabs, tabScroll } from "./spaceTabs";
 
 const agent = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal">): AgentSummary => ({
   program: "claude-code",
@@ -120,5 +120,39 @@ describe("besideCandidate", () => {
     const alone = [agent({ terminal: "c1", spaceId: "core" })];
     expect(besideCandidate(alone, sidebar, "c1")).toBeNull();
     expect(besideCandidate(billing, sidebar, "nope")).toBeNull();
+  });
+});
+
+describe("tabScroll", () => {
+  // Five tabs 100 wide from x 8 (the strip's padding); the content ends at 516.
+  const tabs = [8, 108, 208, 308, 408].map((x) => ({ x, width: 100 }));
+  const tab = (i: number) => tabs[i]!;
+
+  it("leaves a strip alone while the open tab is in view", () => {
+    expect(tabScroll(tab(1), tabs, { x: 0, width: 250 }, 8)).toBeNull();
+  });
+
+  it("scrolls right to the first tab start that shows the whole open tab", () => {
+    // Tab 2 ends at 308: 250 wide needs a left edge at 66 or more; the next tab start is 108.
+    expect(tabScroll(tab(2), tabs, { x: 0, width: 250 }, 8)).toEqual({ x: 100, room: 0 });
+  });
+
+  it("asks for room after the last tab when the strip's end cuts a tab at the left", () => {
+    // Without room the strip stops at 266, in the middle of tab 2; tab 3 starts at 308.
+    expect(tabScroll(tab(4), tabs, { x: 0, width: 250 }, 8)).toEqual({ x: 300, room: 34 });
+  });
+
+  it("realigns a strip whose left edge cuts a tab, as after the strip got wider", () => {
+    expect(tabScroll(tab(4), tabs, { x: 250, width: 266 }, 8)).toEqual({ x: 300, room: 50 });
+  });
+
+  it("scrolls left to put the open tab first", () => {
+    expect(tabScroll(tab(1), tabs, { x: 300, width: 250 }, 8)).toEqual({ x: 100, room: 0 });
+    expect(tabScroll(tab(0), tabs, { x: 300, width: 250 }, 8)).toEqual({ x: 0, room: 0 });
+  });
+
+  it("starts at the open tab when it is wider than the strip", () => {
+    const wide = [...tabs.slice(0, 2), { x: 208, width: 400 }];
+    expect(tabScroll(wide[2]!, wide, { x: 0, width: 250 }, 8)).toEqual({ x: 200, room: 0 });
   });
 });
