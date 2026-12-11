@@ -11,9 +11,11 @@ import { isShell, priorityLook } from "@/features/inbox/model";
 import { useListOptions } from "@/features/inbox/prefs";
 import { besideCandidate, sameEdges, spaceTabs, stripEdges, tabScroll, type SpaceTab, type SpaceTabs, type StripEdges } from "@/features/inbox/spaceTabs";
 import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows";
+import { withAlpha } from "@/lib/color";
 import { haptic } from "@/lib/haptics";
 import type { SpaceInfo } from "@/features/inbox/spaces";
 import { useAgents, useFeature, useSidebar } from "@/state/hooks";
+import { useColors } from "@/theme/appearance";
 import { Icon, IconButton, Icons, STATE_LABEL, Text } from "@/ui";
 import { PaneLead, useSecondShown } from "./paneLead";
 import { useNewTerminal } from "./newTerminalStore";
@@ -41,6 +43,9 @@ function useSplitTarget(terminal: string) {
 const STRIP_PAD = 8;
 /** How far in from a cut edge of the tab strip the tabs fade out. */
 const FADE = 48;
+
+/** How wide the soft edge is that shows the strip is scrolled past its first tab. */
+const EDGE_HINT = 10;
 
 /** Longest a tab's title gets before it is cut with an ellipsis. */
 const TAB_MAX = 240;
@@ -139,6 +144,8 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
     }
   };
 
+  const colors = useColors();
+
   const pick = (tab: SpaceTab) => {
     const target = tab.agent.terminal;
     if (target === terminal) return;
@@ -197,6 +204,14 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
           />
         ))}
       </ScrollView>
+      {/* Scrolled past the first tab with no tab cut: a soft shadow at the left edge says there
+          are more tabs that way, quiet enough not to read as a control or as a pane line. */}
+      {edges.moreStart && (
+        <View
+          pointerEvents="none"
+          style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: EDGE_HINT, backgroundImage: `radial-gradient(ellipse farthest-side at 0% 50%, ${colors["border-strong"]} 0%, ${withAlpha(colors["border-strong"], 0)} 100%)` }}
+        />
+      )}
       {/* Pinned at the right end, always reachable; the tabs fade out under its edge. */}
       {canStart && <IconButton icon={Icons.Plus} size={18} label={`New terminal in ${space.name}`} tone="fg-muted" onPress={newTerminal} />}
     </View>

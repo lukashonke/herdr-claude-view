@@ -113,6 +113,9 @@ instead of a title:
   over a 2 dp accent line; the others are `fg-muted`. The strip scrolls sideways and keeps the
   open tab in view, always stopping where a tab starts, so its left edge never shows half a tab;
   an edge that cuts a tab fades it out over 48 dp, and an edge that cuts nothing doesn't fade.
+  Scrolled past the first tab with no tab cut, the left edge casts a soft 10 dp `border-strong`
+  shadow (a half ellipse, fading out toward the top and bottom), so the hidden tabs still show without
+  dimming any text or thickening a pane line.
   Next to another pane, a cut-off tab never reads as the neighbour's. The order never follows
   state, so a tab never moves under the finger. When the bridge can start terminals, a
   `fg-muted` + (New terminal, 44 dp) is pinned at the strip's right end, outside the scrolling
