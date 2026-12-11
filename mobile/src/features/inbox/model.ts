@@ -480,3 +480,39 @@ export function parentsWithHelpers(agents: readonly AgentSummary[]): Set<string>
 }
 
 export type { AgentState };
+
+/**
+ * The new list with every row that did not change swapped for its object from the last list. Every
+ * agents frame rebuilds the inbox; with the rows' objects kept, a memoized row skips re-rendering
+ * (and its swipe gesture and animated views with it) unless its own agent or place changed.
+ */
+export function keepUnchanged(prev: readonly InboxItem[] | null, next: InboxItem[]): InboxItem[] {
+  if (!prev?.length) return next;
+  const old = new Map(prev.map((i) => [i.key, i]));
+  let kept = 0;
+  const items = next.map((i) => {
+    const o = old.get(i.key);
+    if (!o || !sameItem(o, i)) return i;
+    kept++;
+    return o;
+  });
+  return kept === 0 ? next : items;
+}
+
+/** Same type and fields; a field's object (look, space, agent, match) may be a new one with the same values. */
+function sameItem(a: InboxItem, b: InboxItem): boolean {
+  const ka = Object.keys(a) as (keyof InboxItem)[];
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => {
+    const x: unknown = a[k];
+    const y: unknown = b[k];
+    return x === y || shallowSame(x, y);
+  });
+}
+
+function shallowSame(x: unknown, y: unknown): boolean {
+  if (typeof x !== "object" || typeof y !== "object" || x === null || y === null || Array.isArray(x) || Array.isArray(y)) return false;
+  const kx = Object.keys(x);
+  if (kx.length !== Object.keys(y).length) return false;
+  return kx.every((k) => (x as Record<string, unknown>)[k] === (y as Record<string, unknown>)[k]);
+}

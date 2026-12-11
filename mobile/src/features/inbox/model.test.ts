@@ -4,7 +4,7 @@ import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
 import { spaceColors } from "@/theme/tokens";
 import { readSavedPrefs, setShowOption } from "./options";
 import { avatarLetter, colorForName, gitTail, lapseHold, pickWorkspace, setMatchMac, shownWorkspace, type WorkspacePrefs } from "./spaces";
-import { agentsInWorkspace, workspaceCounts, buildInbox, findRanges, matchAgent, parentsWithHelpers, sectionOf, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
+import { agentsInWorkspace, workspaceCounts, buildInbox, findRanges, keepUnchanged, matchAgent, parentsWithHelpers, sectionOf, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
 
 const agent = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal">): AgentSummary => ({
   program: "claude-code",
@@ -525,5 +525,35 @@ describe("statusLine without previews", () => {
     expect(statusLine({ state: "done", kind: null, msg: null, preview: "Long reply" }, { preview: false })).toEqual({ lead: null, leadTone: null, text: "Finished" });
     expect(statusLine({ state: "idle", kind: null, msg: null, preview: "Long reply" }, { preview: false }).text).toBe("Idle");
     expect(statusLine({ state: "error", kind: null, msg: "boom", preview: "x" }, { preview: false }).text).toBe("boom");
+  });
+});
+
+describe("keepUnchanged", () => {
+  // One sidebar for both lists, as in the app: the same object until the desktop sends a new one.
+  const bar = sidebar();
+  const build = (list: readonly AgentSummary[], sb: Sidebar = bar) => buildInbox(list, { sidebar: sb }).items;
+  const agentsOf = (items: InboxItem[]) => items.flatMap((i) => (i.type === "agent" ? [i.agent] : []));
+
+  it("keeps every row an agents frame did not change, so the list re-renders only the changed one", () => {
+    const first = build(fleet());
+    // The next frame: shop1's message changed; every other agent keeps its object (as setAgents does).
+    const next = agentsOf(first).map((a) => (a.terminal === "shop1" ? { ...a, msg: "Reading model.ts" } : a));
+    const second = keepUnchanged(first, build(next));
+    expect(second.map((i) => i.key)).toEqual(first.map((i) => i.key));
+    expect(second.filter((i, n) => i !== first[n]).map((i) => i.key)).toEqual(["shop1"]);
+  });
+
+  it("gives a row its new object when its look or space changed", () => {
+    const first = build(fleet());
+    // The desktop moved "infra" up from -1 to 1: its header and row change, nothing else does.
+    const moved = { ...bar, spaces: bar.spaces.map((s) => (s.id === "infra" ? { ...s, priority: 1 as const } : s)) };
+    const second = keepUnchanged(first, build(agentsOf(first), moved));
+    expect(second.filter((i) => !first.includes(i)).map((i) => i.key).sort()).toEqual(["infra1", "s:infra"]);
+  });
+
+  it("returns the new list as it is when nothing came before", () => {
+    const items = build(fleet());
+    expect(keepUnchanged(null, items)).toBe(items);
+    expect(keepUnchanged([], items)).toBe(items);
   });
 });
