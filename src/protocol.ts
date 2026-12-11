@@ -245,7 +245,8 @@ export type ServerFrame =
 //      while it shrinks a big picture. The bridge then presses Enter again, only while the input
 //      box holds exactly what it pasted and Claude is idle or done; a send with pictures can take
 //      some seconds longer, and two to one terminal go one after the other. Two more 409s, both
-//      meaning "don't send it again", since the message may already be there:
+//      meaning "don't send it again", since the message may already be there (Gate.unsent and
+//      Gate.unconfirmed; any other refusal means nothing was pasted):
 //      "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send
 //      it" (still there, untouched: offer the Enter key), and "Couldn't confirm the message was
 //      sent: Claude's input box changed in the terminal; check it there" (someone typed into the
