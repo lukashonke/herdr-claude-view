@@ -47,6 +47,9 @@ export class Updater {
   private abort: AbortController | null = null;
   private file: DownloadedFile | null = null;
   private stopped = false;
+  /** Between a tap on Install and the phase it leads to (canInstall is async). */
+  private installing = false;
+  private inSettings = false;
 
   constructor(private readonly deps: UpdaterDeps) {
     this.lastCheckAt = deps.lastCheckAt;
@@ -129,30 +132,42 @@ export class Updater {
     abort.abort();
   }
 
-  /** Hand the verified file to Android's installer, or ask for the install permission first. */
+  /** Hand the verified file to Android's installer, or ask for the install permission first.
+   *  A second tap while the first is still asking Android is ignored, so the installer opens once. */
   async install(): Promise<void> {
+    if (this.installing) return;
     if (this.s.phase !== "ready" && this.s.phase !== "permission") return;
     const file = this.file;
     if (!file) return;
-    if (!(await this.deps.installer.canInstall())) {
-      this.dispatch({ type: "needsPermission" });
-      return;
-    }
-    this.dispatch({ type: "installStarted" });
+    this.installing = true;
     try {
-      // Resolves only when the installer closes without replacing the app: a successful update
-      // ends this process.
-      await this.deps.installer.install(file);
-    } catch {
-      // The installer couldn't be opened: offer the install again.
+      if (!(await this.deps.installer.canInstall())) {
+        this.dispatch({ type: "needsPermission" });
+        return;
+      }
+      this.dispatch({ type: "installStarted" });
+      try {
+        // Resolves only when the installer closes without replacing the app: a successful update
+        // ends this process.
+        await this.deps.installer.install(file);
+      } catch {
+        // The installer couldn't be opened: offer the install again.
+      }
+      this.dispatch({ type: "installerClosed" });
+    } finally {
+      this.installing = false;
     }
-    this.dispatch({ type: "installerClosed" });
   }
 
   /** Open Android's "install unknown apps" switch; when the person comes back allowed, install. */
   async allowInstalls(): Promise<void> {
-    if (this.s.phase !== "permission") return;
-    await this.deps.installer.openSettings();
+    if (this.inSettings || this.s.phase !== "permission") return;
+    this.inSettings = true;
+    try {
+      await this.deps.installer.openSettings();
+    } finally {
+      this.inSettings = false;
+    }
     if (this.stopped || this.s.phase !== "permission") return;
     if (await this.deps.installer.canInstall()) await this.install();
   }

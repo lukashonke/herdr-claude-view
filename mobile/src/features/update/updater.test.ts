@@ -162,6 +162,31 @@ describe("Updater", () => {
     expect(h.u.state.phase).toBe("ready");
   });
 
+  it("a double tap on Install opens Android's installer once", async () => {
+    const h = harness();
+    await h.u.check("connect");
+    const done = h.u.download();
+    h.finish();
+    await done; // the first install ran and the installer closed: ready again
+    expect(h.installer.installs).toBe(1);
+    await Promise.all([h.u.install(), h.u.install()]);
+    expect(h.installer.installs).toBe(2);
+    expect(h.u.state.phase).toBe("ready");
+    // Once it has closed, Install works again.
+    await h.u.install();
+    expect(h.installer.installs).toBe(3);
+  });
+
+  it("a double tap on Open Android settings opens them once", async () => {
+    const h = harness({ allowed: false });
+    await h.u.check("connect");
+    const done = h.u.download();
+    h.finish();
+    await done;
+    await Promise.all([h.u.allowInstalls(), h.u.allowInstalls()]);
+    expect(h.installer.settingsOpened).toBe(1);
+  });
+
   it("says nothing when the computer has no update endpoint", async () => {
     const h = harness({ result: { kind: "unsupported" } });
     await h.u.check("connect");
