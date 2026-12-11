@@ -10,7 +10,8 @@ import { AppState, Platform } from "react-native";
 import { create } from "zustand";
 
 import { connectionStore } from "@/state/stores";
-import { getToken, useMachines, type Active } from "@/state/machines";
+import { getToken, useMachines } from "@/state/machines";
+import { UpdaterFollower } from "./follow";
 import { classifyCheck, demoBuild, downloadReason, type AppBuild, type CheckReason, type UpdateState } from "./model";
 import { Updater, type DownloadedFile, type Installer, type UpdateSource } from "./updater";
 
@@ -151,15 +152,8 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------------ the live updater
 
-let current: Updater | null = null;
-let currentKey: string | null = null;
-/** Per computer: when it was last asked, so switching back and forth doesn't ask again. */
+/** Per computer and pairing: when it was last asked, so switching back and forth doesn't ask again. */
 const lastChecks = new Map<string, number>();
-
-function keyOf(active: Active): string | null {
-  if (!active) return null;
-  return active.kind === "demo" ? "demo" : `machine:${active.id}`;
-}
 
 /** Online to a bridge that serves GET /m/app (its hello lists "app"). An older bridge is never
  *  asked, so the row stays hidden; a plain 404 still reads as unsupported if one slips through. */
@@ -167,39 +161,28 @@ function offersApp(s: ReturnType<typeof connectionStore.getState>): boolean {
   return s.status.kind === "online" && s.features.includes("app");
 }
 
-async function follow(active: Active): Promise<void> {
-  const key = keyOf(active);
-  if (key === currentKey) return;
-  current?.stop();
-  current = null;
-  currentKey = key;
-  useUpdate.setState({ state: { phase: "idle" }, demo: active?.kind === "demo" });
-  if (!active || !key || Platform.OS !== "android") return;
+const follower = new UpdaterFollower<Updater>({
+  token: getToken,
+  reset: (active) => useUpdate.setState({ state: { phase: "idle" }, demo: active?.kind === "demo" }),
+  create: (target, key) =>
+    new Updater({
+      source: target.kind === "demo" ? new DemoUpdateSource() : new BridgeUpdateSource(target.url, target.token),
+      installer: target.kind === "demo" ? demoInstaller() : androidInstaller,
+      installedCode: installedCode(),
+      now: Date.now,
+      lastCheckAt: lastChecks.get(key),
+      onChecked: (at) => lastChecks.set(key, at),
+      onState: (state) => {
+        if (follower.isCurrent(key)) useUpdate.setState({ state });
+      },
+    }),
+});
 
-  let source: UpdateSource;
-  let installer: Installer;
-  if (active.kind === "demo") {
-    source = new DemoUpdateSource();
-    installer = demoInstaller();
-  } else {
-    const machine = useMachines.getState().machines.find((m) => m.id === active.id);
-    const token = machine ? await getToken(machine.id) : null;
-    if (currentKey !== key || !machine || !token) return;
-    source = new BridgeUpdateSource(machine.url.replace(/\/+$/, ""), token);
-    installer = androidInstaller;
-  }
-  current = new Updater({
-    source,
-    installer,
-    installedCode: installedCode(),
-    now: Date.now,
-    lastCheckAt: lastChecks.get(key),
-    onChecked: (at) => lastChecks.set(key, at),
-    onState: (state) => {
-      if (currentKey === key) useUpdate.setState({ state });
-    },
-  });
-  if (offersApp(connectionStore.getState())) void current.check("connect");
+/** Hold the updater for the active computer (Android only), then check if it is already online. */
+async function follow(): Promise<void> {
+  const { active, machines } = useMachines.getState();
+  await follower.follow(Platform.OS === "android" ? active : null, machines);
+  if (offersApp(connectionStore.getState())) void follower.current?.check("connect");
 }
 
 /** Remove what an earlier run downloaded: after a successful update it is the old build's file. */
@@ -216,15 +199,15 @@ function clearDownloads() {
 export function useUpdateLifecycle() {
   useEffect(() => {
     if (Platform.OS === "android") clearDownloads();
-    void follow(useMachines.getState().active);
+    void follow();
     const unsubMachines = useMachines.subscribe((s, prev) => {
-      if (s.active !== prev.active || s.machines !== prev.machines) void follow(s.active);
+      if (s.active !== prev.active || s.machines !== prev.machines) void follow();
     });
     const unsubStatus = connectionStore.subscribe((s, prev) => {
-      if (offersApp(s) && !offersApp(prev)) void current?.check("connect");
+      if (offersApp(s) && !offersApp(prev)) void follower.current?.check("connect");
     });
     const app = AppState.addEventListener("change", (state) => {
-      if (state === "active" && offersApp(connectionStore.getState())) void current?.check("foreground");
+      if (state === "active" && offersApp(connectionStore.getState())) void follower.current?.check("foreground");
     });
     return () => {
       unsubMachines();
@@ -236,8 +219,8 @@ export function useUpdateLifecycle() {
 
 // ------------------------------------------------------------------ actions for the UI
 
-export const checkForUpdate = (reason: CheckReason = "manual") => current?.check(reason);
-export const downloadUpdate = () => current?.download();
-export const cancelUpdate = () => current?.cancel();
-export const installUpdate = () => current?.install();
-export const allowInstalls = () => current?.allowInstalls();
+export const checkForUpdate = (reason: CheckReason = "manual") => follower.current?.check(reason);
+export const downloadUpdate = () => follower.current?.download();
+export const cancelUpdate = () => follower.current?.cancel();
+export const installUpdate = () => follower.current?.install();
+export const allowInstalls = () => follower.current?.allowInstalls();
