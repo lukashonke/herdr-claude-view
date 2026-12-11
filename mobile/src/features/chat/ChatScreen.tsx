@@ -205,6 +205,17 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
     if (end) setFresh(false);
   };
   const ready = session.loaded && width > 0;
+  // The list draws its rows only once it has laid them out and made its first scroll (its
+  // readyToRender): until then, a frame on a free JS thread but seconds on a busy one, the skeleton
+  // stays over it. It returns whenever the list starts over (fresh data). An empty feed never gets
+  // ready (its scroll to the end waits for data) and has nothing hidden, so it shows no skeleton.
+  const [listReady, setListReady] = useState(false);
+  useEffect(() => {
+    if (!ready) return setListReady(false);
+    return listRef.current?.getState().listen("readyToRender", (on) => {
+      if (!on) setListReady(false);
+    });
+  }, [ready]);
 
   // Back in a chat left earlier through a space's tab: at the reader's old place. Leaving it saves
   // the place; at the end there is none. Opened any other way, a chat starts at the end.
@@ -299,7 +310,13 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
                 initialScrollAtEnd
                 // Rows measure taller or shorter than estimated, and the dialog card can take
                 // height in the same frame: settle on the true end once everything is placed.
-                onReady={() => requestAnimationFrame(() => (restore.current ? applyPlace() : listRef.current?.scrollToEnd({ animated: false })))}
+                onReady={() =>
+                  requestAnimationFrame(() => {
+                    if (restore.current) applyPlace();
+                    else listRef.current?.scrollToEnd({ animated: false });
+                    setListReady(true);
+                  })
+                }
                 maintainScrollAtEnd={{ animated: false, on: { dataChange: true, itemLayout: true, layout: true } }}
                 maintainScrollAtEndThreshold={0.05}
                 maintainVisibleContentPosition
@@ -319,6 +336,11 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
               />
             </FeedContext.Provider>
           </ContentWidth.Provider>
+        )}
+        {ready && !listReady && entries.length > 0 && (
+          <View pointerEvents="none" className="absolute inset-0 bg-screen">
+            <FeedSkeleton />
+          </View>
         )}
         {!atEnd && session.loaded && (
           <View pointerEvents="box-none" className="absolute bottom-3 left-0 right-0 items-center">
