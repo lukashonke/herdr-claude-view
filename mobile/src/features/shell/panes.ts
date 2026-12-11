@@ -8,6 +8,7 @@
 //   other shows it swaps the two;
 // - what Back closes, and what is remembered across restarts.
 import type { AgentSummary } from "@/client/protocol";
+import { isShell } from "@/features/inbox/model";
 import type { Active } from "@/state/machines";
 import { clampListWidth, DETAIL_MIN, LIST_MIN } from "./listWidth";
 
@@ -145,29 +146,38 @@ export function backStep(second: Beside | null, shown: boolean): "second-screen"
 
 /**
  * What a remembered pane's agent was, to tell it from another agent that later gets the same
- * terminal id (herdr-core numbers its terminals afresh when it restarts). The agents list gives no
- * session or start time; the space and the folder it runs in tell them apart well enough. Kept
- * current while the panes show, so a shell that changed folder is still itself.
+ * terminal id (herdr-core numbers its terminals afresh when it restarts). When the terminal
+ * started tells them apart; from a bridge that doesn't say (before 0.4.0), the space and the folder
+ * it runs in do. A shell's folder changes with every cd, also while the panes don't show (folded),
+ * so there a shell, or an agent that is a shell on one side, is told by its space alone.
  */
 export interface PaneMark {
   terminal: string;
   spaceId: string | null;
   cwd: string | null;
+  /** Taken of a shell (a terminal that ran no agent then). */
+  shell: boolean;
+  /** When herdr-core created the terminal, ms since the epoch; 0 when unknown. */
+  started: number;
 }
 
-type Marked = Pick<AgentSummary, "terminal" | "spaceId" | "cwd">;
+type Marked = Pick<AgentSummary, "terminal" | "spaceId" | "cwd" | "program" | "started">;
 
 export function markOf(a: Marked): PaneMark {
-  return { terminal: a.terminal, spaceId: a.spaceId, cwd: a.cwd };
+  return { terminal: a.terminal, spaceId: a.spaceId, cwd: a.cwd, shell: isShell(a), started: a.started ?? 0 };
 }
 
 /** Whether `a`, the list's agent under the mark's id, is the agent the mark was taken of. */
 export function isMarked(mark: PaneMark | null, a: Marked | undefined): boolean {
-  return !!mark && !!a && a.terminal === mark.terminal && a.spaceId === mark.spaceId && a.cwd === mark.cwd;
+  if (!mark || !a || a.terminal !== mark.terminal) return false;
+  const started = a.started ?? 0;
+  if (mark.started > 0 && started > 0) return started === mark.started;
+  if (a.spaceId !== mark.spaceId) return false;
+  return mark.shell || isShell(a) || a.cwd === mark.cwd;
 }
 
 export function sameMark(a: PaneMark | null, b: PaneMark | null): boolean {
-  return a === b || (!!a && !!b && a.terminal === b.terminal && a.spaceId === b.spaceId && a.cwd === b.cwd);
+  return a === b || (!!a && !!b && a.terminal === b.terminal && a.spaceId === b.spaceId && a.cwd === b.cwd && a.shell === b.shell && a.started === b.started);
 }
 
 /** Which computer the app follows, as remembered with the panes: "demo" or a paired computer's
@@ -194,7 +204,7 @@ const text = (v: unknown) => (typeof v === "string" ? v : null);
 function readMark(v: unknown): PaneMark | null {
   const m = (v && typeof v === "object" ? v : null) as Record<string, unknown> | null;
   const terminal = id(m?.terminal);
-  return m && terminal ? { terminal, spaceId: text(m.spaceId), cwd: text(m.cwd) } : null;
+  return m && terminal ? { terminal, spaceId: text(m.spaceId), cwd: text(m.cwd), shell: m.shell === true, started: typeof m.started === "number" && m.started > 0 ? m.started : 0 } : null;
 }
 
 export function readSavedPanes(saved: unknown): SavedPanes {

@@ -113,7 +113,7 @@ describe("which agent each pane shows", () => {
 
 describe("remembered panes", () => {
   it("reads any saved shape field by field", () => {
-    const mark = { terminal: "b", spaceId: "s1", cwd: "/w" };
+    const mark = { terminal: "b", spaceId: "s1", cwd: "/w", shell: false, started: 5 };
     expect(readSavedPanes({ first: "a", second: { terminal: "b", screen: true }, split: 0.6, computer: "m1", secondMark: mark })).toEqual({
       first: "a",
       second: { terminal: "b", screen: true },
@@ -128,7 +128,7 @@ describe("remembered panes", () => {
   });
 
   // Agents a (first) and b (second) of space s1, remembered on computer m1.
-  const agent = (terminal: string, cwd = `/w/${terminal}`, spaceId: string | null = "s1") => ({ terminal, spaceId, cwd });
+  const agent = (terminal: string, cwd = `/w/${terminal}`, spaceId: string | null = "s1", program = "claude-code", started?: number) => ({ terminal, spaceId, cwd, program, started });
   const saved: SavedPanes = { first: "a", second: chat("b"), split: null, computer: "m1", firstMark: markOf(agent("a")), secondMark: markOf(agent("b")) };
   const listOf = (...agents: ReturnType<typeof agent>[]) => ({ received: true, find: (t: string) => agents.find((a) => a.terminal === t) });
   const both = listOf(agent("a"), agent("b"));
@@ -160,6 +160,29 @@ describe("remembered panes", () => {
     expect(checkRemembered(saved, listOf(agent("a"), agent("b", "/elsewhere")), "a", "m1")).toBe("close");
     expect(checkRemembered(saved, listOf(agent("a"), agent("b", "/w/b", "s2")), "a", "m1")).toBe("close");
     expect(checkRemembered({ ...saved, secondMark: null }, both, "a", "m1")).toBe("close");
+  });
+
+  it("knows a shell by its space alone: a shell's folder changes with every cd", () => {
+    const shell = (cwd: string, space = "s1") => agent("b", cwd, space, "shell");
+    const withShell = { ...saved, secondMark: markOf(shell("/w/b")) };
+    expect(checkRemembered(withShell, listOf(agent("a"), shell("/tmp")), "a", "m1")).toBe("keep");
+    expect(checkRemembered(withShell, listOf(agent("a"), shell("/w/b", "s2")), "a", "m1")).toBe("close");
+    // A shell that went on to run an agent, or an agent that exited back to its shell.
+    expect(checkRemembered(withShell, listOf(agent("a"), agent("b", "/tmp")), "a", "m1")).toBe("keep");
+    expect(checkRemembered(saved, listOf(agent("a"), shell("/tmp")), "a", "m1")).toBe("keep");
+    // Marks saved before marks knew shells read as agents.
+    expect(readSavedPanes({ secondMark: { terminal: "b", spaceId: "s1", cwd: "/w" } }).secondMark).toEqual({ terminal: "b", spaceId: "s1", cwd: "/w", shell: false, started: 0 });
+  });
+
+  it("knows a terminal by when it started, where the bridge says so", () => {
+    const at = (started: number | undefined, cwd = "/w/b") => agent("b", cwd, "s1", "shell", started);
+    const marked = { ...saved, secondMark: markOf(at(100)) };
+    expect(checkRemembered(marked, listOf(agent("a"), at(100, "/anywhere")), "a", "m1")).toBe("keep");
+    // The same id from a restarted herdr-core: another terminal, though in the same space.
+    expect(checkRemembered(marked, listOf(agent("a"), at(200)), "a", "m1")).toBe("close");
+    // One side doesn't know (an older bridge, a mark saved before): space (and folder) decide.
+    expect(checkRemembered(marked, listOf(agent("a"), at(undefined, "/tmp")), "a", "m1")).toBe("keep");
+    expect(checkRemembered(saved, listOf(agent("a"), agent("b", "/w/b", "s1", "claude-code", 300)), "a", "m1")).toBe("keep");
   });
 
   it("names the computer the app follows", () => {

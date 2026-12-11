@@ -275,8 +275,9 @@ From 720 dp (two panes of 360 dp) a second agent can sit right of the first
 - **Restarts and unfolding**: both agents and the split come back on a wide launch. A remembered
   second pane is checked before it shows again (at launch, on unfolding, after switching
   computer): it comes back only beside the agent it was remembered with, on the same computer,
-  with both agents still in the list and still the same ones (their space and folder tell a reused
-  terminal id from them). Otherwise it closes quietly; a link or notification that opened another
+  with both agents still in the list and still the same ones (when each terminal started tells a
+  reused terminal id from them; from an older bridge, their space and folder do, and a shell's space
+  alone, as its folder changes with every cd). Otherwise it closes quietly; a link or notification that opened another
   agent first wins. Rules in `checkRemembered` (`panes.ts`).
 
 Screenshots: `docs/screenshots/mobile/{light,dark}-inbox.png`, `{light,dark}-list-options.png`,
