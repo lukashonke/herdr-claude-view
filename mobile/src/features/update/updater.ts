@@ -50,6 +50,8 @@ export class Updater {
   /** Between a tap on Install and the phase it leads to (canInstall is async). */
   private installing = false;
   private inSettings = false;
+  /** Between a tap on Download and the download's start (the computer is asked first). */
+  private asking = false;
 
   constructor(private readonly deps: UpdaterDeps) {
     this.lastCheckAt = deps.lastCheckAt;
@@ -83,7 +85,12 @@ export class Updater {
   async download(): Promise<void> {
     const s = this.s;
     if (s.phase !== "available" && s.phase !== "downloadFailed" && s.phase !== "mismatch") return;
-    const build = s.build;
+    // The computer may hold a newer build than the one offered a while ago: its file would never
+    // match the old offer's size and hash. Ask again first, and go on with what it says now.
+    if (this.asking) return; // a second tap while the first still asks
+    this.asking = true;
+    const build = await this.freshOffer(s.build).finally(() => (this.asking = false));
+    if (!build) return;
     this.dropFile();
     const abort = new AbortController();
     this.abort = abort;
@@ -123,6 +130,21 @@ export class Updater {
     this.file = file;
     this.dispatch({ type: "verified", ok: true });
     await this.install();
+  }
+
+  /** The build the computer offers right now; the one in hand when it can't be asked. Null when
+   *  there is nothing to download any more (the state then says why). */
+  private async freshOffer(known: AppBuild): Promise<AppBuild | null> {
+    let result: CheckResult;
+    try {
+      result = await this.deps.source.check();
+    } catch {
+      return known;
+    }
+    if (this.stopped) return null;
+    this.dispatch({ type: "checked", result, installedCode: this.deps.installedCode, now: this.deps.now() });
+    const s = this.s;
+    return s.phase === "available" || s.phase === "downloadFailed" || s.phase === "mismatch" ? s.build : null;
   }
 
   /** Stop a running download; the partial file is removed and the offer stays. */

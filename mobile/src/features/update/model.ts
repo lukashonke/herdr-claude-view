@@ -125,8 +125,9 @@ export function updateStep(s: UpdateState, e: UpdateEvent): UpdateState {
       if (r.kind === "unsupported") return s.phase === "unsupported" ? s : { phase: "unsupported" };
       if (r.kind === "none") return { phase: "none", checkedAt: e.now };
       if (r.build.versionCode <= e.installedCode) return { phase: "current", checkedAt: e.now };
-      // Same build as before: keep a failure or mismatch visible so the person knows what happened.
-      if ((s.phase === "downloadFailed" || s.phase === "mismatch") && sameBuild(s.build, r.build)) return s;
+      // Same build as before: nothing changes, and a failure or mismatch stays visible so the
+      // person knows what happened.
+      if ((s.phase === "available" || s.phase === "downloadFailed" || s.phase === "mismatch") && sameBuild(s.build, r.build)) return s;
       return { phase: "available", build: r.build };
     }
     case "downloadStarted":

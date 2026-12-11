@@ -22,7 +22,7 @@ class FakeFile implements DownloadedFile {
   }
 }
 
-function harness(opts: { result?: CheckResult; file?: () => FakeFile; allowed?: boolean } = {}) {
+function harness(opts: { result?: CheckResult | (() => CheckResult); file?: () => FakeFile; allowed?: boolean } = {}) {
   let now = 0;
   const states: UpdateState[] = [];
   const files: FakeFile[] = [];
@@ -31,7 +31,7 @@ function harness(opts: { result?: CheckResult; file?: () => FakeFile; allowed?: 
   const source: UpdateSource = {
     async check() {
       checks++;
-      return opts.result ?? { kind: "build", build: BUILD };
+      return typeof opts.result === "function" ? opts.result() : (opts.result ?? { kind: "build", build: BUILD });
     },
     download(_build, onProgress, signal) {
       return new Promise((resolve, reject) => {
@@ -95,6 +95,7 @@ describe("Updater", () => {
     const h = harness();
     await h.u.check("connect");
     const done = h.u.download();
+    await flush();
     h.progress(40);
     expect(h.u.state).toMatchObject({ phase: "downloading", received: 40, total: 100 });
     h.finish();
@@ -111,6 +112,7 @@ describe("Updater", () => {
       const h = harness({ file: bad });
       await h.u.check("connect");
       const done = h.u.download();
+      await flush();
       h.finish();
       await done;
       expect(h.u.state).toEqual({ phase: "mismatch", build: BUILD });
@@ -119,14 +121,30 @@ describe("Updater", () => {
     }
   });
 
+  it("downloads the build the computer holds now, not the one offered earlier", async () => {
+    const NEWER: AppBuild = { ...BUILD, version: "0.4.2", versionCode: 6, sha256: "c".repeat(64) };
+    let offer = BUILD;
+    const h = harness({ result: () => ({ kind: "build", build: offer }), file: () => new FakeFile(NEWER.bytes, NEWER.sha256) });
+    await h.u.check("connect");
+    offer = NEWER; // the computer got a new build after the phone saw the old offer
+    const done = h.u.download();
+    await flush();
+    expect(h.u.state).toMatchObject({ phase: "downloading", build: NEWER });
+    h.finish();
+    await done;
+    expect(h.installer.installs).toBe(1);
+  });
+
   it("a failed download can be retried", async () => {
     const h = harness();
     await h.u.check("connect");
     let done = h.u.download();
+    await flush();
     h.fail("Connection reset");
     await done;
     expect(h.u.state).toEqual({ phase: "downloadFailed", build: BUILD, reason: "Connection reset" });
     done = h.u.download();
+    await flush();
     h.finish();
     await done;
     expect(h.u.state.phase).toBe("ready");
@@ -136,6 +154,7 @@ describe("Updater", () => {
     const h = harness();
     await h.u.check("connect");
     const done = h.u.download();
+    await flush();
     h.progress(10);
     h.u.cancel();
     await done;
@@ -146,6 +165,7 @@ describe("Updater", () => {
     const h = harness({ allowed: false });
     await h.u.check("connect");
     const done = h.u.download();
+    await flush();
     h.finish();
     await done;
     expect(h.u.state).toEqual({ phase: "permission", build: BUILD });
@@ -166,6 +186,7 @@ describe("Updater", () => {
     const h = harness();
     await h.u.check("connect");
     const done = h.u.download();
+    await flush();
     h.finish();
     await done; // the first install ran and the installer closed: ready again
     expect(h.installer.installs).toBe(1);
@@ -181,6 +202,7 @@ describe("Updater", () => {
     const h = harness({ allowed: false });
     await h.u.check("connect");
     const done = h.u.download();
+    await flush();
     h.finish();
     await done;
     await Promise.all([h.u.allowInstalls(), h.u.allowInstalls()]);
@@ -200,6 +222,7 @@ describe("Updater", () => {
     const h = harness();
     await h.u.check("connect");
     const done = h.u.download();
+    await flush();
     h.u.stop();
     await done;
     await flush();
