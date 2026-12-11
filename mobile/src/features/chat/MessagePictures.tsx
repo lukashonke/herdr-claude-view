@@ -1,7 +1,7 @@
 // The pictures of a message in the feed, as square tiles above its bubble. A tap opens them full
 // screen. Pictures pasted at the desktop, and ones that can't load, show a quiet placeholder.
 import { Image } from "expo-image";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import type { PictureSource } from "@/client/connection";
@@ -9,6 +9,7 @@ import { useConnection } from "@/state/connect";
 import { useColors } from "@/theme/appearance";
 import { motion } from "@/theme/tokens";
 import { Icon, Icons } from "@/ui";
+import { FeedContext } from "./feedContext";
 import { openPictures } from "./PictureViewer";
 
 /** One picture fills a bigger tile; more than one go in a row (two rows for four). */
@@ -22,6 +23,7 @@ type Tile = { kind: "picture"; source: PictureSource | null } | { kind: "pasted"
  *  `pasted` ones from the desktop. */
 export function MessagePictures({ ids = [], local = [], pasted = 0, dim }: { ids?: readonly string[]; local?: readonly { uri: string }[]; pasted?: number; dim?: boolean }) {
   const connection = useConnection();
+  const { chat } = useContext(FeedContext);
   const idKey = ids.join(" ");
   const localKey = local.map((p) => p.uri).join(" ");
   // A new source object makes the image load again: keep them while the pictures are the same.
@@ -41,7 +43,7 @@ export function MessagePictures({ ids = [], local = [], pasted = 0, dim }: { ids
           return t.kind === "pasted" ? (
             <Placeholder key={i} size={size} label={`${label}, pasted at the computer`} pasted />
           ) : (
-            <PictureTile key={i} source={t.source} size={size} label={label} onPress={() => openPictures(sources, i)} />
+            <PictureTile key={i} source={t.source} size={size} label={label} onPress={() => openPictures(sources, i, chat)} />
           );
         })}
       </View>

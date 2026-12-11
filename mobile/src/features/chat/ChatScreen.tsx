@@ -42,8 +42,9 @@ const RESTORE_RETRIES_MS = [50, 150, 300, 600, 1000, 1400];
 
 
 export function ChatScreen({ terminal }: { terminal: string }) {
-  // The picture viewer doesn't cover the chat for this: see useViewerOpen.
-  const viewing = useViewerOpen();
+  const key = useChatKey(terminal);
+  // The picture viewer opened from this chat doesn't cover it: see useViewerOpen.
+  const viewing = useViewerOpen(key);
   useWatch(terminal, useIsFocused() || viewing);
   const agent = useAgent(terminal);
   const session = useSession(terminal);
@@ -112,6 +113,7 @@ function Chat({ terminal, state }: { terminal: string; state: AgentState }) {
   const actions = useMemo<FeedActions>(
     () => ({
       cwd,
+      chat: key,
       animate,
       isOpen: (id) => open.has(id),
       toggle: (id) => {

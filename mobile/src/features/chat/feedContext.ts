@@ -8,6 +8,8 @@ export interface FeedActions {
   cwd: string | null;
   /** False while the chat is covered or the app is in the background: animations pause. */
   animate: boolean;
+  /** The chat's ChatKey (the picture viewer says which chat it was opened from). */
+  chat: string;
 }
 
-export const FeedContext = createContext<FeedActions>({ toggle: () => {}, isOpen: () => false, cwd: null, animate: true });
+export const FeedContext = createContext<FeedActions>({ toggle: () => {}, isOpen: () => false, cwd: null, animate: true, chat: "" });

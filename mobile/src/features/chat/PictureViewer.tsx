@@ -23,29 +23,30 @@ import { Icon, Icons, Text, type IconComponent } from "@/ui";
 const MAX_ZOOM = 5;
 const DOUBLE_TAP_ZOOM = 2.5;
 
-/** The pictures the viewer shows; set by openPictures just before it navigates there. `open`
- *  while the viewer is on screen. */
-const viewerState = createStore<{ pictures: readonly (PictureSource | null)[]; index: number; open: boolean }>(() => ({ pictures: [], index: 0, open: false }));
+/** The pictures the viewer shows; set by openPictures just before it navigates there. `from`: the
+ *  chat it was opened from, while the viewer is on screen. */
+const viewerState = createStore<{ pictures: readonly (PictureSource | null)[]; index: number; from: string | null }>(() => ({ pictures: [], index: 0, from: null }));
 
-/** Show pictures full screen, starting at `index`. */
-export function openPictures(pictures: readonly (PictureSource | null)[], index: number) {
-  viewerState.setState({ pictures, index, open: true });
+/** Show pictures full screen, starting at `index`. `from`: the chat (its ChatKey) they are in. */
+export function openPictures(pictures: readonly (PictureSource | null)[], index: number, from: string) {
+  viewerState.setState({ pictures, index, from });
   router.push("/picture");
 }
 
 /**
- * Whether the viewer is up. A chat under it still counts as on screen and keeps following its
- * agent: the person only looks at a picture from it and comes straight back, so letting the watch
- * go (and the meta age) would only make the chat catch up on return.
+ * Whether the viewer is up over the chat `chat` (a ChatKey). That chat still counts as on screen
+ * and keeps following its agent: the person only looks at a picture from it and comes straight
+ * back, so letting the watch go (and the meta age) would only make the chat catch up on return.
+ * Other chats (lower in the stack, or the other pane) are covered as usual.
  */
-export function useViewerOpen(): boolean {
-  return useStore(viewerState, (s) => s.open);
+export function useViewerOpen(chat: string): boolean {
+  return useStore(viewerState, (s) => s.from === chat);
 }
 
 /** The viewer as its own screen (route /picture), so the status bar can turn light over it. */
 export function PictureViewer() {
   const { pictures, index } = useStore(viewerState);
-  useEffect(() => () => viewerState.setState({ open: false }), []);
+  useEffect(() => () => viewerState.setState({ from: null }), []);
   const [at, setAt] = useState(index);
   // A tap on the picture hides the controls, the next shows them again.
   const [chrome, setChrome] = useState(true);
