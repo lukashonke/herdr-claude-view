@@ -1,5 +1,6 @@
 // The List options sheet (the sliders button in the inbox header): follow the Mac's sidebar or
-// not, which workspace, how to group, sort and space the rows, and what to show. Saved on the
+// not, which workspace, agents or only spaces, how to group, sort and space the rows, and what to
+// show. The spaces view has no agent rows, so the settings that shape those step aside in it. Saved on the
 // phone (prefs.ts).
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
@@ -8,11 +9,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useSidebar } from "@/state/hooks";
 import { useTypeScale } from "@/theme/appearance";
 import { Segmented, Sheet, Switch, Text } from "@/ui";
-import type { Density, GroupBy, ShowOptions, SortBy } from "./options";
+import type { Density, GroupBy, ListView, ShowOptions, SortBy } from "./options";
 import { useInboxPrefs } from "./prefs";
 import { hasWorkspaces, shownWorkspace, WORKSPACE_LABEL, type WorkspaceChoice } from "./spaces";
 
 const WORKSPACES = (["default", "personal", "both"] as const).map((value) => ({ value, label: WORKSPACE_LABEL[value] }));
+const VIEWS: { value: ListView; label: string }[] = [
+  { value: "agents", label: "Agents" },
+  { value: "spaces", label: "Spaces" },
+];
 const GROUPS: { value: GroupBy; label: string }[] = [
   { value: "space", label: "Space" },
   { value: "state", label: "State" },
@@ -44,6 +49,7 @@ export function ListOptionsSheet({ open, onClose }: { open: boolean; onClose: ()
   // The labels column grows with the text size, so "Workspace" stays on one line.
   const labelWidth = Math.round(84 * (type.body.size / 15));
   const shown = shownWorkspace(sidebar, p);
+  const spaces = p.view === "spaces";
   const show = (key: keyof ShowOptions, title: string, subtitle?: string) => (
     <SwitchRow key={key} title={title} subtitle={subtitle} value={p.show[key]} onChange={(v) => p.setShow(key, v)} />
   );
@@ -74,21 +80,28 @@ export function ListOptionsSheet({ open, onClose }: { open: boolean; onClose: ()
             <Segmented<WorkspaceChoice> accessibilityLabel="Workspace" options={WORKSPACES} value={shown} onChange={(w) => p.pickWorkspace(sidebar, w)} />
           </SegmentRow>
         )}
-        <SegmentRow label="Group by" width={labelWidth}>
-          <Segmented accessibilityLabel="Group by" options={GROUPS} value={p.groupBy} onChange={(v) => p.setOption("groupBy", v)} />
+        <SegmentRow label="View" width={labelWidth} hint={spaces ? "A row per space; tap one for its agents" : undefined}>
+          <Segmented accessibilityLabel="View" options={VIEWS} value={p.view} onChange={(v) => p.setOption("view", v)} />
         </SegmentRow>
-        <SegmentRow label="Sort" width={labelWidth} hint={sortHint(p.sort, p.groupBy, p.matchMac)}>
-          <Segmented accessibilityLabel="Sort" options={SORTS} value={p.sort} onChange={(v) => p.setOption("sort", v)} />
-        </SegmentRow>
+        {!spaces && (
+          <>
+            <SegmentRow label="Group by" width={labelWidth}>
+              <Segmented accessibilityLabel="Group by" options={GROUPS} value={p.groupBy} onChange={(v) => p.setOption("groupBy", v)} />
+            </SegmentRow>
+            <SegmentRow label="Sort" width={labelWidth} hint={sortHint(p.sort, p.groupBy, p.matchMac)}>
+              <Segmented accessibilityLabel="Sort" options={SORTS} value={p.sort} onChange={(v) => p.setOption("sort", v)} />
+            </SegmentRow>
+          </>
+        )}
         <SegmentRow label="Density" width={labelWidth}>
           <Segmented accessibilityLabel="Density" options={DENSITIES} value={p.density} onChange={(v) => p.setOption("density", v)} />
         </SegmentRow>
         <View className="my-2 h-px bg-separator" />
         {show("avatars", "Space color avatars")}
         {show("git", "Branch and ahead/behind")}
-        {show("preview", "Last reply preview")}
-        {show("helpers", "Helpers under their parent")}
-        {show("idle", "Idle agents")}
+        {!spaces && show("preview", "Last reply preview")}
+        {!spaces && show("helpers", "Helpers under their parent")}
+        {spaces ? show("idle", "Idle spaces", "Spaces where no agent is busy or unread") : show("idle", "Idle agents")}
         {show("lowPriority", "Low-priority spaces", p.matchMac ? "Shown dimmed, where the Mac has them" : undefined)}
         {show("hibernated", "Hibernated spaces", "A row at the end of the list")}
         {show("chips", "Filter chips", "All, Needs you and Unread above the list")}

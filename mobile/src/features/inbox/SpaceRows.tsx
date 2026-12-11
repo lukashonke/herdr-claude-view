@@ -1,7 +1,7 @@
 // The list grouped by space, like the desktop sidebar: a header per space (avatar, name, branch
 // with ahead/behind; the agent count is only spoken) and two-line agent rows under it, each with a state
-// dot under the space's avatar. Also the space avatar the other views use, and the folded
-// "Hibernated" row at the end of the list.
+// dot under the space's avatar. Also the spaces view's row (a whole space on two lines), the space
+// avatar the other views use, and the folded "Hibernated" row at the end of the list.
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
@@ -13,7 +13,7 @@ import { Icon, Icons, Text } from "@/ui";
 import { AgentDot } from "./AgentDot";
 import type { TextRole } from "@/theme/tokens";
 import { Highlight } from "./Highlight";
-import { placeLine, statusLine, type PriorityLook, type Range, type SearchMatch } from "./model";
+import { placeLine, spaceLine, statusLine, type InboxItem, type PriorityLook, type Range, type SearchMatch } from "./model";
 import type { Density } from "./options";
 import { gitTail, NO_SPACE, type SpaceInfo } from "./spaces";
 
@@ -156,6 +156,105 @@ export function SpaceHeader({
     </Pressable>
   );
 }
+
+/** The spaces view's row: a larger avatar than a header's, since the row stands alone. */
+const SPACE_LIST = { avatar: 34, compactAvatar: 28, gap: 12, glyph: 18 } as const;
+
+export interface SpaceListRowProps {
+  item: Extract<InboxItem, { type: "spaceRow" }>;
+  /** An agent of this space is open beside the list. */
+  selected: boolean;
+  now: number;
+  avatars: boolean;
+  git: boolean;
+  density: Density;
+  onPress: (space: SpaceInfo) => void;
+  /** Set when the bridge can start a terminal in this space. */
+  onNewTerminal?: (space: SpaceInfo) => void;
+}
+
+/**
+ * A whole space as one row: its avatar, name and git state, then what its agents are doing, with
+ * the time of the newest activity and the unread dot on the right. A tap opens the space; in a
+ * space without agents it starts a terminal there instead, as a long press does in any space.
+ */
+export const SpaceListRow = memo(function SpaceListRow({ item, selected, now, avatars, git, density, onPress, onNewTerminal }: SpaceListRowProps) {
+  const colors = useColors();
+  const type = useTypeScale();
+  const { space, look, worktree, lead } = item;
+  const compact = density === "compact";
+  const size = compact ? SPACE_LIST.compactAvatar : SPACE_LIST.avatar;
+  const pad = compact ? 5 : 8;
+  const line = spaceLine(item);
+  const empty = item.count === 0;
+  const act = empty ? onNewTerminal : onPress;
+  const bg = selected ? colors["accent-soft"] : colors.screen;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={spaceLabel(space, git, worktree && "worktree", item.unread > 0 && "unread", line.lead, line.text, item.newest !== null && spokenTime(item.newest, now))}
+      accessibilityHint={empty ? (onNewTerminal ? "Starts a terminal in the space" : undefined) : "Opens the space"}
+      accessibilityState={{ selected, disabled: !act }}
+      accessibilityActions={!empty && onNewTerminal ? [{ name: "longpress", label: "New terminal" }] : undefined}
+      onAccessibilityAction={onNewTerminal && ((e) => e.nativeEvent.actionName === "longpress" && onNewTerminal(space))}
+      disabled={!act}
+      onPress={act && (() => act(space))}
+      onLongPress={onNewTerminal && (() => onNewTerminal(space))}
+      delayLongPress={380}
+      unstable_pressDelay={60}
+      style={({ pressed }) => ({
+        backgroundColor: pressed && !selected ? colors["surface-2"] : bg,
+        paddingTop: pad,
+        paddingBottom: pad,
+        paddingLeft: SPACE_ROW.gutter + (worktree ? SPACE_ROW.worktreeIndent : 0),
+        paddingRight: SPACE_ROW.gutter,
+      })}
+    >
+      <View style={{ opacity: look.dim ? 0.5 : 1 }} className="flex-row items-center" pointerEvents="none">
+        {worktree ? (
+          <View style={{ width: avatars ? size : SPACE_LIST.glyph, marginRight: SPACE_LIST.gap }} className="items-center">
+            <Icon icon={Icons.GitBranch} size={SPACE_LIST.glyph} tone="fg-subtle" />
+          </View>
+        ) : (
+          avatars && (
+            <View style={{ marginRight: SPACE_LIST.gap }}>
+              <SpaceAvatar space={space} size={size} outlined={look.outlined} />
+            </View>
+          )
+        )}
+        <View className="min-w-0 flex-1">
+          <View className="flex-row items-center">
+            <SpaceTitle space={space} look={look} git={git} />
+          </View>
+          <View className="flex-row items-center gap-1.5">
+            {!!lead && (
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <AgentDot agent={lead} size={SPACE_ROW.dot} />
+              </View>
+            )}
+            <Text variant="label" tone={empty ? "subtle" : "muted"} numberOfLines={1} className="shrink">
+              {!!line.lead && (
+                <Text variant="label" weight="medium" tone={lead?.state === "error" ? "error" : "blocked"}>
+                  {line.lead}
+                </Text>
+              )}
+              {line.lead && line.text ? " · " : ""}
+              {line.text}
+            </Text>
+          </View>
+        </View>
+        {item.newest !== null && (
+          <View className="ml-2.5 flex-row items-center gap-1.5 self-start" style={{ minHeight: type.body.line }}>
+            <Text variant="label" tone={item.unread ? "default" : "subtle"} weight={item.unread ? "medium" : "regular"} className="tabular-nums" numberOfLines={1}>
+              {relativeTime(item.newest, now)}
+            </Text>
+            <View className="w-2 items-center">{item.unread > 0 && <View accessibilityElementsHidden className="size-2 rounded-full bg-accent" />}</View>
+          </View>
+        )}
+      </View>
+    </Pressable>
+  );
+});
 
 export interface SpaceAgentRowProps {
   agent: AgentSummary;

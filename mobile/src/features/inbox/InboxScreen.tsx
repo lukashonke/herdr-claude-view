@@ -1,5 +1,5 @@
 // The inbox: every agent on the active computer, grouped by space like the desktop sidebar (or by
-// what it needs from you, or not at all: List options). Two exports with fixed props: InboxScreen
+// what it needs from you, or not at all, or only the spaces, a row each: List options). Two exports with fixed props: InboxScreen
 // is the `/` route (the whole inbox on a phone; the empty detail pane on a wide screen), InboxPane
 // is the wide layout's left pane. Both render InboxView, whose view state (filter, folds, options,
 // search) lives in stores, so folding the phone keeps it.
@@ -33,13 +33,13 @@ import { agentsInWorkspace, buildInbox, FILTER_LABEL, keepUnchanged, needsYou, p
 import type { Density } from "./options";
 import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
 import { markRead } from "./markRead";
-import { HibernatedRow, NewSpaceRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, textLeft } from "./SpaceRows";
+import { HibernatedRow, NewSpaceRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, SpaceListRow, textLeft } from "./SpaceRows";
 import { useNewSpace } from "../shell/newSpaceStore";
 import { useNewTerminal } from "../shell/newTerminalStore";
 import { useSecondShown } from "../shell/paneLead";
 import { usePanes } from "../shell/paneStore";
 import { spaceEntry } from "./spaceTabs";
-import { hasWorkspaces, WORKSPACE_LABEL, type SpaceInfo, type WorkspaceChoice } from "./spaces";
+import { hasWorkspaces, SpaceIndex, WORKSPACE_LABEL, type SpaceInfo, type WorkspaceChoice } from "./spaces";
 import { SwipeRow, type SwipeAction } from "./SwipeRow";
 import { WorkspaceSwitch } from "./WorkspaceSwitch";
 
@@ -153,6 +153,39 @@ const InboxAgentItem = memo(function InboxAgentItem({
   );
 });
 
+type SpaceRowItem = Extract<InboxItem, { type: "spaceRow" }>;
+
+/** A space's row in the spaces view; a swipe marks everything in it read. Memoized like an agent's row. */
+const InboxSpaceItem = memo(function InboxSpaceItem({
+  item,
+  selected,
+  now,
+  avatars,
+  git,
+  density,
+  onPress,
+  onNewTerminal,
+  onRead,
+}: {
+  item: SpaceRowItem;
+  selected: boolean;
+  now: number;
+  avatars: boolean;
+  git: boolean;
+  density: Density;
+  onPress: (space: SpaceInfo) => void;
+  onNewTerminal?: (space: SpaceInfo) => void;
+  onRead: (space: SpaceInfo) => void;
+}) {
+  const { space, unread } = item;
+  const left = useMemo<SwipeAction | null>(() => (unread > 0 ? { icon: Icons.CheckCheck, label: "Read", tone: "accent", onTrigger: () => onRead(space) } : null), [unread, space, onRead]);
+  return (
+    <SwipeRow left={left}>
+      <SpaceListRow item={item} selected={selected} now={now} avatars={avatars} git={git} density={density} onPress={onPress} onNewTerminal={onNewTerminal} />
+    </SwipeRow>
+  );
+});
+
 function InboxView() {
   const wide = useIsWide();
   const insets = useSafeAreaInsets();
@@ -190,7 +223,17 @@ function InboxView() {
   }, [list, filter, query, searchOpen, collapsed, sidebar, options]);
   const counts = useMemo(() => workspaceCounts(list, sidebar), [list, sidebar]);
   const listExtra = useMemo(() => ({ inbox, selected, beside }), [inbox, selected, beside]);
-  const bySpace = options.groupBy === "space";
+  const spacesView = options.view === "spaces";
+  // A search in the spaces view lists agents under their spaces.
+  const bySpace = spacesView || options.groupBy === "space";
+  // The spaces of the agents on screen: their rows are the selected ones in the spaces view.
+  const spaceIndex = useMemo(() => new SpaceIndex(sidebar), [sidebar]);
+  const spaceKeyOf = (terminal?: string) => {
+    const a = terminal ? byTerminal[terminal] : undefined;
+    return a ? spaceIndex.of(a).key : null;
+  };
+  const selectedSpace = spaceKeyOf(selected);
+  const besideSpace = spaceKeyOf(beside);
 
   // A workspace picked on the phone holds until the desktop switches.
   useEffect(() => sidebarChanged(sidebar), [sidebar, sidebarChanged]);
@@ -237,6 +280,14 @@ function InboxView() {
     },
     [list, sidebar, open],
   );
+  // A space's row: the space stays on the agent that is open there already.
+  const openSpaceRow = useCallback(
+    (space: SpaceInfo) => {
+      if (selectedSpace !== space.key) openSpace(space);
+    },
+    [selectedSpace, openSpace],
+  );
+  const readSpace = useCallback((space: SpaceInfo) => list.filter((a) => a.unread && spaceIndex.of(a).key === space.key).forEach(markRead), [list, spaceIndex]);
   const onLongPress = useCallback((a: AgentSummary) => {
     haptic("select");
     setSheetFor(a.terminal);
@@ -256,6 +307,20 @@ function InboxView() {
             git={options.show.git}
             onPress={openSpace}
             onNewTerminal={canStart && item.space.known ? newTerminal : undefined}
+          />
+        );
+      if (item.type === "spaceRow")
+        return (
+          <InboxSpaceItem
+            item={item}
+            selected={item.space.key === selectedSpace || item.space.key === besideSpace}
+            now={now}
+            avatars={options.show.avatars}
+            git={options.show.git}
+            density={options.density}
+            onPress={openSpaceRow}
+            onNewTerminal={canStart && item.space.known ? newTerminal : undefined}
+            onRead={readSpace}
           />
         );
       if (item.type === "hibernated") return <HibernatedRow count={item.count} onPress={() => setHibernatedOpen(true)} />;
@@ -289,7 +354,7 @@ function InboxView() {
         />
       );
     },
-    [beside, byTerminal, bySpace, canStart, inbox.items, newTerminal, now, onLongPress, onPress, openSpace, options, selected, toggleCollapsed],
+    [beside, besideSpace, byTerminal, bySpace, canStart, inbox.items, newTerminal, now, onLongPress, onPress, openSpace, openSpaceRow, options, readSpace, selected, selectedSpace, toggleCollapsed],
   );
 
   const body = (() => {
@@ -321,10 +386,10 @@ function InboxView() {
         data={inbox.items}
         renderItem={renderItem}
         keyExtractor={(i) => i.key}
-        getItemType={(i) => (i.type === "agent" || i.type === "helpers" ? `${i.type}:${options.groupBy}` : i.type)}
+        getItemType={(i) => (i.type === "agent" || i.type === "helpers" ? `${i.type}:${bySpace ? "space" : options.groupBy}` : i.type)}
         // Low rather than high: Legend List pools containers from it, and short space headers and
         // two-line rows would otherwise run the pool dry.
-        estimatedItemSize={bySpace ? 40 : 64}
+        estimatedItemSize={spacesView ? 52 : bySpace ? 40 : 64}
         // Rows keep local state (swipe position, pressed look): a reused row must start fresh.
         recycleItems={false}
         showImmediately
