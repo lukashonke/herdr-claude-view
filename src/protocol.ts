@@ -224,8 +224,10 @@ export type ServerFrame =
 // Pictures (0.4.0). Upload each one, then name them in a send:
 // POST /m/t/:id/attach     raw image bytes     -> Attachment  (Claude Code terminals only)
 //      The body is the file itself, at most 10 MiB (10485760 bytes). Its type and size are read from
-//      its header, never from Content-Type: a PNG, JPEG, WebP or GIF that parses to its end, else
-//      415. At most 8000 pixels on a side (Claude's limit), else 422. 413 too big, 409 not a Claude
+//      its header, never from Content-Type: a PNG, JPEG, WebP or GIF that parses to its end and
+//      then decodes (macOS's own decoder; a PNG is also checked to its last byte), else 415.
+//      Lossless and arithmetic-coded JPEGs are 415 too. At most 8000 pixels on a side (Claude's
+//      limit), else 422. An upload can take a few seconds while the picture is decoded. 413 too big, 409 not a Claude
 //      Code terminal, 507 the picture can't fit in the computer's store even after its oldest
 //      pictures are deleted. The picture is kept on the computer (in the bridge's state folder,
 //      never in a project) for 7 days, or less when the store (500 MB) needs room for newer ones.
@@ -235,7 +237,11 @@ export type ServerFrame =
 // SendBody.attachments: up to 4 ids. Text may then be empty. Claude Code gets each picture as an
 //      attached image ("[Image #1]" in its box), exactly as if it was pasted at the desktop: no
 //      permission prompt, nothing written into the project. 404 when an id is unknown or expired
-//      (upload again), 409 when the terminal isn't Claude Code.
+//      (upload again), 409 when the terminal isn't Claude Code. Claude Code can lose the Enter
+//      while it shrinks a big picture; the bridge then presses Enter again (a send with pictures
+//      can take some seconds longer), and if the message still sits in the input box it answers
+//      409 "The message is in Claude's input box in the terminal but wasn't sent; press Enter to
+//      send it": the message is there, so don't send it again; offer the Enter key instead.
 //      In the chat, the user block of that turn carries `attachments` (see UserBlock below).
 //
 // New terminals (0.4.0):

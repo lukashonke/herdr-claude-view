@@ -198,8 +198,13 @@ the machine's name.
   time, terminal, action and outcome, but never the text.
 - **Pictures.** `POST /m/t/:id/attach` takes the raw file, at most 10 MiB, only for terminals
   running Claude Code. Its header must parse as a PNG, JPEG, WebP or GIF to its end marker (the
-  Content-Type header is ignored), at most 8000 pixels on a side: a picture Claude's API can't
-  process would break every later call of that session until `/clear`. It is kept as
+  Content-Type header is ignored), at most 8000 pixels on a side, and the file must then decode:
+  a PNG is checked to its last byte (chunk CRCs, image data inflating to exactly the promised
+  size, since macOS shows a cut-short PNG that Claude's API refuses), and every picture is
+  converted once by macOS's own decoder (`sips`, killed after 15 s) before it is kept. Lossless
+  and arithmetic-coded JPEGs are refused. A picture Claude's API can't process would break every
+  later call of that session until `/clear`. Where `sips` is missing, the header and PNG checks
+  decide alone. It is kept as
   `<random id>.<ext>` (128 random bits) in `$HERDR_CLAUDE_VIEW_STATE/attachments` (folder 0700,
   files 0600), never in a project, so git never sees it, and deleted 7 days after upload; when
   the 500 MB store is full, the oldest pictures make room. The listeners take request bodies up
@@ -207,7 +212,11 @@ the machine's name.
   for the listener to check), JSON requests at 256 KiB. A send that names
   pictures pastes their paths alone on one line before the text: Claude Code turns such a line
   into attached images, as if they were pasted at the desktop, with no permission prompt and no
-  Read tool. In the chat, the prompt's user block lists the phone's pictures by id
+  Read tool. Claude Code can lose the Enter while it shrinks a big picture (seen with a noisy
+  4.4 MB PNG, not with a smoother 5.1 MB one), leaving the message whole in its input box: after
+  a send with pictures the bridge reads the box, presses Enter again while it still holds that
+  very message, unchanged, at most 3 times, and otherwise answers 409 saying the message waits
+  there. The write log notes each extra Enter. In the chat, the prompt's user block lists the phone's pictures by id
   (`GET /m/attachments/:id` loads one), learned from the line in which Claude Code records each
   picture's source file; the picture data in the transcript never goes to the phone. The log
   records time, terminal, size and type, never content.

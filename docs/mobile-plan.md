@@ -237,14 +237,19 @@ no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
 
 **Pictures**
 - Upload each picture with `POST /m/t/:id/attach` (raw bytes, at most 10 MiB, PNG/JPEG/WebP/GIF
-  whose header parses and whose file isn't cut short, at most 8000 px on a side; 413 / 415 / 422
-  otherwise, each with a reason to show as is), then `send` with `attachments: [id, ...]` (at most 4;
+  whose header parses and whose file decodes on the computer, at most 8000 px on a side; 413 /
+  415 / 422 otherwise, each with a reason to show as is; the decode can take a few seconds), then `send` with `attachments: [id, ...]` (at most 4;
   `text` may be empty then). Only Claude Code terminals take pictures (409 elsewhere).
 - How Claude gets them: the bridge keeps each picture in its own state folder
   (`~/.local/state/herdr-claude-view/attachments/<id>.<ext>`, never in a project) and pastes the
   files' paths, alone on the first line, above the text. Claude Code turns a pasted line of image
   paths into attached images (`[Image #1]`), the same as a picture pasted at the desktop: no
   permission prompt and no Read tool, also in manual mode (checked on Claude Code 2.1.345).
+- Claude Code can lose the Enter while it shrinks a big picture. The bridge presses Enter again
+  while the input box still holds that message (so a send with pictures can take some seconds
+  longer); if it still does, the send answers 409 "The message is in Claude's input box in the
+  terminal but wasn't sent; press Enter to send it". Don't resend then (it would paste a second
+  copy): offer the Enter key (`POST /m/t/:id/keys`).
 - In the chat, that turn's `user` block has `images` (all pictures) and `attachments` (the ids of
   the phone's ones, in order); thumbnails from `GET /m/attachments/:aid` with the token header.
   Pictures pasted at the desktop are counted in `images` only: draw a plain placeholder.
