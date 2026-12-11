@@ -16,6 +16,7 @@ import { useColors, useTypeScale } from "@/theme/appearance";
 import { Banner, Button, Chip, Icon, IconButton, Icons, Sheet, Text, TextField } from "@/ui";
 import { childPath, folderName, matchFolders, NAME_MAX, nameLine, parentPath, placeLabel, tilde } from "./newSpace";
 import { useNewSpace, type NewSpaceTarget } from "./newSpaceStore";
+import { RunPresets } from "./RunPresets";
 import { answered, canStart, check, IDLE, RUN_MAX, runLine, started, type Launch } from "./newTerminal";
 import { useNewTerminal } from "./newTerminalStore";
 
@@ -303,6 +304,7 @@ function Details({ folder, home, target, onChange, onClose }: { folder: string; 
           editable={!busy}
           accessibilityHint="Typed into the space's terminal once it is ready, such as claude"
         />
+        <RunPresets value={run} onPick={setRun} disabled={busy} />
         {/* Two lines tall whatever it says, so the sheet keeps its height. */}
         <Text variant="label" tone="muted" numberOfLines={2} accessibilityLiveRegion="polite" style={{ minHeight: type.label.line * 2 }}>
           {line}

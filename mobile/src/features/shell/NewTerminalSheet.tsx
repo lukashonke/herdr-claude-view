@@ -12,6 +12,7 @@ import { getConnection } from "@/state/connect";
 import { useAgents } from "@/state/hooks";
 import { useTypeScale } from "@/theme/appearance";
 import { Banner, Button, Icons, Sheet, Text, TextField } from "@/ui";
+import { RunPresets } from "./RunPresets";
 import { answered, canStart, check, IDLE, RUN_MAX, runLine, started, type Launch } from "./newTerminal";
 import { useNewTerminal, type NewTerminalTarget } from "./newTerminalStore";
 
@@ -100,6 +101,7 @@ function Body({ target, onClose }: { target: NewTerminalTarget; onClose: () => v
           editable={!busy}
           accessibilityHint="Typed into the terminal once it is ready, such as claude"
         />
+        <RunPresets value={run} onPick={setRun} disabled={busy} />
         {/* Two lines tall whatever it says, so the sheet keeps its height. */}
         <Text variant="label" tone="muted" numberOfLines={2} accessibilityLiveRegion="polite" style={{ minHeight: type.label.line * 2 }}>
           {line}

@@ -6,6 +6,9 @@
 export const ARRIVE_MS = 15_000;
 /** The longest "Run" line the bridge takes. */
 export const RUN_MAX = 1000;
+/** One-tap "Run" lines. They are typed into an interactive login shell, so a shell alias of the
+ *  computer's owner (claudet) works like a program. */
+export const RUN_PRESETS = ["claude", "claudet"] as const;
 
 /**
  * Once the bridge has started the terminal (answered with its id), the launch only waits: it is
