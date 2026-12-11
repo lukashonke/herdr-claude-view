@@ -225,7 +225,11 @@ async function sendPicturesNow(terminal: string, paths: string[], text: string, 
   const typed = await typeIn(terminal, pasteText(paths, text), overDraft);
   if (typed) return { gate: typed, enters: 0 };
   const sent = await ensureSubmitted(io, { draft, pictures: paths.length, text: text.trim() ? text : "", working: g.working });
-  const reasons = { sent: g, stuck: no(NOT_SUBMITTED), unconfirmed: no(UNCONFIRMED) };
+  const reasons: Record<Submitted["result"], Gate> = {
+    sent: g,
+    stuck: { ok: false, reason: NOT_SUBMITTED, unsent: true },
+    unconfirmed: { ok: false, reason: UNCONFIRMED, unconfirmed: true },
+  };
   return { gate: reasons[sent.result], enters: sent.enters };
 }
 

@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileS
 import { join } from "path";
 import { deflateSync } from "zlib";
 import { Attachments, MAX_ATTACHMENT, pasteText, pngComplete, probe, sipsDecode, sniff } from "../src/attachments.ts";
-import { ensureSubmitted, isPaste, NOT_SUBMITTED } from "../src/input.ts";
+import { ensureSubmitted, isPaste, NOT_SUBMITTED, UNCONFIRMED } from "../src/input.ts";
 import { Transcript } from "../src/parse.ts";
 import { agent, fakeHc, startMobile, tmp } from "./helpers.ts";
 
@@ -393,13 +393,20 @@ describe("over HTTP", () => {
       hc.script("keys", null);
       hc.set(`read.${T}`, empty);
       hc.clear();
-      expect(await m.post(`/m/t/${T}/send`, { text: "what is this?", attachments: [a.id] })).toEqual([409, { ok: false, reason: NOT_SUBMITTED }]);
+      expect(await m.post(`/m/t/${T}/send`, { text: "what is this?", attachments: [a.id] })).toEqual([409, { ok: false, reason: NOT_SUBMITTED, unsent: true }]);
       expect(hc.calls().filter((c) => c[0] === "keys")).toHaveLength(3);
       // Claude is working (the send was queued, its Enter lost): never pressed, the same 409.
       hc.set(`read.${T}`, empty);
       status("working");
       hc.clear();
-      expect(await m.post(`/m/t/${T}/send`, { text: "what is this?", attachments: [a.id] })).toEqual([409, { ok: false, reason: NOT_SUBMITTED }]);
+      expect(await m.post(`/m/t/${T}/send`, { text: "what is this?", attachments: [a.id] })).toEqual([409, { ok: false, reason: NOT_SUBMITTED, unsent: true }]);
+      expect(hc.calls().filter((c) => c[0] === "keys")).toEqual([]);
+      // The owner typed after it: never pressed, and the app learns it can't tell.
+      status("done");
+      hc.set(`read.${T}`, empty);
+      hc.script("send", write(`read.${T}`, screen("[Image #3]what is this? and also")));
+      hc.clear();
+      expect(await m.post(`/m/t/${T}/send`, { text: "what is this?", attachments: [a.id] })).toEqual([409, { ok: false, reason: UNCONFIRMED, unconfirmed: true }]);
       expect(hc.calls().filter((c) => c[0] === "keys")).toEqual([]);
     } finally {
       hc.script("send", null);

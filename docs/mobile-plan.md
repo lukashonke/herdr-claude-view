@@ -249,10 +249,12 @@ no `features` (treat it as `[]`). An unknown `/m/` path stays a plain-text 404.
   only while the input box holds exactly what it pasted and Claude is idle or done (so a send
   with pictures can take some seconds longer). Two 409s can follow; don't resend after either
   (it would paste a second copy):
-  - "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send
-    it": offer the Enter key (`POST /m/t/:id/keys`).
-  - "Couldn't confirm the message was sent: Claude's input box changed in the terminal; check it
-    there": someone typed into the box, or a dialog hid it while Claude was working. Show it as is.
+  - `unsent: true`, "The message is in Claude's input box in the terminal but wasn't sent; press
+    Enter to send it": offer the Enter key (`POST /m/t/:id/keys`).
+  - `unconfirmed: true`, "Couldn't confirm the message was sent: Claude's input box changed in the
+    terminal; check it there": someone typed into the box, or a dialog hid it while Claude was
+    working. Show it as is.
+  Every other refusal of a send means nothing was pasted: the message can go back into the draft.
 - In the chat, that turn's `user` block has `images` (all pictures) and `attachments` (the ids of
   the phone's ones, in order); thumbnails from `GET /m/attachments/:aid` with the token header.
   Pictures pasted at the desktop are counted in `images` only: draw a plain placeholder.

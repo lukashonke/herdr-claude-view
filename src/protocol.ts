@@ -132,8 +132,12 @@ export interface Sidebar {
  * input box is the ONLY obstacle. herdr can't tell Claude's grey prompt suggestion from typed
  * text, so it may be either. When it is set, the app may send anyway (SendBody.overDraft) or
  * clear it (POST /m/t/:id/clear-draft).
+ * Only on a send with pictures, where the message was already pasted into the terminal, so
+ * putting it back into the app's draft would invite a second paste (0.4.0):
+ * `unsent`: it waits, untouched, in Claude's input box; the Enter key (POST /m/t/:id/keys) sends it.
+ * `unconfirmed`: the box changed in the terminal, so whether it was sent is unknown; show as is.
  */
-export type Gate = { ok: true; working: boolean } | { ok: false; reason: string; draft?: string };
+export type Gate = { ok: true; working: boolean } | { ok: false; reason: string; draft?: string; unsent?: true; unconfirmed?: true };
 
 /** A blocked agent's dialog, read off the terminal screen, as buttons. */
 export interface Prompt {
