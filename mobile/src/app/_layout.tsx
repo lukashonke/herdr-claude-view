@@ -10,6 +10,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { useUpdateLifecycle } from "@/features/update/runtime";
+import { startPictureCleanup } from "@/lib/pictureIo";
 import { useConnectionLifecycle } from "@/state/connect";
 import { loadMachines, useMachines } from "@/state/machines";
 import { useSettings } from "@/state/settings";
@@ -33,6 +34,7 @@ export default function RootLayout() {
   useApplyAppearance();
   useConnectionLifecycle();
   useUpdateLifecycle();
+  useEffect(() => startPictureCleanup(), []);
 
   const ready = hydrated && machinesLoaded;
   useEffect(() => {

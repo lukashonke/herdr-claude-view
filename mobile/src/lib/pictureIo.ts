@@ -1,10 +1,12 @@
 // The phone's side of sending pictures: picking them (photos or camera), preparing them (scale
 // down, re-encode) and uploading a file's bytes. The rules live in features/chat/pictures.ts.
-import { File, UploadType } from "expo-file-system";
+import { Directory, File, Paths, UploadType } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 
 import type { UploadRequest } from "@/client/bridge";
+import { chatUi } from "@/features/chat/chatStore";
+import { deleteUnusedPictures, picturesInUse } from "@/features/chat/pictureFiles";
 import { firstEncoding, fitLongEdge, mimeOf, needsJpeg, sendAsIs, JPEG_QUALITY, type Encoding, type PickedPicture } from "@/features/chat/pictures";
 
 const UPLOAD_TIMEOUT_MS = 120_000;
@@ -87,9 +89,51 @@ export async function preparePicture(p: PickedPicture): Promise<{ uri: string; w
     };
     const enc = firstEncoding(p.type);
     const first = await save(enc);
-    return needsJpeg(enc, first.bytes) ? await save({ format: "jpeg", compress: JPEG_QUALITY }) : first;
+    if (!needsJpeg(enc, first.bytes)) return first;
+    const jpeg = await save({ format: "jpeg", compress: JPEG_QUALITY });
+    deletePictureFile(first.uri);
+    return jpeg;
   } finally {
     image.release();
     context.release();
   }
+}
+
+// The folders the picker and the image module write their copies to (in the app's cache).
+const PICTURE_FOLDERS = ["ImagePicker", "ImageManipulator"];
+
+function pictureFolders(): Directory[] {
+  return PICTURE_FOLDERS.map((name) => new Directory(Paths.cache, name));
+}
+
+/** Whether a file is one of this app's picture copies (never a demo asset or a user's file). */
+export function isPictureCopy(uri: string): boolean {
+  return pictureFolders().some((d) => uri.startsWith(d.uri));
+}
+
+function deletePictureFile(uri: string) {
+  try {
+    const f = new File(uri);
+    if (f.exists) f.delete();
+  } catch {
+    // Already gone, or the cache was cleared under us: nothing to do.
+  }
+}
+
+/**
+ * Mount once at the root: deletes copies nobody needs as they drop out of drafts and pending
+ * sends, and at start every copy left from an earlier run (drafts live in memory only). A copy a
+ * draft still holds (a development reload) is kept. Returns the stop function.
+ */
+export function startPictureCleanup(): () => void {
+  const used = picturesInUse(chatUi.getState());
+  for (const dir of pictureFolders()) {
+    try {
+      if (!dir.exists) continue;
+      for (const entry of dir.list()) if (entry instanceof File && !used.has(entry.uri)) deletePictureFile(entry.uri);
+    } catch {
+      // A folder we can't read is left for Android to trim.
+    }
+  }
+  return deleteUnusedPictures(deletePictureFile, isPictureCopy);
 }
