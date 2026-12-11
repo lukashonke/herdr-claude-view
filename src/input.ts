@@ -48,12 +48,19 @@ export function inputBoxRaw(screen: string): string | null {
 /** Whether a message can be typed into the terminal now, and if not, why (for the page).
  *  `overDraft`: text in the input box doesn't close it. */
 export async function gate(terminal: string, overDraft = false): Promise<Gate> {
+  return (await gateAndDraft(terminal, overDraft)).gate;
+}
+
+/** The gate, and the input box's text it saw ("" for none, or only a grey suggestion). */
+async function gateAndDraft(terminal: string, overDraft: boolean): Promise<{ gate: Gate; draft: string }> {
   const t = json((await hcOn("get", terminal)).out);
-  if (!t) return no("Can't reach this terminal");
+  if (!t) return { gate: no("Can't reach this terminal"), draft: "" };
   // Only read the screen when the state alone doesn't decide.
   const early = gateOf(t, null);
-  if (early) return early;
-  return gateOf(t, json((await hcOn("read", terminal)).out)?.text, overDraft) ?? no("Can't read the terminal's screen");
+  if (early) return { gate: early, draft: "" };
+  const screen = json((await hcOn("read", terminal)).out)?.text;
+  const gate = gateOf(t, screen, overDraft) ?? no("Can't read the terminal's screen");
+  return { gate, draft: gate.ok && typeof screen === "string" ? (inputBox(screen)?.draft ?? "") : "" };
 }
 
 /** The gate from `hc get`'s terminal and `hc read`'s screen text. With no screen, null means "read the screen". */
@@ -81,11 +88,16 @@ export function gateOf(t: any, screen: unknown, overDraft = false): Gate | null 
 export async function sendMessage(terminal: string, text: string, overDraft = false): Promise<Gate> {
   const g = await gate(terminal, overDraft);
   if (!g.ok) return g;
+  return (await typeIn(terminal, text, overDraft)) ?? g;
+}
+
+/** Pastes and presses Enter; null when hc did, else the refusal. */
+async function typeIn(terminal: string, text: string, overDraft: boolean): Promise<Gate | null> {
   // hc pastes the text as one bracketed paste, so newlines don't submit early, and refuses
   // (exit 9) if a dialog opened since the check. It also holds the text while the person is
   // typing in the terminal (up to 60 s), which an overDraft send can meet.
   const r = await hcOn("send", terminal, [text], overDraft ? SEND_WAIT : 15_000);
-  if (r.code === 0) return g;
+  if (r.code === 0) return null;
   if (r.code === 9) return no(WAITING);
   return no(json(r.err)?.error?.message ?? (r.code === 143 || r.code === null ? "Timed out typing into the terminal" : "Couldn't type into the terminal"));
 }
@@ -95,61 +107,126 @@ export async function sendMessage(terminal: string, text: string, overDraft = fa
 // Observed in Claude Code 2.1.345: it reads and shrinks a pasted picture as it arrives, and an
 // Enter that comes while it still works on a picture that is slow to shrink (a 4.4 MB noisy PNG,
 // not a smoother 5.1 MB one) is lost. The message then waits in the input box, whole, and one
-// more Enter sends it. So after a send with pictures the box is read until it empties, and while
-// it still holds this very message, unchanged between two reads, Enter is pressed again.
+// more Enter sends it. hc can't paste without pressing Enter (send always submits; keys takes
+// key names only), so the bridge checks afterwards and presses Enter again, but only while the
+// box holds exactly what this send pasted and herdr says Claude is idle or done: an idle Claude
+// can't open a dialog by itself, and anything else in the box is someone's own text.
+//
+// What the box shows after the paste (checked on 2.1.345): the draft that was there, then the
+// pictures' tokens "[Image #k] [Image #k+1]" (numbers only grow), then the text, wrapped at the
+// terminal's width, or for a long one (5 lines and more, or a very long line) its own token
+// "[Pasted text #k+n +K lines]" ("+1 line"; no count without a line break).
 
 export const NOT_SUBMITTED = "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send it";
+export const UNCONFIRMED = "Couldn't confirm the message was sent: Claude's input box changed in the terminal; check it there";
 
-/** Whether the input box holds the message just pasted with pictures: a picture token, and the
- *  text at its end (Claude Code shows a long paste as a "[Pasted text #1 +20 lines]" token). */
-export function holdsPaste(box: string, text: string): boolean {
-  if (!/\[Image #\d+\]/.test(box)) return false;
-  const flat = (s: string) => s.replace(/\s+/g, "");
-  return flat(box).endsWith(flat(text)) || /\[Pasted text #\d+[^\]]*\]$/.test(box.trim());
+const flat = (s: string) => s.replace(/\s+/g, "");
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether the box holds exactly this paste, nothing added or taken away (line breaks and spaces
+ *  aside: the box wraps lines). `draft`: the box's text the gate saw before the paste. */
+export function isPaste(box: string, draft: string, pictures: number, text: string): boolean {
+  const breaks = (text.match(/\n/g) ?? []).length;
+  const count = breaks === 0 ? "" : breaks === 1 ? "\\+1line" : `\\+${breaks}lines`;
+  const rest = text.trim() ? `(?:${escape(flat(text))}|\\[Pastedtext#(\\d+)${count}\\])` : "";
+  const m = flat(box).match(new RegExp(`^${escape(flat(draft))}${"\\[Image#(\\d+)\\]".repeat(pictures)}${rest}$`));
+  if (!m) return false;
+  const numbers = m.slice(1).filter((x) => x !== undefined).map(Number);
+  return numbers.every((n, i) => n === numbers[0]! + i);
 }
 
+const IMAGE = /\[Image #\d+\]/;
+
 export interface SubmitIO {
-  /** The input box's text; null when there is none (a dialog, or the screen can't be read). */
-  box: () => Promise<string | null>;
+  /** The screen's text; null when it can't be read. */
+  screen: () => Promise<string | null>;
+  /** herdr's status word for the program ("idle", "done", "working", "blocked"); null when unknown. */
+  status: () => Promise<string | null>;
   enter: () => Promise<void>;
   sleep: (ms: number) => Promise<void>;
 }
 
-/** `sent` once the box no longer holds the message (sent, or queued while Claude works);
- *  `enters`: how many times Enter was pressed again. */
-export async function ensureSubmitted(io: SubmitIO, text: string, o = { polls: 16, every: 600, enters: 3 }): Promise<{ sent: boolean; enters: number }> {
-  let last: string | null = null;
+export type Submitted = { result: "sent" | "stuck" | "unconfirmed"; enters: number };
+
+/**
+ * After the paste: "sent" once the box holds no picture token (the paste's tokens are gone, and a
+ * grey suggestion or placeholder never has one), or a dialog replaced it when Claude was idle at
+ * the send (it can only have come from this message). While the box holds exactly the paste and
+ * herdr says idle or done, Enter is pressed (after two equal reads, then once more read right
+ * before the press); "stuck" when it still does after `enters` presses or the time. Any other box
+ * with a picture token is someone's change: "unconfirmed", at once, never another press.
+ */
+export async function ensureSubmitted(
+  io: SubmitIO,
+  paste: { draft: string; pictures: number; text: string; working: boolean },
+  o = { polls: 16, every: 600, enters: 3 },
+): Promise<Submitted> {
+  const look = async (): Promise<"paste" | "sent" | "changed" | "unknown"> => {
+    const screen = await io.screen();
+    if (screen === null) return "unknown";
+    const box = inputBox(screen);
+    if (box === null) return paste.working ? "unknown" : "sent";
+    if (isPaste(box.draft, paste.draft, paste.pictures, paste.text)) return "paste";
+    return IMAGE.test(box.draft) ? "changed" : "sent";
+  };
+  let seen = 0; // reads in a row that showed the paste
   let enters = 0;
+  let stuck = false;
   for (let i = 0; i < o.polls; i++) {
     await io.sleep(o.every);
-    const box = await io.box();
-    if (box === null || !holdsPaste(box, text)) return { sent: true, enters };
-    if (box === last) {
-      if (enters === o.enters) return { sent: false, enters };
-      await io.enter();
-      enters++;
-      last = null; // the next Enter only after two more matching reads
-    } else last = box;
+    const now = await look();
+    if (now === "sent") return { result: "sent", enters };
+    if (now === "changed") return { result: "unconfirmed", enters };
+    if (now === "unknown") {
+      seen = 0;
+      continue;
+    }
+    stuck = true;
+    if (++seen < 2) continue;
+    if (enters === o.enters) return { result: "stuck", enters };
+    const status = await io.status();
+    if (status !== "idle" && status !== "done") continue; // working or blocked: never press
+    if ((await look()) !== "paste") continue; // decided on the next read
+    await io.enter();
+    enters++;
+    seen = 0;
   }
-  return { sent: false, enters };
+  return { result: stuck ? "stuck" : "unconfirmed", enters };
 }
 
 const submitIO = (terminal: string): SubmitIO => ({
-  box: async () => {
-    const screen = json((await hcOn("read", terminal)).out)?.text;
-    return typeof screen === "string" ? inputBoxRaw(screen) : null;
+  screen: async () => {
+    const text = json((await hcOn("read", terminal)).out)?.text;
+    return typeof text === "string" ? text : null;
+  },
+  status: async () => {
+    const t = json((await hcOn("get", terminal)).out);
+    return t?.state === "live" && t.status?.app === "claude-code" && typeof t.status.state === "string" ? t.status.state : null;
   },
   enter: async () => void (await hcOn("keys", terminal, ["enter"])),
   sleep: (ms) => Bun.sleep(ms),
 });
 
+const sendingPictures = new Map<string, Promise<unknown>>();
+
 /** Pastes the pictures' paths and the text, and makes sure Claude Code took the message;
- *  `enters`: how many times Enter had to be pressed again. */
-export async function sendPictures(terminal: string, paths: string[], text: string, overDraft = false, io = submitIO(terminal)): Promise<{ gate: Gate; enters: number }> {
-  const g = await sendMessage(terminal, pasteText(paths, text), overDraft);
+ *  `enters`: how many times Enter was pressed again. One at a time per terminal. */
+export function sendPictures(terminal: string, paths: string[], text: string, overDraft = false, io = submitIO(terminal)): Promise<{ gate: Gate; enters: number }> {
+  const run = (sendingPictures.get(terminal) ?? Promise.resolve()).then(() => sendPicturesNow(terminal, paths, text, overDraft, io));
+  const done = run.catch(() => {});
+  sendingPictures.set(terminal, done);
+  void done.then(() => sendingPictures.get(terminal) === done && sendingPictures.delete(terminal));
+  return run;
+}
+
+async function sendPicturesNow(terminal: string, paths: string[], text: string, overDraft: boolean, io: SubmitIO): Promise<{ gate: Gate; enters: number }> {
+  const { gate: g, draft } = await gateAndDraft(terminal, overDraft);
   if (!g.ok) return { gate: g, enters: 0 };
-  const { sent, enters } = await ensureSubmitted(io, text);
-  return { gate: sent ? g : no(NOT_SUBMITTED), enters };
+  const typed = await typeIn(terminal, pasteText(paths, text), overDraft);
+  if (typed) return { gate: typed, enters: 0 };
+  const sent = await ensureSubmitted(io, { draft, pictures: paths.length, text: text.trim() ? text : "", working: g.working });
+  const reasons = { sent: g, stuck: no(NOT_SUBMITTED), unconfirmed: no(UNCONFIRMED) };
+  return { gate: reasons[sent.result], enters: sent.enters };
 }
 
 // Programs other than Claude Code (codex, other agents, a shell): their screens aren't read, so
