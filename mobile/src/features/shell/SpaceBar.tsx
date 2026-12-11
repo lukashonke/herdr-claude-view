@@ -18,6 +18,7 @@ import { useAgents, useFeature, useSidebar } from "@/state/hooks";
 import { useColors } from "@/theme/appearance";
 import { Icon, IconButton, Icons, STATE_LABEL, Text } from "@/ui";
 import { PaneLead, useSecondShown } from "./paneLead";
+import { useManage } from "./manageStore";
 import { useNewTerminal } from "./newTerminalStore";
 import { openBeside, useCanOpenBeside, usePane } from "./pane";
 
@@ -58,16 +59,37 @@ export function SpaceBar({ terminal, space, right, elevated }: { terminal: strin
   const { matchMac, show } = useListOptions();
   const look = priorityLook(space.space, matchMac);
   const split = useSplitTarget(terminal);
+  const canManage = useFeature("manage") && space.space.known;
+  const menu = canManage
+    ? () => {
+        haptic("select");
+        useManage.getState().open({ kind: "space", space: space.space });
+      }
+    : undefined;
   return (
     <View style={{ paddingTop: insets.top }} className="bg-screen">
       <View className="h-14 flex-row items-center gap-1 pl-1 pr-1">
         <PaneLead terminal={terminal} />
-        <View accessible accessibilityRole="header" accessibilityLabel={spaceLabel(space.space, show.git)} className="min-w-0 flex-1 flex-row items-center pl-1" style={{ opacity: look.dim ? 0.5 : 1 }}>
+        <Pressable
+          accessible
+          accessibilityRole={menu ? "button" : "header"}
+          accessibilityLabel={spaceLabel(space.space, show.git)}
+          accessibilityHint={menu ? "Opens the space's actions" : undefined}
+          disabled={!menu}
+          onPress={menu}
+          className="min-h-11 min-w-0 flex-1 flex-row items-center rounded-md pl-1 active:bg-surface-2"
+          style={{ opacity: look.dim ? 0.5 : 1 }}
+        >
           <View style={{ marginRight: 10 }}>
             <SpaceAvatar space={space.space} size={28} outlined={look.outlined} />
           </View>
           <SpaceTitle space={space.space} look={look} git={show.git} variant="headline" />
-        </View>
+          {menu && (
+            <View className="pl-1">
+              <Icon icon={Icons.ChevronDown} size={16} tone="fg-subtle" />
+            </View>
+          )}
+        </Pressable>
         {(split || right) && (
           <View className="flex-row items-center">
             {split && <IconButton icon={Icons.Columns2} label={`Open ${split.title} beside`} tone="fg-muted" onPress={() => openBeside(split.terminal)} />}
@@ -88,6 +110,14 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   // A new terminal opens in this pane, in place of the open tab, as a tab switch does.
   const canStart = useFeature("terminals") && space.known;
   const newTerminal = () => useNewTerminal.getState().open({ space, go: (t) => pane.openTab(terminal, t) });
+  // A long press on a tab: its menu (open beside, rename, close) where the bridge can rename and
+  // close, else opening beside alone as before.
+  const canManage = useFeature("manage");
+  const tabMenu = (tab: SpaceTab) => {
+    haptic("select");
+    const other = tab.agent.terminal !== terminal;
+    useManage.getState().open({ kind: "tab", terminal: tab.agent.terminal, beside: canBeside && pane.pane === "first" && other ? () => openBeside(tab.agent.terminal) : undefined });
+  };
   const canBeside = useCanOpenBeside();
   const scroll = useRef<ScrollViewInstance>(null);
   const spots = useRef(new Map<string, { x: number; width: number }>());
@@ -206,6 +236,7 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
             open={tab.agent.terminal === terminal}
             onPress={() => pick(tab)}
             onBeside={beside && tab.agent.terminal !== terminal ? () => beside(tab) : undefined}
+            onMenu={canManage ? () => tabMenu(tab) : undefined}
             onLayout={onTabLayout(tab.agent.terminal)}
           />
         ))}
@@ -224,7 +255,8 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   );
 }
 
-function Tab({ tab, open, onPress, onBeside, onLayout }: { tab: SpaceTab; open: boolean; onPress: () => void; onBeside?: () => void; onLayout: (e: LayoutChangeEvent) => void }) {
+function Tab({ tab, open, onPress, onBeside, onMenu, onLayout }: { tab: SpaceTab; open: boolean; onPress: () => void; onBeside?: () => void; onMenu?: () => void; onLayout: (e: LayoutChangeEvent) => void }) {
+  const held = onMenu ?? onBeside;
   const a = tab.agent;
   const label = [tab.helper ? "Helper" : null, a.title, isShell(a) ? "terminal, no agent running" : STATE_LABEL[a.state], a.unread && !open ? "unread" : null].filter(Boolean).join(", ");
   return (
@@ -232,10 +264,10 @@ function Tab({ tab, open, onPress, onBeside, onLayout }: { tab: SpaceTab; open: 
       accessibilityRole="tab"
       accessibilityLabel={label}
       accessibilityState={{ selected: open }}
-      accessibilityActions={onBeside ? [{ name: "longpress", label: "Open beside" }] : undefined}
-      onAccessibilityAction={onBeside && ((e) => e.nativeEvent.actionName === "longpress" && onBeside())}
+      accessibilityActions={held ? [{ name: "longpress", label: onMenu ? "Tab actions" : "Open beside" }] : undefined}
+      onAccessibilityAction={held && ((e) => e.nativeEvent.actionName === "longpress" && held())}
       onPress={onPress}
-      onLongPress={onBeside}
+      onLongPress={held}
       onLayout={onLayout}
       className="h-11 flex-row items-center gap-1.5 rounded-t-md px-3 active:bg-surface-2"
     >

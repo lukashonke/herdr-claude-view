@@ -43,6 +43,7 @@ import MailOpen from "lucide-react-native/icons/mail-open";
 import MessageSquare from "lucide-react-native/icons/message-square";
 import Monitor from "lucide-react-native/icons/monitor";
 import Pin from "lucide-react-native/icons/pin";
+import Pencil from "lucide-react-native/icons/pencil";
 import Plus from "lucide-react-native/icons/plus";
 import QrCode from "lucide-react-native/icons/scan-qr-code";
 import RefreshCw from "lucide-react-native/icons/refresh-cw";
@@ -105,6 +106,7 @@ export const Icons = {
   Monitor,
   PanelLeft,
   Pin,
+  Pencil,
   Plus,
   QrCode,
   RefreshCw,

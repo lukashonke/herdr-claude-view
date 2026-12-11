@@ -35,6 +35,7 @@ import { useInboxPrefs, useInboxSearch, useListOptions } from "./prefs";
 import { markRead } from "./markRead";
 import { HibernatedRow, NewSpaceRow, SPACE_ROW, SpaceAgentRow, SpaceHeader, SpaceHelpersToggle, SpaceListRow, textLeft } from "./SpaceRows";
 import { useNewSpace } from "../shell/newSpaceStore";
+import { useManage } from "../shell/manageStore";
 import { useNewTerminal } from "../shell/newTerminalStore";
 import { useSecondShown } from "../shell/paneLead";
 import { usePanes } from "../shell/paneStore";
@@ -265,6 +266,17 @@ function InboxView() {
     },
     [wide, selectedParam],
   );
+  // A long press on a space: its menu (new terminal, rename, close) where the bridge can rename
+  // and close, else the new terminal alone as before.
+  const canManage = useFeature("manage");
+  const spaceMenu = useCallback(
+    (space: SpaceInfo) => {
+      if (!canManage) return newTerminal(space);
+      haptic("select");
+      useManage.getState().open({ kind: "space", space, newTerminal: canStart ? () => newTerminal(space) : undefined });
+    },
+    [canManage, canStart, newTerminal],
+  );
   // A new space's terminal opens the same way.
   const canMakeSpaces = useFeature("spaces");
   const newSpace = useCallback(() => {
@@ -306,7 +318,7 @@ function InboxView() {
             avatars={options.show.avatars}
             git={options.show.git}
             onPress={openSpace}
-            onNewTerminal={canStart && item.space.known ? newTerminal : undefined}
+            onNewTerminal={(canStart || canManage) && item.space.known ? spaceMenu : undefined}
           />
         );
       if (item.type === "spaceRow")
@@ -319,7 +331,7 @@ function InboxView() {
             git={options.show.git}
             density={options.density}
             onPress={openSpaceRow}
-            onNewTerminal={canStart && item.space.known ? newTerminal : undefined}
+            onNewTerminal={(canStart || canManage) && item.space.known ? spaceMenu : undefined}
             onRead={readSpace}
           />
         );
@@ -354,7 +366,7 @@ function InboxView() {
         />
       );
     },
-    [beside, besideSpace, byTerminal, bySpace, canStart, inbox.items, newTerminal, now, onLongPress, onPress, openSpace, openSpaceRow, options, readSpace, selected, selectedSpace, toggleCollapsed],
+    [beside, besideSpace, byTerminal, bySpace, canManage, canStart, inbox.items, spaceMenu, now, onLongPress, onPress, openSpace, openSpaceRow, options, readSpace, selected, selectedSpace, toggleCollapsed],
   );
 
   const body = (() => {

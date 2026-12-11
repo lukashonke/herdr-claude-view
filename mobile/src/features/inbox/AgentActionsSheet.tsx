@@ -1,6 +1,6 @@
 // Quick actions for one agent (swipe left or long-press a row): open the chat or the screen, open
 // it beside the agent on screen (wide), mark it read, interrupt it (with a confirm), copy its
-// folder path.
+// folder path, rename or close its tab (handed to the ManageSheet).
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
@@ -8,11 +8,15 @@ import { View } from "react-native";
 import type { AgentSummary } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { getConnection } from "@/state/connect";
-import { useAgent } from "@/state/hooks";
+import { useAgent, useFeature } from "@/state/hooks";
 import { Banner, Button, Icon, Icons, ListRow, Sheet, StatusChip, Text } from "@/ui";
 import { openBeside, useCanOpenBeside, useFirstTerminal } from "../shell/pane";
+import { useManage } from "../shell/manageStore";
 import { usePanes } from "../shell/paneStore";
 import { isShell, placeLine } from "./model";
+
+/** One sheet slides away before the next comes up. */
+const HANDOFF_MS = 220;
 
 export interface AgentActions {
   open(agent: AgentSummary, view: "chat" | "screen"): void;
@@ -47,6 +51,15 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
   const second = usePanes((s) => s.second?.terminal);
   const beside = canBeside && !!a && a.terminal !== first && a.terminal !== second;
   const close = () => onClose();
+
+  const canManage = useFeature("manage");
+  // The rename and close sheet takes over once this one has slid away.
+  const manage = (mode: "rename" | "close") => {
+    if (!a) return;
+    if (mode === "close") haptic("warning");
+    close();
+    setTimeout(() => useManage.getState().open({ kind: "tab", terminal: a.terminal, mode }), HANDOFF_MS);
+  };
 
   const interrupt = async () => {
     if (!a) return;
@@ -156,6 +169,12 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
                     setConfirming(true);
                   }}
                 />
+              )}
+              {canManage && (
+                <>
+                  <ListRow title="Rename tab…" leading={<Icon icon={Icons.Pencil} tone="fg-muted" />} className="px-5" onPress={() => manage("rename")} />
+                  <ListRow title="Close tab…" destructive leading={<Icon icon={Icons.X} tone="error-text" />} className="px-5" onPress={() => manage("close")} />
+                </>
               )}
               {!!a.cwd && (
                 <ListRow

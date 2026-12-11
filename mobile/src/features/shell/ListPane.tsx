@@ -23,6 +23,7 @@ import { useIsWide } from "@/ui";
 import { ChatScreen } from "../chat/ChatScreen";
 import { TerminalScreen } from "../screen/TerminalScreen";
 import { clampListWidth, collapseProgress, dragListWidth, listWidthRange, releaseListWidth, stepListWidth } from "./listWidth";
+import { ManageSheet } from "./ManageSheet";
 import { NewSpaceSheet } from "./NewSpaceSheet";
 import { NewTerminalSheet } from "./NewTerminalSheet";
 import { SecondPaneProvider, useFirstTerminal } from "./pane";
@@ -98,6 +99,7 @@ export function ListPaneFrame({ children }: { children: ReactNode }) {
       )}
       <NewTerminalSheet />
       <NewSpaceSheet />
+      <ManageSheet />
     </View>
   );
 }

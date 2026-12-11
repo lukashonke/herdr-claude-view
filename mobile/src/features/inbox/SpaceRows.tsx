@@ -129,7 +129,7 @@ export function SpaceHeader({
       accessibilityRole={onPress ? "button" : "header"}
       accessibilityLabel={spaceLabel(space, git, worktree && "worktree", label)}
       accessibilityHint={onPress ? "Opens the space" : undefined}
-      accessibilityActions={onNewTerminal ? [{ name: "longpress", label: "New terminal" }] : undefined}
+      accessibilityActions={onNewTerminal ? [{ name: "longpress", label: "Space actions" }] : undefined}
       onAccessibilityAction={onNewTerminal && ((e) => e.nativeEvent.actionName === "longpress" && onNewTerminal(space))}
       disabled={!onPress && !onNewTerminal}
       onPress={onPress && (() => onPress(space))}
@@ -193,9 +193,9 @@ export const SpaceListRow = memo(function SpaceListRow({ item, selected, now, av
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={spaceLabel(space, git, worktree && "worktree", item.unread > 0 && "unread", line.lead, line.text, item.newest !== null && spokenTime(item.newest, now))}
-      accessibilityHint={empty ? (onNewTerminal ? "Starts a terminal in the space" : undefined) : "Opens the space"}
+      accessibilityHint={empty ? (onNewTerminal ? "Opens the space's actions" : undefined) : "Opens the space"}
       accessibilityState={{ selected, disabled: !act }}
-      accessibilityActions={!empty && onNewTerminal ? [{ name: "longpress", label: "New terminal" }] : undefined}
+      accessibilityActions={!empty && onNewTerminal ? [{ name: "longpress", label: "Space actions" }] : undefined}
       onAccessibilityAction={onNewTerminal && ((e) => e.nativeEvent.actionName === "longpress" && onNewTerminal(space))}
       disabled={!act}
       onPress={act && (() => act(space))}
