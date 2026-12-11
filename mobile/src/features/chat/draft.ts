@@ -41,3 +41,12 @@ export function quoteDraft(text: string, max = 140): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
+
+/**
+ * A picture send the bridge pasted but couldn't submit: Claude Code lost the Enter, so the message
+ * sits in its input box (409, `unsent: true`). Sending it again would paste a second copy; the
+ * composer offers the Enter key instead.
+ */
+export function unsentInBox(g: Gate): boolean {
+  return !g.ok && (g as { unsent?: unknown }).unsent === true;
+}

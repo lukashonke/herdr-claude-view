@@ -296,6 +296,31 @@ describe("DemoConnection", () => {
     expect(getSession("t7").blocks.at(-1)).toMatchObject({ kind: "user", text: "", images: 2, attachments: ids });
   });
 
+  it("leaves every second picture send in the input box, and Enter sends it", async () => {
+    demo.start();
+    demo.watch("t7");
+    await vi.advanceTimersByTimeAsync(600);
+    const up = (n: number) => demo.attach("t7", { uri: `file:///demo/${n}.png`, type: "image/png", bytes: 10 });
+    const ups = [up(1), up(2)];
+    await vi.advanceTimersByTimeAsync(1300);
+    const ids = (await Promise.all(ups)).map((x) => (x.ok ? x.picture.id : ""));
+    const first = demo.send("t7", "one", { attachments: [ids[0]!] });
+    await vi.advanceTimersByTimeAsync(5);
+    expect((await first).ok).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+
+    const second = demo.send("t7", "two", { attachments: [ids[1]!] });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await second).toMatchObject({ ok: false, unsent: true });
+    expect(getSession("t7").meta?.input).toMatchObject({ ok: false, draft: "[Image #1] two" });
+    const before = getSession("t7").blocks.length;
+
+    const enter = demo.keys("t7", ["enter"]);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await enter).toEqual({ ok: true });
+    expect(getSession("t7").blocks.slice(before)[0]).toMatchObject({ kind: "user", text: "two", attachments: [ids[1]] });
+  });
+
   it("ends an upload with a reason when the connection stops under it", async () => {
     demo.start();
     await vi.advanceTimersByTimeAsync(400);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Gate } from "@/client/protocol";
-import { deliver, gateDraft, quoteDraft, sendStep } from "./draft";
+import { deliver, gateDraft, quoteDraft, sendStep, unsentInBox } from "./draft";
 
 describe("sendStep", () => {
   it("sends plainly when the input box is empty", () => {
@@ -70,5 +70,14 @@ describe("gateDraft / quoteDraft", () => {
   it("flattens whitespace and cuts long text", () => {
     expect(quoteDraft("a\n\n  b")).toBe("a b");
     expect(quoteDraft("x".repeat(200), 10)).toBe(`${"x".repeat(9)}…`);
+  });
+});
+
+describe("unsentInBox", () => {
+  it("is only the bridge's unsent answer", () => {
+    expect(unsentInBox({ ok: false, reason: "in the box", unsent: true } as Gate)).toBe(true);
+    expect(unsentInBox({ ok: false, reason: "Claude is asking for permission" })).toBe(false);
+    expect(unsentInBox({ ok: false, reason: "typed text", draft: "half a sentence" })).toBe(false);
+    expect(unsentInBox({ ok: true, working: false })).toBe(false);
   });
 });

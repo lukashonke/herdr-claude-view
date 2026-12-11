@@ -5,7 +5,7 @@
 import { RequestError, type AttachResult, type Connection, type ConnectionSink, type PictureFile, type PictureSource } from "../connection";
 import type { ActionResult, AgentState, AgentSummary, Gate, KeyName, Op, OpsPage, Screen, SessionMeta, Sidebar } from "../protocol";
 import { TurnBuilder, type Turn } from "./build";
-import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON, type DemoDraft } from "./chatDemo";
+import { CHAT_DRAFTS, CHAT_PAGE_TURNS, CHAT_PROMPTS, chatDemoAgents, chatDemoSessions, DRAFT_REASON, type DemoDraft, UNSENT_REASON } from "./chatDemo";
 import { crowdAgents, DEMO_MACHINE, DEMO_PROMPTS, demoAgents, demoScreen, demoSessions, demoSidebar } from "./data";
 import { ledgerTurn } from "./liveLedger";
 import { DEMO_MAX_BYTES } from "./pictures";
@@ -58,6 +58,7 @@ export class DemoConnection implements Connection {
   /** Pictures attached in this run: id -> the file on the phone. */
   private readonly attached = new Map<string, string>();
   private uploads = 0;
+  private pictureSends = 0;
   /** Files whose first upload was made to fail, so the failed state can be seen. */
   private readonly failedOnce = new Set<string>();
   /** Terminals started from the phone (newTerminal). */
@@ -219,8 +220,23 @@ export class DemoConnection implements Connection {
     if (!gate.ok) return gate;
     // As on the bridge: a send replaces a suggestion, and is appended to typed text.
     this.drafts.delete(terminal);
+    const body = opts?.overDraft && draft && !draft.suggestion ? draft.text + text : text;
+    // Every second picture send loses its Enter, as Claude Code can while it shrinks a big
+    // picture: the message waits in the input box, and Enter (keys) sends it.
+    if (attachments.length && ++this.pictureSends % 2 === 0) {
+      const tokens = attachments.map((_, i) => `[Image #${i + 1}]`).join(" ");
+      this.drafts.set(terminal, { text: `${tokens} ${body}`.trim(), suggestion: false, unsent: { text: body, attachments } });
+      if (this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
+      return { ok: false, reason: UNSENT_REASON, unsent: true } as Gate;
+    }
+    this.deliverTurn(terminal, body, text, attachments);
+    return { ok: true, working: gate.working };
+  }
+
+  /** The user turn and the demo's reply. `text`: what the reply quotes. */
+  private deliverTurn(terminal: string, body: string, text: string, attachments: string[]) {
     const t = new TurnBuilder(Date.now());
-    t.user(opts?.overDraft && draft && !draft.suggestion ? draft.text + text : text, undefined, { attachments });
+    t.user(body, undefined, { attachments });
     this.append(terminal, t.ops, true);
     const looked = attachments.length === 1 ? "look at the picture and " : attachments.length ? `look at the ${attachments.length} pictures and ` : "";
     this.setState(terminal, "working", { msg: "Thinking" });
@@ -230,7 +246,6 @@ export class DemoConnection implements Connection {
       this.append(terminal, new TurnBuilder(Date.now()).text(`This is the demo, so nothing ran. On a real machine Claude would now ${looked}work on it${ask}`).notice("Worked for 3s", "duration").ops);
       this.setState(terminal, "done", { msg: null, unread: true, preview: "This is the demo, so nothing ran." });
     });
-    return { ok: true, working: gate.working };
   }
 
   async attach(terminal: string, file: PictureFile, onProgress?: (fraction: number) => void): Promise<AttachResult> {
@@ -331,6 +346,12 @@ export class DemoConnection implements Connection {
     await this.delay();
     // Esc twice clears Claude's input box.
     if (keys.join(",") === "esc,esc" && this.clearTyped(terminal) && this.watched.has(terminal)) this.sink.meta(terminal, this.meta(terminal));
+    // Enter submits a picture message left in the box.
+    const unsent = this.drafts.get(terminal)?.unsent;
+    if (keys.join(",") === "enter" && unsent) {
+      this.drafts.delete(terminal);
+      this.deliverTurn(terminal, unsent.text, unsent.text, unsent.attachments);
+    }
     return { ok: true };
   }
 

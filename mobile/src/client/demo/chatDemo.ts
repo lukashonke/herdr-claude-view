@@ -19,6 +19,8 @@ export const CHAT_PAGE_TURNS: Readonly<Record<string, number>> = { t22: 20 };
 export interface DemoDraft {
   text: string;
   suggestion: boolean;
+  /** A picture message pasted but not submitted (the bridge's lost Enter): Enter sends it. */
+  unsent?: { text: string; attachments: string[] };
 }
 
 /** Terminals whose gate starts closed by text in Claude's input box (t21: the interrupted
@@ -29,6 +31,8 @@ export const CHAT_DRAFTS: Readonly<Record<string, DemoDraft>> = {
 };
 
 export const DRAFT_REASON = "There's text in Claude's input box in the terminal (a draft, or Claude's grey suggestion)";
+/** The bridge's answer when a picture message was pasted but Claude Code lost the Enter. */
+export const UNSENT_REASON = "The message is in Claude's input box in the terminal but wasn't sent; press Enter to send it";
 
 export function chatDemoAgents(now: number): AgentSummary[] {
   const base = { program: "claude-code", chat: true, kind: null, msg: null, parent: null, unread: false, pinned: false } as const;

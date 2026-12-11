@@ -21,6 +21,7 @@ import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
 import { pickFromPhotos, preparePicture, takePhoto } from "@/lib/pictureIo";
 import { useConnection } from "@/state/connect";
+import { useFeature } from "@/state/hooks";
 import { getSession } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
@@ -32,7 +33,8 @@ import { attachmentIds, hasMessage, MAX_PICTURES, pictureHold, roomFor } from ".
 import { attachPictures, retryPicture } from "./uploads";
 import { useChatKey } from "./useChatKey";
 import { countUserText } from "./feed";
-import { deliver, gateDraft, quoteDraft, sendStep } from "./draft";
+import { deliver, gateDraft, quoteDraft, sendStep, unsentInBox } from "./draft";
+import { ChatIcons } from "./chatIcons";
 
 const MAX_LINES = 6;
 
@@ -53,6 +55,12 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   // notice shows it at once. Cleared by the next gate.
   const [refusedOver, setRefusedOver] = useState<string | null>(null);
   useEffect(() => setRefusedOver(null), [gate]);
+  // A picture send that sits unsent in Claude's input box (the bridge couldn't submit it): the
+  // notice offers Enter, never a second send. Gone once Claude takes a message again.
+  const [unsent, setUnsent] = useState<{ reason: string; text: string } | null>(null);
+  useEffect(() => {
+    if (gate?.ok) setUnsent(null);
+  }, [gate]);
   // A tap must not start a second send before React re-renders with `sending`.
   const inflight = useRef(false);
 
@@ -63,7 +71,9 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   const offline = !connection || !gate;
   const hold = pictureHold(pictures);
   const canSend = hasMessage(text, pictures) && !closed && !offline && !sending;
-  const canAttach = !closed && !offline && roomFor(pictures) > 0;
+  // A bridge from before 0.4.0 can't take pictures: no button at all, not a disabled one.
+  const picturesOn = useFeature("pictures");
+  const canAttach = picturesOn && !closed && !offline && roomFor(pictures) > 0;
   // The text the notice shows, as of the last commit (what the person can have seen).
   const shown = useRef<string | null>(null);
   useEffect(() => {
@@ -98,6 +108,11 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
       if (g.ok) {
         updatePending(key, id, { state: g.working ? "queued" : "sent" });
         haptic("success");
+      } else if (unsentInBox(g)) {
+        // The message and its pictures are in the box: not back into the draft.
+        updatePending(key, id, null);
+        setUnsent({ reason: g.reason, text: body });
+        haptic("warning");
       } else {
         putBack();
         // Text appeared in the box after the tap: show it, don't report it as an error.
@@ -164,7 +179,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
   return (
     <View className="border-t border-border bg-screen px-3 pb-2 pt-2">
       <View className="w-full gap-2 self-center" style={{ maxWidth: BOTTOM_WIDTH }}>
-        {!!draft && !closed && <DraftNotice terminal={terminal} draft={draft} />}
+        {(!!draft || !!unsent) && !closed && <DraftNotice terminal={terminal} draft={draft ?? unsent?.text ?? ""} unsent={unsent?.reason} onSettled={() => setUnsent(null)} />}
         {!!note && (
           <View className="min-h-8 flex-row items-center gap-2 px-1">
             {note === hold && !picturesFailed ? (
@@ -192,7 +207,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
               />
             )}
             <View className="min-h-11 flex-row items-end pl-1 pr-1">
-              <AttachButton disabled={!canAttach} full={roomFor(pictures) === 0} onPress={() => setSheet(true)} />
+              {picturesOn && <AttachButton disabled={!canAttach} full={roomFor(pictures) === 0} onPress={() => setSheet(true)} />}
               <TextInput
                 value={text}
                 onChangeText={(t) => {
@@ -216,7 +231,7 @@ export function Composer({ terminal, gate }: { terminal: string; gate: Gate | nu
                   lineHeight,
                   paddingTop: 10,
                   paddingBottom: 10,
-                  paddingLeft: 4,
+                  paddingLeft: picturesOn ? 4 : 12,
                   maxHeight: lineHeight * MAX_LINES + 20,
                 }}
               />
@@ -275,9 +290,12 @@ function SendButton({ working, sending, enabled, onPress }: { working: boolean; 
 const SUGGESTION_MS = 3500;
 
 /** Quotes the text in Claude's input box, says a send clears it first, and offers to clear it now. */
-function DraftNotice({ terminal, draft }: { terminal: string; draft: string }) {
+/** `unsent`: the bridge's reason when the box holds a picture message it couldn't submit; the
+ *  notice then offers Enter as well. `onSettled`: Enter or Clear worked. */
+function DraftNotice({ terminal, draft, unsent, onSettled }: { terminal: string; draft: string; unsent?: string; onSettled?: () => void }) {
   const connection = useConnection();
   const [clearing, setClearing] = useState(false);
+  const [entering, setEntering] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   // A clear that succeeded but left the text: it is Claude's grey suggestion, which an empty box
   // shows. The bridge reports a changed box within a meta tick (2 s) or so; text still there
@@ -303,6 +321,7 @@ function DraftNotice({ terminal, draft }: { terminal: string; draft: string }) {
         haptic("success");
         setStayed(null);
         setCleared(draft);
+        onSettled?.();
       } else {
         setFailed(r.reason);
         haptic("warning");
@@ -316,6 +335,29 @@ function DraftNotice({ terminal, draft }: { terminal: string; draft: string }) {
     }
   };
 
+  const enter = async () => {
+    if (!connection || inflight.current) return;
+    inflight.current = true;
+    setEntering(true);
+    setFailed(null);
+    try {
+      const r = await connection.keys(terminal, ["enter"]);
+      if (r.ok) {
+        haptic("success");
+        onSettled?.();
+      } else {
+        setFailed(r.reason);
+        haptic("warning");
+      }
+    } catch (e) {
+      setFailed(e instanceof Error ? e.message : String(e));
+      haptic("error");
+    } finally {
+      inflight.current = false;
+      setEntering(false);
+    }
+  };
+
   return (
     <View className="gap-2 rounded-lg border border-border bg-surface px-3 py-2.5" accessibilityLiveRegion="polite">
       <View className="flex-row items-start gap-2">
@@ -323,7 +365,7 @@ function DraftNotice({ terminal, draft }: { terminal: string; draft: string }) {
           <Icon icon={Icons.Info} size={14} tone="fg-muted" />
         </View>
         <Text variant="label" tone="muted" className="flex-1">
-          {suggestion ? "That's Claude's grey suggestion: it stays in the box, and sending replaces it." : "Claude's input box has this text. Sending clears it first."}
+          {unsent ?? (suggestion ? "That's Claude's grey suggestion: it stays in the box, and sending replaces it." : "Claude's input box has this text. Sending clears it first.")}
         </Text>
       </View>
       <View className="rounded-sm bg-surface-2 px-2.5 py-1.5">
@@ -341,7 +383,14 @@ function DraftNotice({ terminal, draft }: { terminal: string; draft: string }) {
           </Text>
         </View>
       )}
-      {!suggestion && <Button label="Clear it" size="sm" variant="secondary" icon={Icons.X} loading={clearing} disabled={!connection} onPress={clear} />}
+      {unsent ? (
+        <View className="flex-row flex-wrap gap-2">
+          <Button label="Press Enter" size="sm" variant="primary" icon={ChatIcons.CornerDownLeft} loading={entering} disabled={!connection || clearing} onPress={enter} />
+          <Button label="Clear it" size="sm" variant="secondary" icon={Icons.X} loading={clearing} disabled={!connection || entering} onPress={clear} />
+        </View>
+      ) : (
+        !suggestion && <Button label="Clear it" size="sm" variant="secondary" icon={Icons.X} loading={clearing} disabled={!connection} onPress={clear} />
+      )}
     </View>
   );
 }
