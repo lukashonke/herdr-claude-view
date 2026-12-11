@@ -317,14 +317,20 @@ upload) in `src/lib/pictureIo.ts`:
 - **Draft**: the pictures belong to the chat's draft and survive switching tabs, folding and a
   failed send. If the bridge no longer has a picture (404 on send), the picture turns failed and
   a tap uploads it again; a 404 for a terminal that ended says so instead.
-- **Not sent, or not confirmed** (`sendOutcome` in `draft.ts`): a send the bridge answers with
-  `unsent` (pasted, but Claude Code lost the Enter) leaves the field empty and turns the
-  input-box notice into the bridge's reason with *Press Enter* and *Clear it*. One answered with
-  `unconfirmed` (the box changed at the desktop, or typing timed out) also leaves the field empty
-  and says the reason quietly above it, with no Enter. Only other refusals put the message back:
-  anything else would paste a second copy.
+- **Not sent, or not confirmed** (`unfinishedAfter` in `draft.ts`, kept per chat in
+  `chatStore.ts` as an `UnfinishedSend`, so tab switches, pane swaps and leaving the chat keep
+  it): a send the bridge answers with `unsent` (pasted, but Claude Code lost the Enter) turns the
+  input-box notice into the bridge's reason with *Press Enter* and *Clear it*, and Send stays off
+  until one of them works: a new send would paste over the waiting message. It ends on its own
+  once a fresh meta shows the box empty or holding other text (`unsentSettled`). A send answered
+  with `unconfirmed` (the box changed at the desktop, or typing timed out, also for text only),
+  and an unsent one cleared with *Clear it*, are kept in a notice with the message (text and the
+  pictures by their bridge ids) and *Put back*, which returns it to the field after the owner has
+  checked the terminal; its X forgets it, a later send replaces it. Nothing is put back or sent
+  again without a tap. Every other refusal puts the message back at once: nothing was typed.
 - **Files**: the picker's and the scaled copies live in the app's cache and are deleted once no
-  draft or pending bubble needs them (`pictureFiles.ts`); at start the two cache folders are
+  draft, pending bubble or kept message needs them (`pictureFiles.ts`), and a copy prepared for a
+  picture removed meanwhile as soon as its preparation ends. At start the two cache folders are
   emptied, because drafts live in memory only.
 - **Feed**: a user message shows its pictures above the bubble, 168 dp for one and 104 dp tiles
   for more (`MessagePictures.tsx`). Pictures pasted at the desktop show a quiet placeholder, as
@@ -332,8 +338,8 @@ upload) in `src/lib/pictureIo.ts`:
 - **Viewer** (`PictureViewer.tsx`, the `/picture` route): black, light status bar, pinch and
   double tap to zoom, drag to pan when zoomed, swipe sideways for the next picture and down to
   close. A tap hides the controls. It is a route, not a `Modal`, because Android gives a modal
-  its own window whose status bar icons can't be made light. The chat under it keeps following
-  its agent (`useViewerOpen`): a look at a picture never makes the chat catch up on return.
+  its own window whose status bar icons can't be made light. The chat it was opened from keeps
+  following its agent (`useViewerOpen`): a look at a picture never makes the chat catch up on return.
 - **Demo**: the demo has three invented pictures (`assets/demo/pictures/`), refuses
   non-chat terminals like the bridge, and fails every third new upload once, so the retry path
   can be seen. Every second picture send stays in the input box (Enter sends it) and every fourth
