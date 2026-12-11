@@ -147,7 +147,18 @@ export interface Sidebar {
  */
 export type Gate = { ok: true; working: boolean } | { ok: false; reason: string; draft?: string; unsent?: true; unconfirmed?: true };
 
-/** A blocked agent's dialog, read off the terminal screen, as buttons. */
+/**
+ * A blocked agent's dialog, read off the terminal screen, as buttons.
+ *
+ * From 0.5.0 also (the fields below marked so; an older bridge never sends them):
+ * - a dialog with several questions, one step at a time: `steps` names them all, the dialog shown
+ *   is the step on screen (which one, the screen doesn't say), an answer brings the next `meta`
+ *   with the next step, and the last step (title "Review your answers", the answers in `detail`)
+ *   sends or cancels them. `POST …/answer { move }` goes a step back or on.
+ * - multiple choice: options carry `checked`, an answer toggles one, and `confirm` names the row
+ *   that goes on (`{ move: "next" }` presses it).
+ * - free text: an `input` option takes `{ option, text }` instead of a press.
+ */
 export interface Prompt {
   kind: BlockKind;
   /** The question or the permission request, plain text. */
@@ -155,17 +166,40 @@ export interface Prompt {
   /** What it is about (the command, the file, the plan), plain text, may be long. "" when none. */
   detail: string;
   options: PromptOption[];
+  /** 0.5.0. The steps of a dialog with several questions, in order, the review last. */
+  steps?: PromptStep[];
+  /** 0.5.0. Multiple choice: the label of the row that ends this list. */
+  confirm?: "Next" | "Submit";
+}
+
+export interface PromptStep {
+  label: string;
+  /** Answered already. */
+  done: boolean;
 }
 
 export interface PromptOption {
-  /** Opaque; send it back in `POST /m/t/:id/answer`. */
+  /** Opaque; send it back in `POST /m/t/:id/answer`. It names this exact dialog: after any
+   *  answer, toggle or step the next `meta` carries new ids. */
   id: string;
   label: string;
   /** The explanation under the label in a question menu, plain text. Absent when there is none. */
   description?: string;
   /** The option the cursor is on. */
   selected: boolean;
+  /** 0.5.0. Multiple choice: whether it is ticked. Absent in a single-choice list. */
+  checked?: boolean;
+  /** 0.5.0. Takes typed text: answer with `{ option, text }`. `label` is its placeholder
+   *  ("Type something else"). */
+  input?: true;
+  /** 0.5.0. The text typed into an `input` option so far (multiple choice keeps it on screen).
+   *  A new text replaces it; an empty one takes it back. */
+  value?: string;
 }
+
+/** `POST /m/t/:id/answer`. `option`: a PromptOption.id from the latest `meta`. 0.5.0: `text` and
+ *  `move`; before, only `option`. */
+export type AnswerBody = { option: string; text?: string } | { move: "back" | "next" };
 
 export interface SessionMeta {
   title: string;
@@ -396,10 +430,7 @@ export interface AppBuild {
   md5: string;
 }
 
-export interface AnswerBody {
-  /** A PromptOption.id from the latest `meta`. */
-  option: string;
-}
+
 
 /** Named keys herdr-core understands. The bridge accepts only this list. */
 export type KeyName = "enter" | "esc" | "tab" | "shift+tab" | "up" | "down" | "left" | "right" | "space" | "backspace" | "ctrl+c" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "y" | "n";

@@ -10,9 +10,9 @@ import { Attachments, MAX_ATTACHMENT, MAX_ATTACHMENTS_PER_SEND } from "./attachm
 import { readCapped, readJson } from "./body.ts";
 import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./auth.ts";
 import { Inbox, type HerdrTerminal } from "./agents.ts";
-import { hcError, hcOn, isLocal, json } from "./hc.ts";
+import { hc, hcError, hcOn, isLocal, json, type HcResult } from "./hc.ts";
 import { clearDraft, MAX_MESSAGE, sendMessage, sendPictures, sendPlain } from "./input.ts";
-import { optionKey, parsePrompt } from "./prompt.ts";
+import { answerPlan, checkAnswer, readDialog, type Answer } from "./prompt.ts";
 import type { ActionResult, Attachment, ClientFrame, Feature, Health, KeyName, NewSpace, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
 import { safely } from "./safe.ts";
@@ -27,6 +27,7 @@ export const MACHINE = hostname().replace(/\.local$/, "");
 export const FEATURES: Feature[] = ["pictures", "terminals", "app", "spaces"];
 const AUTH_WAIT = 5000;
 const MAX_WATCHES = 8;
+const ANSWER_AGAIN_MS = 8000; // a step of a dialog that didn't change after an answer: answerable again after this
 /** The largest frame a client may send: Bun closes a socket that sends more, before buffering it all.
  *  Use it as the server's websocket maxPayloadLength (it applies to received frames only). */
 export const MAX_FRAME = 64 * 1024;
@@ -91,8 +92,10 @@ export class Mobile {
   private rotationCheck: number;
   private hosts: Set<string>;
   private rotationTimer: ReturnType<typeof setInterval> | null = null;
-  /** Per terminal: the blocked state last answered in, and the option ids pressed in it. */
-  private answered = new Map<string, { state: string; ids: Set<string> }>();
+  /** Per terminal: the dialog screen (its fingerprint) the last answer was pressed on. */
+  private answered = new Map<string, { screen: string; at: number }>();
+  /** Terminals an answer is being pressed in right now. */
+  private answering = new Set<string>();
 
   constructor(o: MobileOptions = {}) {
     this.stateDir = o.stateDir ?? STATE_DIR;
@@ -328,9 +331,16 @@ export class Mobile {
         POST: write("answer", async (t, req) => {
           const raw = await readJson(req);
           if (!raw) return action(413, "request too big");
-          const option = (raw.value as { option?: unknown } | null)?.option;
-          if (typeof option !== "string") return action(400, "no option");
-          return this.answer(t.address, option);
+          const answer = checkAnswer(raw.value);
+          if (typeof answer === "string") return action(400, answer);
+          // One at a time per terminal: the keys of two answers must not mix.
+          if (this.answering.has(t.address)) return action(409, "Still sending the last answer");
+          this.answering.add(t.address);
+          try {
+            return await this.answer(t.address, answer);
+          } finally {
+            this.answering.delete(t.address);
+          }
         }),
       },
       "/m/t/:id/seen": {
@@ -348,14 +358,13 @@ export class Mobile {
   }
 
   /**
-   * Re-reads the screen and presses the option's key only if the same dialog is still there, in the
-   * same blocked state (the id is salted with it), and nothing was answered in that state yet: a
-   * double tap or a retry can't fall through to the next dialog. One race remains: the person can
-   * answer on the desktop between this read and herdr pressing the key (hc waits ~3 s of quiet).
+   * Re-reads the screen and presses the answer's keys only if the same dialog is still there, in
+   * the same blocked state (an option's id is salted with it), and that screen wasn't answered
+   * yet: a double tap or a retry can't fall through to the next dialog. One race
+   * remains: the person can answer on the desktop between this read and herdr pressing the keys
+   * (hc waits ~3 s of quiet).
    */
-  private async answer(terminal: string, option: string): Promise<Response> {
-    const key = optionKey(option);
-    if (!key) return action(400, "bad option id");
+  private async answer(terminal: string, answer: Answer): Promise<Response> {
     const [t, screen] = await Promise.all([
       hcOn("get", terminal).then((r) => json(r.out)),
       hcOn("read", terminal).then((r) => json(r.out)?.text),
@@ -364,16 +373,33 @@ export class Mobile {
       this.answered.delete(terminal);
       return action(409, "Claude isn't waiting for an answer any more");
     }
-    const state = blockedState(t);
-    const done = this.answered.get(terminal);
-    if (done?.state === state && done.ids.size) return action(409, "This dialog was already answered; wait for the next one");
-    const prompt = typeof screen === "string" ? parsePrompt(screen, t.status, state) : null;
-    if (!prompt) return action(409, "The dialog on the screen can't be read; answer it from the screen");
-    if (!prompt.options.some((o) => o.id === option)) return action(409, "The dialog changed; look at it again");
-    this.answered.set(terminal, { state, ids: new Set([option]) }); // before the press: a parallel request sees it
-    const r = await hcOn("keys", terminal, [key], 15_000);
-    if (r.code !== 0) this.answered.delete(terminal);
-    return r.code === 0 ? action(200) : action(502, hcError(r, "Couldn't press the key"));
+    const dialog = typeof screen === "string" ? readDialog(screen, t.status, blockedState(t)) : null;
+    if (!dialog) return action(409, "The dialog on the screen can't be read; answer it from the screen");
+    const plan = answerPlan(dialog, answer);
+    if ("refuse" in plan) return action(409, plan.refuse);
+    // Every answer changes the screen (a new step, a tick, the dialog gone), so a second answer to
+    // the same screen is a double tap or a retry. A dialog of one step is never answered twice; in
+    // one of several steps the screen is given a few seconds to change, then it may be tried again.
+    const stepwise = !!dialog.prompt.steps || !!dialog.prompt.confirm;
+    const last = this.answered.get(terminal);
+    if (last?.screen === dialog.fingerprint && (!stepwise || Date.now() - last.at < ANSWER_AGAIN_MS))
+      return action(409, "This dialog was already answered; wait for the next one");
+    this.answered.set(terminal, { screen: dialog.fingerprint, at: Date.now() });
+    const failed = (r: HcResult, what: string) => {
+      this.answered.delete(terminal);
+      return action(502, hcError(r, what));
+    };
+    if (plan.keys.length) {
+      const r = await hcOn("keys", terminal, plan.keys, 15_000);
+      if (r.code !== 0) return failed(r, "Couldn't press the keys");
+    }
+    if (plan.text !== undefined) {
+      // Pasted into the option's text field, then Enter. --force: the program is blocked, and
+      // the text is the answer to its dialog.
+      const r = await hc(["send", "--force", "--json", "--", terminal, plan.text], 20_000);
+      if (r.code !== 0) return failed(r, "Couldn't type the text");
+    }
+    return action(200);
   }
 
   /** The terminal if it is live and runs a coding agent. */

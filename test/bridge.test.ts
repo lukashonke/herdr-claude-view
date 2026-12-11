@@ -1,3 +1,4 @@
+import { readFileSync } from "fs";
 // The phone API's guards, end to end over HTTP and WebSocket, with a fake `hc` (test/helpers.ts):
 // nothing here can reach a real herdr terminal.
 
@@ -80,6 +81,38 @@ describe("answer", () => {
       ["keys", "--json", "--", T, "2"],
       ["keys", "--json", "--", T, "1"],
     ]);
+  });
+
+  test("a dialog of several steps takes an answer per step, free text is typed, steps move", async () => {
+    const shot = (name: string) => readFileSync(new URL(`./fixtures/dialogs/${name}.txt`, import.meta.url), "utf8");
+    const t = { address: T, state: "live", turn: 7, status_ms: 1_700_000_200_000, status: { app: "claude-code", state: "blocked", kind: "question" } };
+    const on = (name: string) => {
+      hcFake.set(`get.${T}`, t);
+      hcFake.set(`read.${T}`, { text: shot(name) });
+      return parsePrompt(shot(name), t.status, blockedState(t))!;
+    };
+    hcFake.clear();
+    const one = on("questions-step1");
+    expect(await m.post(`/m/t/${T}/answer`, { option: one.options[1]!.id })).toEqual([200, { ok: true }]);
+    // The same blocked state, the next step: answered too.
+    const two = on("questions-step2-multi");
+    expect(await m.post(`/m/t/${T}/answer`, { option: two.options[0]!.id })).toEqual([200, { ok: true }]);
+    // The screen didn't change yet: a second tap is refused.
+    expect((await m.post(`/m/t/${T}/answer`, { option: two.options[2]!.id }))[0]).toBe(409);
+    const typed = on("questions-step2-on-text");
+    expect(await m.post(`/m/t/${T}/answer`, { option: typed.options[3]!.id, text: "XL" })).toEqual([200, { ok: true }]);
+    on("questions-step2-typed");
+    expect(await m.post(`/m/t/${T}/answer`, { move: "next" })).toEqual([200, { ok: true }]);
+    on("questions-review");
+    expect(await m.post(`/m/t/${T}/answer`, { move: "back" })).toEqual([200, { ok: true }]);
+    expect(hcFake.calls().filter((c) => c[0] === "keys" || c[0] === "send")).toEqual([
+      ["keys", "--json", "--", T, "2"],
+      ["keys", "--json", "--", T, "1"],
+      ["send", "--force", "--json", "--", T, "XL"],
+      ["keys", "--json", "--", T, "enter"],
+      ["keys", "--json", "--", T, "left"],
+    ]);
+    expect((await m.post(`/m/t/${T}/answer`, { option: typed.options[3]!.id, text: "two\nlines" }))[0]).toBe(400);
   });
 
   test("nothing is pressed when Claude isn't blocked, the dialog is cut off, or the id is bad", async () => {

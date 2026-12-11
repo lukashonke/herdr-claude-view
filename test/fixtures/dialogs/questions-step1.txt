@@ -1,0 +1,16 @@
+⏺ Looking into it.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Fruit   Sizes   Submit
+
+  Which fruit do you want?
+  ❯ 1. Apple
+       Crisp and slightly tart
+    2. Banana
+       Soft and sweet
+    3. Cherry
+       Small, juicy and tangy
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── add-readme-test-dialogs ─

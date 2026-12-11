@@ -1,0 +1,17 @@
+⏺ Looking into it.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Fruit ✔   Sizes   Submit
+
+  Which sizes should I make?
+  ❯ 1. [ ] Small
+           The smallest size
+    2. [ ] Medium
+           The middle size
+    3. [ ] Large
+           The biggest size
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── add-readme-test-dialogs ─
