@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AgentDot } from "@/features/inbox/AgentDot";
 import { isShell, priorityLook } from "@/features/inbox/model";
 import { useListOptions } from "@/features/inbox/prefs";
-import { besideCandidate, sameEdges, spaceTabs, stripEdges, tabScroll, type SpaceTab, type SpaceTabs, type StripEdges } from "@/features/inbox/spaceTabs";
+import { besideCandidate, sameEdges, spaceTabs, stripEdges, stripStep, type SpaceTab, type SpaceTabs, type StripEdges } from "@/features/inbox/spaceTabs";
 import { SpaceAvatar, spaceLabel, SpaceTitle } from "@/features/inbox/SpaceRows";
 import { withAlpha } from "@/lib/color";
 import { haptic } from "@/lib/haptics";
@@ -43,6 +43,9 @@ function useSplitTarget(terminal: string) {
 const STRIP_PAD = 8;
 /** How far in from a cut edge of the tab strip the tabs fade out. */
 const FADE = 48;
+
+/** Most room changes in a row before the strip stops checking until something else changes. */
+const MAX_ROOM_CHANGES = 3;
 
 /** How wide the soft edge is that shows the strip is scrolled past its first tab. */
 const EDGE_HINT = 10;
@@ -103,6 +106,8 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   const [room, setRoom] = useState(0);
   // Set while the strip grows its room: whether the scroll that waits for it animates.
   const pending = useRef<boolean | null>(null);
+  // Room changes in a row without the strip coming to rest (MAX_ROOM_CHANGES).
+  const roomChanges = useRef(0);
 
   // Keep the open tab in view: on opening, on switching, and when tabs come and go around it. The
   // strip stops where a tab starts, so its left edge never shows half a tab (next to another
@@ -110,18 +115,22 @@ function TabStrip({ terminal, space, tabs }: { terminal: string; space: SpaceInf
   const bringIntoView = (animated: boolean, resync = false) => {
     const spot = spots.current.get(terminal);
     if (!spot || width === 0) return;
-    const to = tabScroll(spot, [...spots.current.values()], { x: x.current, width }, STRIP_PAD);
-    if (to === null) {
-      // A new width can move the strip without a scroll event (a density change keeps the offset
-      // in pixels, so it changes in dp): scrolling to the offset we know puts both back in step.
-      if (resync) scroll.current?.scrollTo({ x: x.current, animated: false });
+    const step = stripStep(spot, [...spots.current.values()], { x: x.current, width }, room, STRIP_PAD);
+    if (step.kind === "room") {
+      // The strip grows first when it needs room after the last tab; it scrolls once it has grown
+      // (the content-size change checks again). The rule settles after one room change
+      // (spaceTabs tests); the cap is the hard stop should a native layout ever disagree.
+      if (roomChanges.current >= MAX_ROOM_CHANGES) return;
+      roomChanges.current += 1;
+      pending.current = animated;
+      setRoom(step.room);
       return;
     }
-    // The strip grows first when it needs room after the last tab; it scrolls once it has grown.
-    if (to.room !== room) {
-      pending.current = animated;
-      setRoom(to.room);
-    } else scroll.current?.scrollTo({ x: to.x, animated });
+    roomChanges.current = 0;
+    if (step.kind === "scroll") scroll.current?.scrollTo({ x: step.x, animated });
+    // A new width can move the strip without a scroll event (a density change keeps the offset
+    // in pixels, so it changes in dp): scrolling to the offset we know puts both back in step.
+    else if (resync) scroll.current?.scrollTo({ x: x.current, animated: false });
   };
   const bringLatest = useRef(bringIntoView);
   bringLatest.current = bringIntoView;

@@ -106,6 +106,18 @@ export function tabScroll(open: Spot, tabs: readonly Spot[], view: Spot, pad: nu
   return { x, room };
 }
 
+/** One check of the tab strip, from what it shows now: stay, grow or shrink the room after the
+ *  last tab (the strip scrolls once the content has that size), or scroll. A check that would ask
+ *  for what the strip has already stays, so the checks that follow each change come to rest. */
+export type StripStep = { kind: "stay" } | { kind: "room"; room: number } | { kind: "scroll"; x: number };
+
+export function stripStep(open: Spot, tabs: readonly Spot[], view: Spot, room: number, pad: number): StripStep {
+  const to = tabScroll(open, tabs, view, pad);
+  if (to === null) return { kind: "stay" };
+  if (Math.abs(to.room - room) >= 0.5) return { kind: "room", room: to.room };
+  return Math.abs(to.x - view.x) < 0.5 ? { kind: "stay" } : { kind: "scroll", x: to.x };
+}
+
 /** What the tab strip's edges show: whether each cuts a tab, and whether the strip is scrolled
  *  past its first tab with its left edge on a tab start (more tabs that way, none cut). */
 export type StripEdges = { cutStart: boolean; moreStart: boolean; cutEnd: boolean };
