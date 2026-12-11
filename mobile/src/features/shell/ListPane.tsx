@@ -5,10 +5,10 @@
 // prefs, pane store). The list is only hidden while an agent is open: the empty pane has nothing
 // to show without it. Two panes and the list share the window by the rules in panes.ts.
 import { usePathname } from "expo-router";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BackHandler, View, type AccessibilityActionEvent } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture, useTapGesture } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaFrame } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 
@@ -27,7 +27,7 @@ import { NewTerminalSheet } from "./NewTerminalSheet";
 import { SecondPaneProvider, useFirstTerminal } from "./pane";
 import { useListHidden, useSecondShown } from "./paneLead";
 import { usePanes } from "./paneStore";
-import { afterFirstOpens, backStep, dragSecondWidth, listRoom, onPanes, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
+import { afterFirstOpens, backStep, dragSecondWidth, listRoom, onPanes, PANE_MIN, paneLayout, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
 
 /**
  * The main layout's frame. Narrow: just `children` (the stack). Wide: the list, the stack beside
@@ -40,24 +40,31 @@ export function ListPaneFrame({ children }: { children: ReactNode }) {
   const saved = useInboxPrefs((s) => s.listWidth);
   const listHidden = useInboxPrefs((s) => s.listHidden);
   const setListHidden = useInboxPrefs((s) => s.setListHidden);
+  const split = usePanes((s) => s.split);
   const first = useFirstTerminal();
   const agentOpen = first !== null;
   const second = usePanes((s) => s.second);
   const two = useSecondShown();
   const hidden = useListHidden() !== null;
-  const room = listRoom(window, two);
-  const width = useSharedValue(clampListWidth(saved, room));
-  const shown = useSharedValue(wide && !hidden ? 1 : 0);
+  // Every width of the frame from this render: opening or closing the second pane, folding or
+  // hiding the list never draws a frame where one part has moved and another hasn't.
+  const layout = paneLayout({ window, listHidden: hidden, two, listWidth: saved, split });
+  // The widths a held line sets (also while one settles after a double tap); -1: the layout's.
+  const listDrag = useSharedValue(-1);
+  const secondDrag = useSharedValue(-1);
   const progress = useSharedValue(0);
+  // Here, not in the line: a drag that hides the list takes its line away before it settles.
+  const settleList = useSettle(listDrag);
   usePaneRules(first, two);
 
-  // A saved width, a fold, unfold, rotation or the second pane: settle within what is left.
+  // A pane put away while its line was held (or gliding) comes back at the layout's width.
+  const secondOpen = layout.second !== null;
   useEffect(() => {
-    width.value = clampListWidth(saved, room);
-  }, [saved, room, width]);
+    if (!layout.listShown) listDrag.value = -1;
+  }, [layout.listShown, listDrag]);
   useEffect(() => {
-    shown.value = wide && !hidden ? 1 : 0;
-  }, [wide, hidden, shown]);
+    if (!secondOpen) secondDrag.value = -1;
+  }, [secondOpen, secondDrag]);
 
   // Back on the list with nothing open (the open agent ended, or Back on a phone): the list is in
   // use again, so it stays when the next agent opens.
@@ -65,21 +72,24 @@ export function ListPaneFrame({ children }: { children: ReactNode }) {
     if (listHidden && !agentOpen) setListHidden(false);
   }, [listHidden, agentOpen, setListHidden]);
 
-  const paneStyle = useAnimatedStyle(() => ({ width: width.value, opacity: 1 - 0.6 * progress.value }));
+  const listStyle = useAnimatedStyle(() => ({ ...held(listDrag.value), opacity: 1 - 0.6 * progress.value }));
 
   return (
     <View className="flex-1 flex-row bg-screen">
       {wide && (
         // Hidden, not unmounted: the list keeps its scroll position and search for when it returns.
-        <Animated.View style={[paneStyle, { display: hidden ? "none" : "flex" }]} className="border-r border-border">
+        <Animated.View
+          style={[{ width: layout.list, display: layout.listShown ? "flex" : "none" }, listStyle]}
+          className="border-r border-border"
+        >
           <InboxPane />
         </Animated.View>
       )}
-      <View className="flex-1 flex-row">
-        <View className="flex-1">{children}</View>
-        {two && second && <SecondPane terminal={second.terminal} screen={second.screen} window={window} listWidth={width} listShown={shown} />}
-      </View>
-      {wide && !hidden && <ListHandle width={width} progress={progress} room={room} agentOpen={agentOpen} />}
+      {wide && layout.listShown && <ListHandle drag={listDrag} settle={settleList} progress={progress} width={layout.list} room={listRoom(window, two)} agentOpen={agentOpen} />}
+      <View className="flex-1">{children}</View>
+      {layout.second !== null && second && (
+        <SecondPane terminal={second.terminal} screen={second.screen} width={layout.second} area={window - (layout.listShown ? layout.list : 0)} window={window} drag={secondDrag} listDrag={listDrag} />
+      )}
       <NewTerminalSheet />
     </View>
   );
@@ -169,14 +179,44 @@ function LineGrip({ active }: { active: SharedValue<number> }) {
   );
 }
 
-function ListHandle({ width, progress, room, agentOpen }: { width: SharedValue<number>; progress: SharedValue<number>; room: number; agentOpen: boolean }) {
-  const saved = useInboxPrefs((s) => s.listWidth);
+/** A held line's width: min and max both at it (over the width React gives), or free (-1). A
+ *  line never sets `width` itself: Reanimated lays its last values over every React commit, and a
+ *  width kept there would win over the layout's. Free is "100%", not a big number: Android never
+ *  applied a 100000 dp max, and the pane stayed held. */
+function held(width: number) {
+  "worklet";
+  return width >= 0 ? { minWidth: width, maxWidth: width } : { minWidth: 0, maxWidth: "100%" as const };
+}
+
+/** Let go of a held line once React has drawn the width it was let go at (effects run after the
+ *  commit), so no frame shows the old width in between. */
+function useSettle(drag: SharedValue<number>): () => void {
+  const [settled, setSettled] = useState(0);
+  useEffect(() => {
+    if (settled) drag.value = -1;
+  }, [settled, drag]);
+  return () => setSettled((n) => n + 1);
+}
+
+/** Move a line from `from` to `to` (a double tap), then `done` saves it. */
+function glide(drag: SharedValue<number>, from: number, to: number, done: () => void) {
+  drag.value = from;
+  drag.value = withTiming(to, { duration: motion.base }, (finished) => {
+    if (finished) scheduleOnRN(done);
+  });
+}
+
+/** A line's touch strip, in the row's flow right after the pane it ends: it follows that pane's
+ *  edge in every frame, overlaps the next pane by its width and sits above it. */
+const lineFlow = { width: HANDLE, marginRight: -HANDLE, zIndex: 1 } as const;
+
+function ListHandle(props: { drag: SharedValue<number>; settle: () => void; progress: SharedValue<number>; width: number; room: number; agentOpen: boolean }) {
+  const { drag, settle, progress, width, room, agentOpen } = props;
   const setListWidth = useInboxPrefs((s) => s.setListWidth);
   const setListHidden = useInboxPrefs((s) => s.setListHidden);
   const start = useSharedValue(0);
   const raw = useSharedValue(0);
   const active = useSharedValue(0);
-  const current = clampListWidth(saved, room);
   const { min, max } = listWidthRange(room);
 
   const release = (at: number) => {
@@ -184,18 +224,15 @@ function ListHandle({ width, progress, room, agentOpen }: { width: SharedValue<n
     if (r.collapse && agentOpen) {
       haptic("select");
       setListHidden(true);
-      // Back to the last saved width when it returns.
-      width.value = clampListWidth(saved, room);
-    } else {
-      const next = r.collapse ? min : r.width;
-      width.value = next;
-      setListWidth(next);
-    }
+    } else setListWidth(r.collapse ? min : r.width);
+    settle();
   };
   const reset = () => {
     haptic("tap");
-    width.value = withTiming(clampListWidth(null, room), { duration: motion.base });
-    setListWidth(null);
+    glide(drag, width, clampListWidth(null, room), () => {
+      setListWidth(null);
+      settle();
+    });
   };
 
   const pan = usePanGesture({
@@ -203,13 +240,14 @@ function ListHandle({ width, progress, room, agentOpen }: { width: SharedValue<n
     failOffsetY: [-14, 14],
     hitSlop: { right: HANDLE_SLOP },
     onActivate: () => {
-      start.value = width.value;
-      raw.value = width.value;
+      start.value = drag.value >= 0 ? drag.value : width;
+      raw.value = start.value;
+      drag.value = start.value;
       active.value = withTiming(1, { duration: motion.fast });
     },
     onUpdate: (e) => {
       raw.value = start.value + e.translationX;
-      width.value = dragListWidth(raw.value, room);
+      drag.value = dragListWidth(raw.value, room);
       progress.value = collapseProgress(raw.value);
     },
     onDeactivate: () => {
@@ -220,26 +258,22 @@ function ListHandle({ width, progress, room, agentOpen }: { width: SharedValue<n
   });
   const doubleTap = useTapGesture({ numberOfTaps: 2, hitSlop: { right: HANDLE_SLOP }, onActivate: () => scheduleOnRN(reset) });
   const gesture = useCompetingGestures(pan, doubleTap);
-  const handleStyle = useAnimatedStyle(() => ({ left: width.value }));
 
   const onAction = (e: AccessibilityActionEvent) => {
     const name = e.nativeEvent.actionName;
-    if (name === "increment" || name === "decrement") {
-      const next = stepListWidth(current, name === "increment" ? 1 : -1, room);
-      width.value = next;
-      setListWidth(next);
-    } else if (name === "reset") reset();
+    if (name === "increment" || name === "decrement") setListWidth(stepListWidth(width, name === "increment" ? 1 : -1, room));
+    else if (name === "reset") reset();
     else if (name === "hide") setListHidden(true);
   };
 
   return (
     <GestureDetector gesture={gesture}>
-      <Animated.View
+      <View
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel="List width"
         accessibilityHint="Drag sideways to resize the list. Double tap to restore its width."
-        accessibilityValue={{ min, max, now: current }}
+        accessibilityValue={{ min, max, now: width }}
         accessibilityActions={[
           { name: "increment", label: "Wider" },
           { name: "decrement", label: "Narrower" },
@@ -247,39 +281,44 @@ function ListHandle({ width, progress, room, agentOpen }: { width: SharedValue<n
           ...(agentOpen ? [{ name: "hide", label: "Hide the list" }] : []),
         ]}
         onAccessibilityAction={onAction}
-        style={[{ position: "absolute", top: 0, bottom: 0, width: HANDLE }, handleStyle]}
+        style={lineFlow}
       >
         <LineGrip active={active} />
-      </Animated.View>
+      </View>
     </GestureDetector>
   );
 }
 
 /**
  * The second pane: a complete agent page (space bar, tabs, chat or screen, composer) beside the
- * first, and the line between them. Its width is its share of what the list leaves (`split`,
- * halves by default), dragged like the list's line, double tap for halves.
+ * first, and the line between them. Its width is its share of what the list leaves (`area`;
+ * `split`, halves by default), dragged like the list's line, double tap for halves. While the
+ * list's line is held, it keeps its share of what the list leaves.
  */
-function SecondPane({ terminal, screen, window, listWidth, listShown }: { terminal: string; screen: boolean; window: number; listWidth: SharedValue<number>; listShown: SharedValue<number> }) {
+function SecondPane(props: { terminal: string; screen: boolean; width: number; area: number; window: number; drag: SharedValue<number>; listDrag: SharedValue<number> }) {
+  const { terminal, screen, width, area, window, drag, listDrag } = props;
   const split = usePanes((s) => s.split);
   const setSplit = usePanes((s) => s.setSplit);
   const share = useSharedValue(split ?? 0.5);
-  const drag = useSharedValue(-1);
   const start = useSharedValue(0);
   const raw = useSharedValue(0);
   const active = useSharedValue(0);
-  const area = useDerivedValue(() => window - (listShown.value ? listWidth.value : 0));
-  const width = useDerivedValue(() => (drag.value >= 0 ? drag.value : secondWidth(share.value, area.value)));
+  const settle = useSettle(drag);
 
   useEffect(() => {
     share.value = split ?? 0.5;
   }, [split, share]);
 
-  const release = (at: number, of: number) => setSplit(releaseSplit(at, of));
+  const release = (at: number) => {
+    setSplit(releaseSplit(at, area));
+    settle();
+  };
   const halves = () => {
     haptic("tap");
-    share.value = withTiming(0.5, { duration: motion.base });
-    setSplit(null);
+    glide(drag, width, secondWidth(null, area), () => {
+      setSplit(null);
+      settle();
+    });
   };
 
   const pan = usePanGesture({
@@ -287,62 +326,60 @@ function SecondPane({ terminal, screen, window, listWidth, listShown }: { termin
     failOffsetY: [-14, 14],
     hitSlop: { right: HANDLE_SLOP },
     onActivate: () => {
-      start.value = width.value;
-      raw.value = width.value;
-      drag.value = width.value;
+      start.value = drag.value >= 0 ? drag.value : width;
+      raw.value = start.value;
+      drag.value = start.value;
       active.value = withTiming(1, { duration: motion.fast });
     },
     onUpdate: (e) => {
       // The line moves right: the second pane gets narrower.
       raw.value = start.value - e.translationX;
-      drag.value = dragSecondWidth(raw.value, area.value);
+      drag.value = dragSecondWidth(raw.value, area);
     },
     onDeactivate: () => {
       active.value = withTiming(0, { duration: motion.fast });
-      share.value = releaseSplit(raw.value, area.value);
-      drag.value = -1;
-      scheduleOnRN(release, raw.value, area.value);
+      scheduleOnRN(release, raw.value);
     },
   });
   const doubleTap = useTapGesture({ numberOfTaps: 2, hitSlop: { right: HANDLE_SLOP }, onActivate: () => scheduleOnRN(halves) });
   const gesture = useCompetingGestures(pan, doubleTap);
 
-  const paneStyle = useAnimatedStyle(() => ({ width: width.value }));
-  const lineStyle = useAnimatedStyle(() => ({ left: area.value - width.value }));
+  const paneStyle = useAnimatedStyle(() => held(drag.value >= 0 ? drag.value : listDrag.value >= 0 ? secondWidth(share.value, window - listDrag.value) : -1));
 
   const onAction = (e: AccessibilityActionEvent) => {
     const name = e.nativeEvent.actionName;
-    const of = area.value;
-    if (name === "increment" || name === "decrement") setSplit(stepSplit(split, name === "increment" ? -1 : 1, of));
+    if (name === "increment" || name === "decrement") setSplit(stepSplit(split, name === "increment" ? -1 : 1, area));
     else if (name === "reset") halves();
   };
+  const firstShare = Math.round(((area - width) / area) * 100);
 
   return (
     <>
-      <Animated.View style={paneStyle} className="border-l border-border bg-screen">
-        <SecondPaneProvider>
-          {/* Keyed: nothing one agent's page remembers (marked read, scroll, a refused mark)
-              carries over to the next one this pane shows. */}
-          {screen ? <TerminalScreen key={`${terminal}:screen`} terminal={terminal} /> : <ChatScreen key={terminal} terminal={terminal} />}
-        </SecondPaneProvider>
-      </Animated.View>
       <GestureDetector gesture={gesture}>
-        <Animated.View
+        <View
           accessible
           accessibilityRole="adjustable"
           accessibilityLabel="Width of the two agents"
           accessibilityHint="Drag sideways to share the width between the two agents. Double tap for halves."
+          accessibilityValue={{ min: PANE_MIN, max: area - PANE_MIN, now: area - width, text: `First agent ${firstShare} percent, second agent ${100 - firstShare} percent` }}
           accessibilityActions={[
             { name: "increment", label: "First agent wider" },
             { name: "decrement", label: "First agent narrower" },
             { name: "reset", label: "Halves" },
           ]}
           onAccessibilityAction={onAction}
-          style={[{ position: "absolute", top: 0, bottom: 0, width: HANDLE }, lineStyle]}
+          style={lineFlow}
         >
           <LineGrip active={active} />
-        </Animated.View>
+        </View>
       </GestureDetector>
+      <Animated.View style={[{ width }, paneStyle]} className="border-l border-border bg-screen">
+        <SecondPaneProvider>
+          {/* Keyed: nothing one agent's page remembers (marked read, scroll, a refused mark)
+              carries over to the next one this pane shows. */}
+          {screen ? <TerminalScreen key={`${terminal}:screen`} terminal={terminal} /> : <ChatScreen key={terminal} terminal={terminal} />}
+        </SecondPaneProvider>
+      </Animated.View>
     </>
   );
 }

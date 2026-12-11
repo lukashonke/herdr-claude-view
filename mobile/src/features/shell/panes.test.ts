@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { afterFirstOpens, agentOf, backStep, dragSecondWidth, listFitsBesideTwo, listRoom, onPanes, openSecond, PANE_MIN, readSavedPanes, readSplit, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
+import { afterFirstOpens, agentOf, backStep, dragSecondWidth, listFitsBesideTwo, listRoom, onPanes, openSecond, PANE_MIN, paneLayout, readSavedPanes, readSplit, releaseSplit, restorePanes, secondWidth, stepSplit, twoPanesFit } from "./panes";
 import { clampListWidth } from "./listWidth";
 
 const chat = (terminal: string) => ({ terminal, screen: false });
@@ -47,6 +47,37 @@ describe("pane widths", () => {
     expect(readSplit(0)).toBeNull();
     expect(readSplit(1.2)).toBeNull();
     expect(readSplit("0.4")).toBeNull();
+  });
+});
+
+describe("the wide layout in one frame", () => {
+  const base = { window: 1100, listHidden: false, two: false, listWidth: 500, split: null };
+
+  it("opening the second pane narrows the list in the same frame, so neither pane drops under its minimum", () => {
+    expect(paneLayout(base)).toEqual({ list: 500, listShown: true, second: null });
+    const two = paneLayout({ ...base, two: true });
+    expect(two).toEqual({ list: 380, listShown: true, second: 360 });
+    expect(1100 - two.list - two.second!).toBeGreaterThanOrEqual(PANE_MIN);
+  });
+
+  it("closing it gives the list its saved width back", () => {
+    expect(paneLayout({ ...base, two: false }).list).toBe(500);
+  });
+
+  it("a hidden list leaves the panes the whole window and keeps its width for when it returns", () => {
+    expect(paneLayout({ ...base, two: true, listHidden: true, split: 0.4 })).toEqual({ list: 380, listShown: false, second: 440 });
+  });
+
+  it("every width it gives leaves the first pane its minimum", () => {
+    for (const window of [700, 760, 880, 1000, 1100, 1400])
+      for (const two of [false, true].filter((t) => !t || twoPanesFit(window)))
+        for (const listWidth of [null, 280, 500, 900])
+          for (const split of [null, 0.2, 0.8]) {
+            const listHidden = two && !listFitsBesideTwo(window);
+            const l = paneLayout({ window, listHidden, two, listWidth, split });
+            const first = window - (l.listShown ? l.list : 0) - (l.second ?? 0);
+            expect(first, JSON.stringify({ window, two, listWidth, split })).toBeGreaterThanOrEqual(PANE_MIN);
+          }
   });
 });
 

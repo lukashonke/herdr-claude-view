@@ -7,7 +7,7 @@
 // - which agent each pane shows: one agent is never in both, opening it in one pane where the
 //   other shows it swaps the two;
 // - what Back closes, and what is remembered across restarts.
-import { DETAIL_MIN, LIST_MIN } from "./listWidth";
+import { clampListWidth, DETAIL_MIN, LIST_MIN } from "./listWidth";
 
 /** Neither pane gets narrower than this: the width a chat needs at phone size. */
 export const PANE_MIN = DETAIL_MIN;
@@ -42,6 +42,33 @@ export function secondWidth(split: number | null, area: number): number {
   if (area < 2 * PANE_MIN) return Math.round(area / 2);
   const share = split == null || !Number.isFinite(split) ? 0.5 : split;
   return Math.round(Math.min(area - PANE_MIN, Math.max(PANE_MIN, area * share)));
+}
+
+/** What sizes the wide layout, as React has it in a render. */
+export interface PaneLayoutInput {
+  window: number;
+  /** The list is put away (by the person, or no room beside two panes). */
+  listHidden: boolean;
+  /** The second pane shows. */
+  two: boolean;
+  /** The list's saved width; null: the default. */
+  listWidth: number | null;
+  /** The second pane's saved share; null: halves. */
+  split: number | null;
+}
+
+/** The wide layout's widths, all from one render so every part of a frame agrees: the list's
+ *  width (also while hidden, for when it returns), whether it shows, and the second pane's width
+ *  (null: closed). The first pane takes the rest. */
+export interface PaneLayout {
+  list: number;
+  listShown: boolean;
+  second: number | null;
+}
+
+export function paneLayout({ window, listHidden, two, listWidth, split }: PaneLayoutInput): PaneLayout {
+  const list = clampListWidth(listWidth, listRoom(window, two));
+  return { list, listShown: !listHidden, second: two ? secondWidth(split, window - (listHidden ? 0 : list)) : null };
 }
 
 /** The second pane's width drawn while the finger holds the line where the second pane would be
