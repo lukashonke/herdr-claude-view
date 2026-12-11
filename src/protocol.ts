@@ -29,8 +29,10 @@ export type ProtocolVersion = 1;
  * "pictures": attach, attachments, SendBody.attachments, UserBlock.attachments.
  * "terminals": POST /m/terminals and "shell" rows in `agents`.
  * "app": GET /m/app and /m/app/apk (a build may still be absent: 404).
+ * "spaces": GET /m/folders and POST /m/spaces.
+ * "manage": POST /m/spaces/:id and POST /m/t/:id/tab (close, rename).
  */
-export type Feature = "pictures" | "terminals" | "app" | "spaces";
+export type Feature = "pictures" | "terminals" | "app" | "spaces" | "manage";
 
 // ------------------------------------------------------------------ agents (the inbox)
 
@@ -444,3 +446,12 @@ export type ActionResult = { ok: true } | { ok: false; reason: string };
 // ------------------------------------------------------------------ pairing
 // `herdr-claude-view pair` prints a QR code and this link:
 //   herdrchat://pair?url=<percent-encoded base url, e.g. http://100.76.1.2:7841>&token=<token>&name=<machine>
+
+// Closing and renaming (0.5.0, feature "manage"):
+//   POST /m/spaces/:id   ManageBody → Action. The open space with that id.
+//   POST /m/t/:id/tab    ManageBody → Action. The desktop tab that holds terminal :id (any live
+//                        terminal, also a plain shell).
+//   Closing ends every terminal inside, at once and without a question on the desktop: the app
+//   asks the person first. Renaming to "" gives the automatic name back (a space: its folder's;
+//   a tab: its number). 404: not open any more. 502: the Herdr app refused or isn't answering.
+export type ManageBody = { op: "close" } | { op: "rename"; name: string };

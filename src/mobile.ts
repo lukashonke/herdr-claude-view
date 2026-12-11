@@ -12,6 +12,7 @@ import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./au
 import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hc, hcError, hcOn, isLocal, json, type HcResult } from "./hc.ts";
 import { clearDraft, MAX_MESSAGE, sendMessage, sendPictures, sendPlain } from "./input.ts";
+import { checkManageBody, manageSpace, manageTab } from "./manage.ts";
 import { answerPlan, checkAnswer, readDialog, type Answer } from "./prompt.ts";
 import type { ActionResult, Attachment, ClientFrame, Feature, Health, KeyName, NewSpace, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
@@ -24,7 +25,7 @@ import { blockedState, Sessions } from "./session.ts";
 export const PROTOCOL = 1 as const;
 export const SERVER = "herdr-claude-view";
 export const MACHINE = hostname().replace(/\.local$/, "");
-export const FEATURES: Feature[] = ["pictures", "terminals", "app", "spaces"];
+export const FEATURES: Feature[] = ["pictures", "terminals", "app", "spaces", "manage"];
 const AUTH_WAIT = 5000;
 const MAX_WATCHES = 8;
 const ANSWER_AGAIN_MS = 8000; // a step of a dialog that didn't change after an answer: answerable again after this
@@ -77,7 +78,7 @@ const fail = (status: number, reason: string) => Response.json({ ok: false, reas
 
 export class Mobile {
   readonly inbox: Inbox;
-  private sidebar: Pick<SidebarSource, "subscribe">;
+  private sidebar: Pick<SidebarSource, "subscribe"> & { refresh?: () => Promise<void> };
   private sessions: Sessions;
   readonly attachments: Attachments;
   private sweeper: ReturnType<typeof setInterval>;
@@ -272,6 +273,37 @@ export class Mobile {
           this.logWrite(r.ok ? r.terminal : "-", what, r.ok ? `ok, space ${r.space}` : `refused (${r.status}): ${r.reason}`);
           return r.ok ? Response.json({ space: r.space, terminal: r.terminal } satisfies NewSpace) : fail(r.status, r.reason);
         }),
+      },
+      "/m/spaces/:id": {
+        POST: guard(async (req) => {
+          const raw = await readJson(req);
+          if (!raw) return fail(413, "request too big");
+          const checked = checkManageBody(raw.value);
+          if (!checked.ok) return fail(400, checked.reason);
+          const space = String(req.params.id);
+          if (!validTerminal(space)) return fail(400, "bad space id");
+          // The name stays out of the log.
+          const what = `${checked.body.op} space ${space}`;
+          if (this.allow.length && !this.allow.includes(`space:${space}`)) {
+            this.logWrite("-", what, "refused: not in the write allowlist");
+            return fail(403, "changing this space is not allowed here");
+          }
+          const r = await manageSpace(this.herdrApp, space, checked.body);
+          this.logWrite("-", what, r.ok ? "ok" : `refused (${r.status}): ${r.reason}`);
+          if (r.ok) void this.sidebar.refresh?.();
+          return r.ok ? action(200) : action(r.status, r.reason);
+        }),
+      },
+      "/m/t/:id/tab": {
+        POST: write("tab", async (t, req) => {
+          const raw = await readJson(req);
+          if (!raw) return action(413, "request too big");
+          const checked = checkManageBody(raw.value);
+          if (!checked.ok) return action(400, checked.reason);
+          const r = await manageTab(this.herdrApp, t.address, checked.body);
+          if (r.ok) void this.sidebar.refresh?.();
+          return [r.ok ? action(200) : action(r.status, r.reason), checked.body.op];
+        }, true),
       },
       "/m/app": {
         GET: guard(async () => {
