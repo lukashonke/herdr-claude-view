@@ -301,13 +301,14 @@ gets its first message it becomes a normal chat. An older bridge shows no +.
 ## Pictures in a message
 
 The composer's picture button (TalkBack: *Add pictures*) offers *Choose from photos* (several at
-once) and *Take a photo*. A message takes up to 4 pictures, with or without text. Pure rules are in
+once) and *Take a photo*. It shows only when the bridge lists the `pictures` feature (0.4.0). A message takes up to 4 pictures, with or without text. Pure rules are in
 `src/features/chat/pictures.ts`, the upload steps in `uploads.ts`, the phone side (picker, resize,
 upload) in `src/lib/pictureIo.ts`:
 
 - **Prepare**: the picture is scaled to a long edge of 2000 px and saved again. A PNG (a
   screenshot) stays PNG while it is under 1.5 MB, otherwise it becomes JPEG at 0.82; a GIF goes as
-  it is.
+  it is. One picture is prepared at a time across all chats (each decodes the full photo); the
+  others wait with a spinner, and uploads overlap.
 - **Upload**: right away, to `POST /m/t/:id/attach`. Each thumbnail shows a progress ring, then
   nothing (ready) or a retry mark with a red edge (failed; a tap uploads it again). Its X removes it.
 - **Send** waits for every picture: the note above the composer says why ("Waiting for 2 pictures
@@ -315,17 +316,28 @@ upload) in `src/lib/pictureIo.ts`:
   same reason as the field. A send queued while Claude works carries its pictures.
 - **Draft**: the pictures belong to the chat's draft and survive switching tabs, folding and a
   failed send. If the bridge no longer has a picture (404 on send), the picture turns failed and
-  a tap uploads it again.
+  a tap uploads it again; a 404 for a terminal that ended says so instead.
+- **Not sent, or not confirmed** (`sendOutcome` in `draft.ts`): a send the bridge answers with
+  `unsent` (pasted, but Claude Code lost the Enter) leaves the field empty and turns the
+  input-box notice into the bridge's reason with *Press Enter* and *Clear it*. One answered with
+  `unconfirmed` (the box changed at the desktop, or typing timed out) also leaves the field empty
+  and says the reason quietly above it, with no Enter. Only other refusals put the message back:
+  anything else would paste a second copy.
+- **Files**: the picker's and the scaled copies live in the app's cache and are deleted once no
+  draft or pending bubble needs them (`pictureFiles.ts`); at start the two cache folders are
+  emptied, because drafts live in memory only.
 - **Feed**: a user message shows its pictures above the bubble, 168 dp for one and 104 dp tiles
   for more (`MessagePictures.tsx`). Pictures pasted at the desktop show a quiet placeholder, as
   does one that fails to load. A tap opens the viewer.
 - **Viewer** (`PictureViewer.tsx`, the `/picture` route): black, light status bar, pinch and
   double tap to zoom, drag to pan when zoomed, swipe sideways for the next picture and down to
   close. A tap hides the controls. It is a route, not a `Modal`, because Android gives a modal
-  its own window whose status bar icons can't be made light.
+  its own window whose status bar icons can't be made light. The chat under it keeps following
+  its agent (`useViewerOpen`): a look at a picture never makes the chat catch up on return.
 - **Demo**: the demo has three invented pictures (`assets/demo/pictures/`), refuses
   non-chat terminals like the bridge, and fails every third new upload once, so the retry path
-  can be seen.
+  can be seen. Every second picture send stays in the input box (Enter sends it) and every fourth
+  goes but is answered unconfirmed.
 
 Screenshots: `docs/screenshots/mobile/{light,dark}-chat-pictures.png`,
 `{light,dark}-picture-viewer.png` and `{light,dark}-wide-pictures.png`.
