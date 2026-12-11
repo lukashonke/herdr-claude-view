@@ -57,11 +57,16 @@ export function ListPaneFrame({ children }: { children: ReactNode }) {
   const settleList = useSettle(listDrag);
   usePaneRules(first, two);
 
-  // A pane put away while its line was held (or gliding) comes back at the layout's width.
+  // A pane put away while its line was held (or gliding) comes back at the layout's width: the
+  // list hidden, or the window folded narrow (its line goes away mid-drag, and the drag never ends).
   const secondOpen = layout.second !== null;
+  const listLine = wide && layout.listShown;
   useEffect(() => {
-    if (!layout.listShown) listDrag.value = -1;
-  }, [layout.listShown, listDrag]);
+    if (!listLine) {
+      listDrag.value = -1;
+      progress.value = 0;
+    }
+  }, [listLine, listDrag, progress]);
   useEffect(() => {
     if (!secondOpen) secondDrag.value = -1;
   }, [secondOpen, secondDrag]);
@@ -85,7 +90,7 @@ export function ListPaneFrame({ children }: { children: ReactNode }) {
           <InboxPane />
         </Animated.View>
       )}
-      {wide && layout.listShown && <ListHandle drag={listDrag} settle={settleList} progress={progress} width={layout.list} room={listRoom(window, two)} agentOpen={agentOpen} />}
+      {listLine && <ListHandle drag={listDrag} settle={settleList} progress={progress} width={layout.list} room={listRoom(window, two)} agentOpen={agentOpen} />}
       <View className="flex-1">{children}</View>
       {layout.second !== null && second && (
         <SecondPane terminal={second.terminal} screen={second.screen} width={layout.second} area={window - (layout.listShown ? layout.list : 0)} window={window} drag={secondDrag} listDrag={listDrag} />
@@ -285,6 +290,14 @@ function ListHandle(props: { drag: SharedValue<number>; settle: () => void; prog
     },
   });
   const doubleTap = useTapGesture({ numberOfTaps: 2, hitSlop: { right: HANDLE_SLOP }, onActivate: () => scheduleOnRN(reset) });
+  // Taken away while held or gliding, the line lets go: the list goes back to its saved width.
+  useEffect(
+    () => () => {
+      drag.value = -1;
+      progress.value = 0;
+    },
+    [drag, progress],
+  );
   const gesture = useCompetingGestures(pan, doubleTap);
 
   const onAction = (e: AccessibilityActionEvent) => {
