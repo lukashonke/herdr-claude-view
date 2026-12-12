@@ -11,6 +11,7 @@ import { AntigravityTranscript, pickAntigravitySession } from "./antigravity.ts"
 import { CodexTranscript, pickCodexSession } from "./codex.ts";
 import { Transcript, type Op } from "./parse.ts";
 import { readAgyDialog } from "./agyprompt.ts";
+import { PictureOps, type Shown } from "./pictures.ts";
 import { parsePrompt } from "./prompt.ts";
 import type { AgentState, Gate, OpsPage, ServerFrame, SessionMeta } from "./protocol.ts";
 import { pickSession, type Session } from "./resolve.ts";
@@ -53,6 +54,8 @@ export interface FeedOptions {
   slice?: number;
   /** Which picture files are the phone's attachments (see TranscriptOptions). */
   attachmentOf?: (path: string) => string | null;
+  /** The pictures agents made, read or named: with it, replies and calls carry them. */
+  shown?: Shown;
 }
 
 export class SessionFeed {
@@ -79,7 +82,10 @@ export class SessionFeed {
     private o: FeedOptions = {},
   ) {
     this.tr = this.transcript();
+    this.pictures = o.shown ? new PictureOps(o.shown, () => this.session?.cwd || undefined) : null;
   }
+
+  private pictures: PictureOps | null;
 
   private transcript = () => 
     this.app === "codex" ? new CodexTranscript() : this.app === "antigravity" ? new AntigravityTranscript() : new Transcript({ attachmentOf: this.o.attachmentOf });
@@ -230,6 +236,8 @@ export class SessionFeed {
     }
     if (!lines.length && this.loaded) return;
     const r = this.tr.push(lines);
+    if (r.reset) this.pictures?.reset();
+    if (this.pictures) r.ops = this.pictures.add(r.ops);
     if (r.reset) this.ops = r.ops;
     else for (const op of r.ops) this.ops.push(op);
     if (!this.loaded) {
@@ -246,6 +254,7 @@ export class SessionFeed {
 
   private restart() {
     this.tr = this.transcript();
+    this.pictures?.reset();
     this.ops = [];
     this.gen = ++generations;
     this.loaded = false;

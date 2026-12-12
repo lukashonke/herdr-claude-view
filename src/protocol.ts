@@ -26,7 +26,8 @@ export type ProtocolVersion = 1;
 /**
  * What this bridge can do beyond protocol 1, in `hello` and `Health`. An app shows a feature's
  * controls only when its name is listed; an older bridge sends no `features` at all (treat as []).
- * "pictures": attach, attachments, SendBody.attachments, UserBlock.attachments.
+ * "pictures": attach, attachments, SendBody.attachments, UserBlock.attachments. From 0.5.8 a
+ * `text` Block may carry `pictures` too (an agent's own: made, read or named), loaded the same way.
  * "terminals": POST /m/terminals and "shell" rows in `agents`.
  * "app": GET /m/app and /m/app/apk (a build may still be absent: 404).
  * "spaces": GET /m/folders and POST /m/spaces.

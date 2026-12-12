@@ -12,6 +12,7 @@ import { hostsFor, readToken, refuseMobile, refuseOrigin, sameToken } from "./au
 import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hc, hcError, hcOn, isLocal, json, type HcResult } from "./hc.ts";
 import { clearDraft, MAX_MESSAGE, sendMessage, sendPictures, sendPlain } from "./input.ts";
+import { Shown } from "./pictures.ts";
 import { checkManageBody, manageSpace, manageTab } from "./manage.ts";
 import { readAgyDialog } from "./agyprompt.ts";
 import { answerPlan, checkAnswer, readDialog, type Answer } from "./prompt.ts";
@@ -82,6 +83,8 @@ export class Mobile {
   private sidebar: Pick<SidebarSource, "subscribe"> & { refresh?: () => Promise<void> };
   private sessions: Sessions;
   readonly attachments: Attachments;
+  /** Pictures agents made, read or named in their conversations. */
+  readonly shown = new Shown();
   private sweeper: ReturnType<typeof setInterval>;
   private stateDir: string;
   private allow: string[];
@@ -108,7 +111,7 @@ export class Mobile {
     this.inbox = o.inbox ?? new Inbox();
     this.sidebar = o.sidebar ?? new SidebarSource(this.inbox);
     this.attachments = new Attachments(this.stateDir);
-    this.sessions = new Sessions(this.inbox, { attachmentOf: (path) => this.attachments.idOf(path) });
+    this.sessions = new Sessions(this.inbox, { attachmentOf: (path) => this.attachments.idOf(path), shown: this.shown });
     this.attachments.sweep();
     this.sweeper = setInterval(safely("attachments", () => this.attachments.sweep()), 3600_000);
     this.sweeper.unref?.();
@@ -328,7 +331,8 @@ export class Mobile {
       },
       "/m/attachments/:aid": {
         GET: guard((req) => {
-          const found = this.attachments.find(String(req.params.aid));
+          const aid = String(req.params.aid);
+          const found = this.attachments.find(aid) ?? this.shown.find(aid); // sent from the phone, or an agent's
           if (!found) return fail(404, "No such picture on this computer (pictures are kept 7 days)");
           return new Response(Bun.file(found.path), {
             headers: { "Content-Type": found.type, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },

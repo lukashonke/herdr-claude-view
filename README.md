@@ -173,6 +173,14 @@ the machine's name.
   agents, a shell) relies on herdr's own guards: `hc send` waits for the person's unsent draft
   there (up to 60 s) and refuses a program that reports itself blocked. Keys are limited to a
   fixed list (`KeyName`). Interrupt works only while the agent is working.
+- **An agent's pictures show in the chat.** The bridge adds them to the conversation as it reads
+  it (`src/pictures.ts`): a reply carries the picture files its text names (absolute, `~/`, or
+  relative to the session's folder); an image the agent read (Claude's and Antigravity's `Read`,
+  Codex's image view) and one it generated (Codex's image generation, Antigravity's
+  `generate_image`, by the saved path in the result) follow their call as a block of pictures
+  alone. A picture's id is a hash of its real path, served by `GET /m/attachments/:id` next to
+  the phone's own uploads: only files a conversation named, only while their first bytes are a
+  PNG, JPEG, WebP or GIF, and at most 30 MB. The desktop page doesn't show them.
 - **A new agent opens as a chat at once.** Claude Code, Codex and Antigravity all start their
   conversation file with the first message. Until one is found the bridge serves an empty chat
   (a session with no id) that takes that first message; the real conversation replaces it when
