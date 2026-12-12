@@ -139,6 +139,8 @@ export function toolOf(name: string, args: Record<string, unknown>): { name: str
     if (/^(read|view)_/.test(name)) return { name: "Read", input: { file_path: path } };
     if (/^(list|ls)_|_dir/.test(name)) return { name: "LS", input: { path } };
   }
+  const prompt = arg(args, "Prompt");
+  if (prompt !== undefined && /generate_image|image_gen/.test(name)) return { name: "ImageGen", input: { prompt } };
   const query = arg(args, "query", "Query", "Pattern");
   if (query !== undefined && /web/.test(name)) return { name: "WebSearch", input: { query } };
   if (query !== undefined && /grep|search|find/.test(name)) return { name: "Grep", input: { pattern: query, ...(arg(args, "SearchPath", "SearchDirectory", "Path") ? { path: arg(args, "SearchPath", "SearchDirectory", "Path") } : {}) } };

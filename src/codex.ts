@@ -135,6 +135,17 @@ function itemOps(item: any, ts: string | undefined, fallback: string): Op[] {
     }
     case "ContextCompaction":
       return [notice(id, "Context compacted", "compact")];
+    case "Extension":
+      if (item.kind === "image_gen.generation") {
+        // The picture itself is in the line too (base64): only where it was saved is kept.
+        const failed = item.status === "failed" || !!item.failure;
+        const text = failed ? String(item.failure?.message ?? item.failure ?? "Failed") : item.savedPath ? `Saved at ${item.savedPath}` : "";
+        return [
+          block({ kind: "tool", id, name: "ImageGen", input: { prompt: clip(String(item.revisedPrompt ?? ""), MAX_INPUT) } }),
+          { op: "result", id, text: clip(text, MAX_OUTPUT), isError: failed },
+        ];
+      }
+      return [block({ kind: "tool", id, name: String(item.kind ?? "Extension"), input: {} }), { op: "result", id, text: "", isError: item.status === "failed" }];
     default: {
       // Unknown to this bridge: shown by its own name, with its fields.
       const { type, id: _id, ...rest } = item;
