@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { Inbox, summarize } from "../src/agents.ts";
-import { checkBody } from "../src/terminals.ts";
+import { checkBody, spaceFolder } from "../src/terminals.ts";
 import { agent, fakeHc, startMobile, tmp } from "./helpers.ts";
 
 describe("checkBody", () => {
@@ -150,5 +150,24 @@ if [ "$1" = ls ]; then echo '${JSON.stringify({ spaces: [{ id: "sp1", name: "Dem
       hc.script("ls", null);
       hc.script("run", null);
     }
+  });
+});
+
+describe("the folder a new terminal of a space starts in", () => {
+  const live = (cwd: string) => ({ state: "live", cwd });
+  const all = () => true;
+
+  test("where most of the space's terminals are, not the app's own folder for the space", () => {
+    expect(spaceFolder([live("/w/other"), live("/w/game"), live("/w/game")], "/w/other", all)).toBe("/w/game");
+    expect(spaceFolder([live("/w/game"), live("/w/other")], "/w/other", all)).toBe("/w/game"); // a tie: the first
+    expect(spaceFolder([{ state: "finished", cwd: "/w/old" }, live("/w/game")], null, all)).toBe("/w/game");
+  });
+
+  test("folders that are gone don't count; then the app's folder, then nothing", () => {
+    const exists = (p: string) => p !== "/w/gone";
+    expect(spaceFolder([live("/w/gone"), live("/w/gone"), live("/w/game")], "/w/app", exists)).toBe("/w/game");
+    expect(spaceFolder([live("/w/gone")], "/w/app", exists)).toBe("/w/app");
+    expect(spaceFolder(null, "/w/gone", exists)).toBeNull();
+    expect(spaceFolder([], undefined, exists)).toBeNull();
   });
 });

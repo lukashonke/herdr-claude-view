@@ -84,7 +84,9 @@ async function start(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
   if (!spaces) return { ok: false, status: 502, reason: "The Herdr app isn't answering on the computer" };
   const space = spaces.find((s) => s.id === body.space);
   if (!space) return { ok: false, status: 404, reason: "No such open space on the computer" };
-  const folder = space.folder && isDir(space.folder) ? space.folder : homedir();
+  // Where the space's terminals are, not the app's own folder for the space: that one follows
+  // whichever terminal last moved, so it can point into another project.
+  const folder = spaceFolder(await terminalsOf(space.id), space.folder, isDir) ?? homedir();
   const tab = `tb-phone-${randomBytes(8).toString("hex")}`;
   const args = ["run", "--bg", "--json", "--no-parent", "--no-notify", "--cwd", folder];
   for (const label of [`herdr.space=${space.id}`, `herdr.tab=${tab}`, `${PHONE_LABEL}=1`]) args.push("--label", label);
@@ -95,6 +97,35 @@ async function start(body: NewTerminalBody, deps: StartDeps): Promise<Started> {
   if (body.name) void nameTab(tab, body.name, deps);
   if (body.run) void typeRun(address, body.run, deps);
   return { ok: true, terminal: address };
+}
+
+/** A space's live terminals with the folder each one works in: its program's (an agent started
+ *  with a folder of its own) when herdr knows it, else its shell's. */
+async function terminalsOf(space: string): Promise<{ state: string; cwd: string }[]> {
+  const ls = await hc(["ls", "--json", "--label", `herdr.space=${space}`]);
+  const list: { address?: unknown }[] = ls.code === 0 && Array.isArray(json(ls.out)?.terminals) ? json(ls.out).terminals : [];
+  const got = await Promise.all(list.slice(0, 30).map((t) => (typeof t.address === "string" ? hcOn("get", t.address) : null)));
+  return got.flatMap((r) => {
+    const t = r?.code === 0 ? json(r.out) : null;
+    const cwd = t?.foreground?.cwd ?? t?.cwd;
+    return t && typeof cwd === "string" ? [{ state: String(t.state), cwd }] : [];
+  });
+}
+
+/**
+ * The folder a new terminal of a space starts in: the one most of the space's live terminals are
+ * in (the first of them on a tie), else the app's folder for the space, else null. Only folders
+ * that exist count.
+ */
+export function spaceFolder(terminals: unknown, appFolder: string | null | undefined, exists: (p: string) => boolean): string | null {
+  const counts = new Map<string, number>();
+  for (const t of Array.isArray(terminals) ? terminals : []) {
+    const cwd = t?.state === "live" && typeof t.cwd === "string" ? t.cwd : "";
+    if (cwd && exists(cwd)) counts.set(cwd, (counts.get(cwd) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  for (const [cwd, n] of counts) if (best === null || n > counts.get(best)!) best = cwd;
+  return best ?? (appFolder && exists(appFolder) ? appFolder : null);
 }
 
 function refusal(r: HcResult): Started {
