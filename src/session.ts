@@ -7,6 +7,7 @@ import { withoutSuggestion } from "./ghost.ts";
 import { gateOf, plainGate } from "./input.ts";
 import { hcOn, json } from "./hc.ts";
 import { infoOf, type Inbox } from "./agents.ts";
+import { AntigravityTranscript, pickAntigravitySession } from "./antigravity.ts";
 import { CodexTranscript, pickCodexSession } from "./codex.ts";
 import { Transcript, type Op } from "./parse.ts";
 import { parsePrompt } from "./prompt.ts";
@@ -47,6 +48,7 @@ interface Watcher {
 export interface FeedOptions {
   pick?: typeof pickSession;
   pickCodex?: typeof pickCodexSession;
+  pickAntigravity?: typeof pickAntigravitySession;
   slice?: number;
   /** Which picture files are the phone's attachments (see TranscriptOptions). */
   attachmentOf?: (path: string) => string | null;
@@ -55,8 +57,8 @@ export interface FeedOptions {
 export class SessionFeed {
   private session: Session | null = null;
   private tail: Tail | null = null;
-  private tr: Transcript | CodexTranscript;
-  private codex = false; // the program in the terminal is Codex, not Claude Code
+  private tr: Transcript | CodexTranscript | AntigravityTranscript;
+  private app = "claude-code"; // the program whose conversation is read
   private ops: Op[] = [];
   private gen = ++generations;
   private loaded = false; // the transcript has been read at least once (it may not exist yet)
@@ -78,7 +80,8 @@ export class SessionFeed {
     this.tr = this.transcript();
   }
 
-  private transcript = () => (this.codex ? new CodexTranscript() : new Transcript({ attachmentOf: this.o.attachmentOf }));
+  private transcript = () => 
+    this.app === "codex" ? new CodexTranscript() : this.app === "antigravity" ? new AntigravityTranscript() : new Transcript({ attachmentOf: this.o.attachmentOf });
 
   /** Sends the latest turns, then live changes, until the returned function is called. */
   watch(send: Send, turns = DEFAULT_TURNS): () => void {
@@ -177,17 +180,21 @@ export class SessionFeed {
     if (!this.inbox.isLoaded) return;
     const t = this.inbox.terminal(this.terminal);
     const app = t?.state === "live" ? t.status?.app : undefined;
-    if (!t || (app !== "claude-code" && app !== "codex")) {
+    if (!t || (app !== "claude-code" && app !== "codex" && app !== "antigravity")) {
       return this.setUnavailable(app ? `No chat view for ${app}: use the screen` : "Claude isn't running in this terminal");
     }
-    const codex = app === "codex";
-    const next = codex
-      ? (this.o.pickCodex ?? pickCodexSession)(this.terminal, t.pid ?? t.foreground?.pid ?? undefined, t.foreground?.cwd ?? t.cwd)
-      : (this.o.pick ?? pickSession)(this.terminal, infoOf(t), this.codex ? null : this.session);
-    // Codex writes its conversation file with the first message, not before.
-    if (!next) return this.setUnavailable(codex ? "Codex has no conversation yet: send its first message here" : "No Claude session found for this terminal");
+    const root = t.pid ?? t.foreground?.pid ?? undefined;
+    const cwd = t.foreground?.cwd ?? t.cwd;
+    const next =
+      app === "codex"
+        ? (this.o.pickCodex ?? pickCodexSession)(this.terminal, root, cwd)
+        : app === "antigravity"
+          ? (this.o.pickAntigravity ?? pickAntigravitySession)(this.terminal, root, cwd)
+          : (this.o.pick ?? pickSession)(this.terminal, infoOf(t), this.app === app ? this.session : null);
+    // Codex and Antigravity start their conversation with the first message, not before.
+    if (!next) return this.setUnavailable(app === "claude-code" ? "No Claude session found for this terminal" : `${app === "codex" ? "Codex" : "Antigravity"} has no conversation yet: send its first message here`);
     if (next.path !== this.session?.path) {
-      this.codex = codex;
+      this.app = app;
       this.session = next;
       this.tail = new Tail(next.path);
       this.restart();
@@ -290,7 +297,7 @@ export function metaOf(t: any, screen: unknown, title: string): SessionMeta {
   const st = t?.status?.state;
   const state: AgentState = ["idle", "working", "done", "blocked", "error"].includes(st) ? st : "unknown";
   // Claude Code: its input box is read off the screen. Any other program: herdr's own guards.
-  const claude = !(t?.state === "live" && t.status?.app === "codex");
+  const claude = !(t?.state === "live" && (t.status?.app === "codex" || t.status?.app === "antigravity"));
   const input: Gate = claude ? (gateOf(t, typeof screen === "string" ? screen : undefined) ?? { ok: false, reason: "Can't read the terminal's screen" }) : plainGate(t);
   const prompt = claude && state === "blocked" && typeof screen === "string" ? parsePrompt(screen, t.status, blockedState(t)) : null;
   const background = typeof screen === "string" ? backgroundOf(screen) : [];

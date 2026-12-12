@@ -184,6 +184,14 @@ the machine's name.
   output, file changes as edits, "Worked for …", "Interrupted". Sending and interrupting use
   herdr's own guards; a blocked Codex (an approval) is answered on the screen view, and pictures
   stay Claude-only. Before its first message a Codex terminal opens on the screen view.
+- **So does Antigravity (`agy`).** agy writes a readable log of each conversation, one finished
+  step per line: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`.
+  Which conversation a terminal holds comes from the agy process itself (`lsof`): the
+  `conversations/<id>.db` it holds open while it works, else the conversation its own log file
+  (`log/cli-….log`, open all its life) named last (`src/antigravity.ts`). Its steps become the
+  same ops: the prompt, thinking, replies, tool calls named like Claude's where they match
+  (commands, reads, edits, searches) with their results in order, background-task results as
+  notices. Sending, interrupting, dialogs and pictures: as for Codex.
 - **A grey suggestion is not a draft.** `hc read` gives plain text, where Claude's prompt
   suggestion reads like typing. When the box holds text, the bridge looks once more through a
   watch-only attach (`hc attach --observe`: it never types or resizes), which paints the screen

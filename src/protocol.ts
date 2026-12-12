@@ -53,7 +53,8 @@ export interface AgentSummary {
    *  that is only the tab's number, else its folder's name. */
   program: string;
   /** True when the chat view works for it: Claude Code with a transcript, or (from 0.5.3) Codex
-   *  once it has a conversation file, which it writes with its first message. Else: screen view only. */
+   *  and (from 0.5.4) Antigravity once they have a conversation, which starts with the first
+   *  message. Else: screen view only. */
   chat: boolean;
   /** Best name for a row: session title, else tab name, else the folder name. Never empty. */
   title: string;
