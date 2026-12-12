@@ -100,6 +100,7 @@ export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek 
     space,
     spaceId: spaceId ?? t.labels?.["herdr.space"] ?? null,
     tab,
+    tabId: t.labels?.["herdr.tab"] ?? null,
     cwd,
     state: (STATES.has(st) ? st : "unknown") as AgentState,
     kind: (kind && KINDS.has(kind) ? kind : null) as BlockKind,

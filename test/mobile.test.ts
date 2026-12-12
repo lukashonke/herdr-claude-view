@@ -382,7 +382,7 @@ describe("inbox", () => {
 
   test("a summary from herdr's facts and the transcript", () => {
     const s = summarize(
-      t({ labels: { where: "shop / checkout fix", "herdr.pinned": "1", "herdr.seen": "4", "herdr.space": "s-shop" }, parent: "t2", status_ms: 99, created_ms: 1_700_000_000_123, status: { app: "claude-code", state: "blocked", kind: "permission", msg: "approve Bash" } }),
+      t({ labels: { where: "shop / checkout fix", "herdr.pinned": "1", "herdr.seen": "4", "herdr.space": "s-shop", "herdr.tab": "tb-checkout" }, parent: "t2", status_ms: 99, created_ms: 1_700_000_000_123, status: { app: "claude-code", state: "blocked", kind: "permission", msg: "approve Bash" } }),
       { path: "/x.jsonl", sessionId: "s", cwd: "/Users/demo/shop", guess: false },
       { title: "Checkout discount", preview: "Done." },
     );
@@ -394,6 +394,7 @@ describe("inbox", () => {
       space: "shop",
       spaceId: "s-shop",
       tab: "checkout fix",
+      tabId: "tb-checkout",
       cwd: "/Users/demo/shop",
       state: "blocked",
       kind: "permission",

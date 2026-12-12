@@ -63,6 +63,9 @@ export interface AgentSummary {
    *  Null when the terminal is in no space of the app. */
   spaceId: string | null;
   tab: string | null;
+  /** From 0.5.5: Herdr's id of that tab (the terminal's `herdr.tab` label), as the desktop's
+   *  "Copy reference" names it. Null when the terminal is in no tab of the app. */
+  tabId?: string | null;
   cwd: string | null;
   state: AgentState;
   kind: BlockKind;
