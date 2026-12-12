@@ -24,7 +24,8 @@ import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
 import { pickFromPhotos, pictureWork, takePhoto } from "@/lib/pictureIo";
 import { useConnection } from "@/state/connect";
-import { useConnectionStatus, useFeature } from "@/state/hooks";
+import { agentName, takesPictures } from "@/features/inbox/model";
+import { useAgent, useConnectionStatus, useFeature } from "@/state/hooks";
 import { getSession } from "@/state/stores";
 import { useColors, useTypeScale } from "@/theme/appearance";
 import { fonts } from "@/theme/tokens";
@@ -104,7 +105,9 @@ export function Composer({ terminal, gate, fresh, background }: { terminal: stri
   const hold = pictureHold(pictures);
   const canSend = hasMessage(text, pictures) && !closed && !offline && !!gate && fresh && !sending && !unsent;
   // A bridge from before 0.4.0 can't take pictures: no button at all, not a disabled one.
-  const picturesOn = useFeature("pictures");
+  const program = useAgent(terminal)?.program;
+  const who = agentName(program);
+  const picturesOn = useFeature("pictures") && takesPictures(program);
   const canAttach = attachAllowed({ feature: picturesOn, closed: !!closed, offline, pictures });
   // The text the notice shows, as of the last commit (what the person can have seen).
   const shown = useRef<string | null>(null);
@@ -183,7 +186,8 @@ export function Composer({ terminal, gate, fresh, background }: { terminal: stri
 
   const stop = () => {
     haptic("warning");
-    Alert.alert("Stop Claude?", "Claude stops the current step. The prompt it was working on goes back into its input box.", [
+    const Who = who.replace(/^t/, "T");
+    Alert.alert(`Stop ${who}?`, program === "codex" ? "Codex stops the current step and waits for your next message." : `${Who} stops the current step. The prompt it was working on goes back into its input box.`, [
       { text: "Keep working", style: "cancel" },
       {
         text: "Stop",
@@ -281,7 +285,7 @@ export function Composer({ terminal, gate, fresh, background }: { terminal: stri
                 }}
                 editable={!closed && !offline}
                 multiline
-                placeholder={closed ? "Can't send right now" : offline ? "Connecting…" : pictures.length ? "Add a message" : working ? "Queue a message" : "Message Claude"}
+                placeholder={closed ? "Can't send right now" : offline ? "Connecting…" : pictures.length ? "Add a message" : working ? "Queue a message" : `Message ${who}`}
                 placeholderTextColor={colors["fg-subtle"]}
                 selectionColor={colors.accent}
                 cursorColor={colors.accent}
@@ -306,7 +310,7 @@ export function Composer({ terminal, gate, fresh, background }: { terminal: stri
           {working && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Stop Claude"
+              accessibilityLabel={`Stop ${who}`}
               disabled={stopping}
               onPress={stop}
               className="size-11 items-center justify-center rounded-full border border-border bg-surface-2 active:bg-surface-3"

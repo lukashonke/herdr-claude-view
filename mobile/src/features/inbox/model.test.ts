@@ -4,7 +4,7 @@ import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
 import { spaceColors } from "@/theme/tokens";
 import { readSavedPrefs, setShowOption } from "./options";
 import { avatarLetter, colorForName, gitTail, lapseHold, pickWorkspace, setMatchMac, shownWorkspace, type WorkspacePrefs } from "./spaces";
-import { agentsInWorkspace, workspaceCounts, buildInbox, findRanges, keepUnchanged, matchAgent, parentsWithHelpers, sectionOf, spaceLine, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
+import { agentName, takesPictures, agentsInWorkspace, workspaceCounts, buildInbox, findRanges, keepUnchanged, matchAgent, parentsWithHelpers, sectionOf, spaceLine, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
 
 const agent = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal">): AgentSummary => ({
   program: "claude-code",
@@ -647,5 +647,12 @@ describe("keepUnchanged", () => {
     const items = build(fleet());
     expect(keepUnchanged(null, items)).toBe(items);
     expect(keepUnchanged([], items)).toBe(items);
+  });
+});
+
+describe("what the chat calls the agent", () => {
+  it("names Claude and Codex, and keeps pictures to Claude", () => {
+    expect([agentName("claude-code"), agentName(undefined), agentName("codex"), agentName("opencode")]).toEqual(["Claude", "Claude", "Codex", "the agent"]);
+    expect([takesPictures("claude-code"), takesPictures(undefined), takesPictures("codex")]).toEqual([true, true, false]);
   });
 });

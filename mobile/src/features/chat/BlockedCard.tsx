@@ -15,7 +15,9 @@ import { ActivityIndicator, Pressable, ScrollView, View, type ScrollViewInstance
 import type { AnswerBody, Prompt, SessionMeta } from "@/client/protocol";
 import { haptic } from "@/lib/haptics";
 import { cn } from "@/lib/cn";
+import { agentName } from "@/features/inbox/model";
 import { useConnection } from "@/state/connect";
+import { useAgent } from "@/state/hooks";
 import { useColors } from "@/theme/appearance";
 import { Button, Icon, IconButton, Icons, Text, TextField } from "@/ui";
 import { detailParts, isStepwise, PLAN_TITLE, stepActions } from "./prompt";
@@ -31,13 +33,14 @@ const ANSWER_MAX = 2000;
  *  options wait for a fresh meta, since the dialog may have been answered at the desktop. */
 export function BlockedCard({ terminal, meta, stale = false, onShowScreen, maxHeight }: { terminal: string; meta: SessionMeta; stale?: boolean; onShowScreen: () => void; maxHeight: number }) {
   const p = meta.prompt;
+  const who = agentName(useAgent(terminal)?.program).replace(/^t/, "T");
   if (!p)
     return (
       <View className="mx-3 my-2 flex-row items-center gap-3 rounded-lg border border-blocked/30 bg-blocked-soft px-3.5 py-3">
         <Icon icon={Icons.AlertTriangle} size={18} tone="blocked-text" />
         <View className="min-w-0 flex-1">
           <Text variant="label" weight="semibold" tone="blocked">
-            Claude is waiting in the terminal
+            {who} is waiting in the terminal
           </Text>
           <Text variant="label" tone="blocked" className="opacity-90">
             This dialog can't be answered here. Answer it on the screen.

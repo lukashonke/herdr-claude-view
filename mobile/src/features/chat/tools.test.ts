@@ -9,6 +9,8 @@ describe("tool titles", () => {
   it("names each call by verb and target", () => {
     expect(toolTitle(tool("Read", { file_path: `${CWD}/src/cart.ts` }), CWD)).toBe("Read cart.ts");
     expect(toolTitle(tool("Bash", { command: "npm test\nmore" }), CWD)).toBe("Ran npm test");
+    // Codex's file removal, as the bridge names it.
+    expect(toolTitle(tool("Delete", { file_path: `${CWD}/src/old.ts` }), CWD)).toBe("Deleted old.ts");
     expect(toolTitle(tool("Grep", { pattern: "applyCoupon" }), CWD)).toBe("Searched for applyCoupon");
     expect(toolTitle(tool("WebSearch", { query: "expo 58" }), CWD)).toBe("Searched the web for expo 58");
     expect(toolTitle(tool("mcp__claude_ai_Slack__send", { channel: "general" }), CWD)).toBe("Slack · send general");

@@ -112,7 +112,7 @@ function CommandRow({ entry }: { entry: Of<"command"> }) {
 
 function PendingRow({ entry }: { entry: Of<"pending"> }) {
   const s = entry.send;
-  const label = s.state === "sending" ? "Sending…" : s.state === "queued" ? "Queued · Claude reads it after the current step" : "Sent";
+  const label = s.state === "sending" ? "Sending…" : s.state === "queued" ? "Queued · read after the current step" : "Sent";
   return (
     <View className="items-end gap-1 pb-2 pt-5">
       {!!s.pictures?.length && <MessagePictures local={s.pictures} dim />}

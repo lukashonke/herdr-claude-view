@@ -13,7 +13,7 @@ export type ToolKind = "command" | "read" | "edit" | "search" | "web" | "skill" 
 export function kindOf(name: string): ToolKind {
   if (/^(Bash|BashOutput|KillShell|KillBash|TaskOutput|TaskStop)$/.test(name)) return "command";
   if (name === "Read") return "read";
-  if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(name)) return "edit";
+  if (/^(Edit|MultiEdit|Write|NotebookEdit|Delete)$/.test(name)) return "edit";
   if (/^(Grep|Glob|LS)$/.test(name)) return "search";
   if (/^(WebFetch|WebSearch)$/.test(name)) return "web";
   if (name === "Skill") return "skill";
@@ -84,6 +84,7 @@ const RUNNING: Record<string, string> = {
   Edit: "Editing",
   MultiEdit: "Editing",
   Write: "Writing",
+  Delete: "Deleting",
   NotebookEdit: "Editing",
   Grep: "Searching for",
   Glob: "Listing",
@@ -105,6 +106,7 @@ const VERBS: Record<string, string> = {
   Edit: "Edited",
   MultiEdit: "Edited",
   Write: "Wrote",
+  Delete: "Deleted",
   NotebookEdit: "Edited",
   Grep: "Searched for",
   Glob: "Listed",
@@ -138,6 +140,7 @@ function describeDone(b: ToolBlock, cwd?: string | null): ToolLine {
     case "Edit":
     case "MultiEdit":
     case "Write":
+    case "Delete": // Codex removing a file
     case "NotebookEdit": {
       const [name, dir] = splitPath(i.file_path ?? i.notebook_path, cwd);
       return { verb: verb!, target: name, mono: true, detail: dir || undefined };

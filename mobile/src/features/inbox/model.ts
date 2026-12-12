@@ -72,6 +72,16 @@ export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "pre
   return { lead: null, leadTone: null, text: preview ?? msg ?? (a.state === "done" ? "Finished" : "No reply yet") };
 }
 
+/** What the chat calls the agent: "Claude", "Codex"; "the agent" for any other program. */
+export function agentName(program: string | undefined): string {
+  if (program === undefined || program === "claude-code") return "Claude";
+  if (program === "codex") return "Codex";
+  return "the agent";
+}
+
+/** Only Claude Code takes pasted pictures; a chat of an agent not listed yet is taken for Claude's. */
+export const takesPictures = (program: string | undefined) => program === undefined || program === "claude-code";
+
 /** A terminal started from the phone that runs no agent (yet): a plain shell. */
 export function isShell(a: Partial<Pick<AgentSummary, "program">>): boolean {
   return a.program === "shell";

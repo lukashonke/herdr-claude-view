@@ -104,7 +104,7 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
             <View className="gap-3 pb-1 pt-1">
               <Text weight="medium">Interrupt this agent?</Text>
               <Text tone="muted">
-                It stops what it is doing, like pressing Esc in the terminal. Claude Code puts the last prompt back into its input box.
+                It stops what it is doing, like pressing Esc in the terminal.{a.program === "claude-code" ? " Claude Code puts the last prompt back into its input box." : ""}
               </Text>
               {!!error && <Banner tone="error" title="Couldn't interrupt" message={error} />}
               <View className="flex-row justify-end gap-2 pt-1">
