@@ -52,9 +52,9 @@ export interface AgentSummary {
    *  that runs no agent (yet). A shell's `title`: its name, else its desktop tab's name unless
    *  that is only the tab's number, else its folder's name. */
   program: string;
-  /** True when the chat view works for it: Claude Code with a transcript, or (from 0.5.3) Codex
-   *  and (from 0.5.4) Antigravity once they have a conversation, which starts with the first
-   *  message. Else: screen view only. */
+  /** True when the chat view works for it: Claude Code, (from 0.5.3) Codex and (from 0.5.4)
+   *  Antigravity. From 0.5.8 also before the agent has a conversation (a new agent starts one
+   *  with its first message): the chat is then empty. Else: screen view only. */
   chat: boolean;
   /** Best name for a row: session title, else tab name, else the folder name. Never empty. */
   title: string;

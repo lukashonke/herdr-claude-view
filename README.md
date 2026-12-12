@@ -173,6 +173,14 @@ the machine's name.
   agents, a shell) relies on herdr's own guards: `hc send` waits for the person's unsent draft
   there (up to 60 s) and refuses a program that reports itself blocked. Keys are limited to a
   fixed list (`KeyName`). Interrupt works only while the agent is working.
+- **A new agent opens as a chat at once.** Claude Code, Codex and Antigravity all start their
+  conversation file with the first message. Until one is found the bridge serves an empty chat
+  (a session with no id) that takes that first message; the real conversation replaces it when
+  it appears.
+- **A new terminal starts where the space works.** The folder is the one most of the space's
+  live terminals are in, each by its program's folder (`hc get`'s `foreground.cwd`) or else its
+  shell's; the first on a tie. The Herdr app's own folder for a space follows whichever terminal
+  last moved, so it is only the fallback, and the home folder after it.
 - **Codex has a chat too.** Codex keeps each conversation in
   `~/.codex/sessions/<y>/<m>/<d>/rollout-….jsonl`, written by its background app server from the
   first message on, so nothing ties the terminal's process to the file. The bridge finds the
@@ -183,7 +191,7 @@ the machine's name.
   `event_msg` items become the same display ops as Claude's: messages, commands with their
   output, file changes as edits, "Worked for …", "Interrupted". Sending and interrupting use
   herdr's own guards; a blocked Codex (an approval) is answered on the screen view, and pictures
-  stay Claude-only. Before its first message a Codex terminal opens on the screen view.
+  stay Claude-only.
 - **So does Antigravity (`agy`).** agy writes a readable log of each conversation, one finished
   step per line: `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`.
   Which conversation a terminal holds comes from the agy process itself (`lsof`): the

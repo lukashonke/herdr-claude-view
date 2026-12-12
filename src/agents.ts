@@ -94,7 +94,8 @@ export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek 
   return {
     terminal: t.address,
     program,
-    chat: CHAT_PROGRAMS.has(program) && !!session && !!peek,
+    // Also before the agent has a conversation (a new one): the chat is empty and takes the first message.
+    chat: CHAT_PROGRAMS.has(program),
     // An unnamed tab is only numbered by the desktop: a shell is better known by its folder.
     title: (shell && (t.name || (tab && !/^\d+$/.test(tab) ? tab : "") || (cwd ? basename(cwd) : ""))) || peek?.title || t.labels?.["session.name"] || tab || (cwd ? basename(cwd) : "") || t.name || t.address,
     space,

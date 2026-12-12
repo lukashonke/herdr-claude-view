@@ -407,7 +407,7 @@ describe("inbox", () => {
       preview: "Done.",
     });
     const bare = summarize(t({ status: { app: "codex", state: "thinking" } }), null, null);
-    expect([bare.title, bare.state, bare.chat, bare.space, bare.started]).toEqual(["shop", "unknown", false, null, 0]);
+    expect([bare.title, bare.state, bare.chat, bare.space, bare.started]).toEqual(["shop", "unknown", true, null, 0]) // a new agent: an empty chat;
     expect(whereOf(t({ labels: { where: "a / b / c" } }))).toEqual({ space: "a", tab: "b / c" });
   });
 

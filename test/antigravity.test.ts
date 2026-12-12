@@ -112,7 +112,7 @@ describe("an agy terminal's feed and meta", () => {
     expect(((await feed.history(last.earlier, 1)) as OpsPage).ops[0]).toMatchObject({ block: { text: "first" } });
 
     const none = new Sessions(fakeInbox([t]), { pickAntigravity: () => null }).get(t.address)!;
-    expect(await none.history(null, 1)).toEqual({ error: "Antigravity has no conversation yet: send its first message here" });
+    expect(await none.history(null, 1)).toEqual({ ops: [], earlier: null });
   });
 
   test("the gate is herdr's own", () => {

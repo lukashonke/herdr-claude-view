@@ -186,18 +186,19 @@ export class SessionFeed {
     }
     const root = t.pid ?? t.foreground?.pid ?? undefined;
     const cwd = t.foreground?.cwd ?? t.cwd;
-    const next =
+    const found =
       app === "codex"
         ? (this.o.pickCodex ?? pickCodexSession)(this.terminal, root, cwd)
         : app === "antigravity"
           ? (this.o.pickAntigravity ?? pickAntigravitySession)(this.terminal, root, cwd)
           : (this.o.pick ?? pickSession)(this.terminal, infoOf(t), this.app === app ? this.session : null);
-    // Codex and Antigravity start their conversation with the first message, not before.
-    if (!next) return this.setUnavailable(app === "claude-code" ? "No Claude session found for this terminal" : `${app === "codex" ? "Codex" : "Antigravity"} has no conversation yet: send its first message here`);
+    // No conversation yet (a new agent: they all start theirs with the first message): an empty
+    // chat, so the first message can be sent from it. The real one takes over once it is found.
+    const next = found ?? { path: "", sessionId: "", cwd: cwd ?? "", guess: false };
     if (next.path !== this.session?.path) {
       this.app = app;
       this.session = next;
-      this.tail = new Tail(next.path);
+      this.tail = next.path ? new Tail(next.path) : null;
       this.restart();
       this.unavailable = null;
     }
@@ -211,6 +212,10 @@ export class SessionFeed {
 
   /** Reads one slice of the transcript. */
   private step() {
+    if (this.session && !this.session.path && !this.loaded) {
+      this.loaded = true; // nothing to read: the empty chat is ready
+      for (const w of this.watchers) this.greet(w);
+    }
     if (!this.session || !this.tail) return;
     const lines = this.tail.read(this.o.slice ?? SLICE);
     if (lines === null) {

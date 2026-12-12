@@ -158,7 +158,7 @@ describe("a Codex terminal's feed and meta", () => {
   test("no conversation yet", async () => {
     const t = agent("hcv-test-nowhere-codex2", { status: { app: "codex", state: "idle" } });
     const feed = new Sessions(fakeInbox([t]), { pickCodex: () => null }).get(t.address)!;
-    expect(await feed.history(null, 1)).toEqual({ error: "Codex has no conversation yet: send its first message here" });
+    expect(await feed.history(null, 1)).toEqual({ ops: [], earlier: null }); // an empty chat, ready for the first message
   });
 
   test("the gate is herdr's own, and Codex's background terminals are counted", () => {
