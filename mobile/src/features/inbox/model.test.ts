@@ -652,7 +652,7 @@ describe("keepUnchanged", () => {
 
 describe("what the chat calls the agent", () => {
   it("names Claude and Codex, and keeps pictures to Claude", () => {
-    expect([agentName("claude-code"), agentName(undefined), agentName("codex"), agentName("opencode")]).toEqual(["Claude", "Claude", "Codex", "the agent"]);
+    expect([agentName("claude-code"), agentName(undefined), agentName("codex"), agentName("antigravity"), agentName("opencode")]).toEqual(["Claude", "Claude", "Codex", "Antigravity", "the agent"]);
     expect([takesPictures("claude-code"), takesPictures(undefined), takesPictures("codex")]).toEqual([true, true, false]);
   });
 });

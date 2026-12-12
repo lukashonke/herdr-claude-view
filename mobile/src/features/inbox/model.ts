@@ -76,6 +76,7 @@ export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "pre
 export function agentName(program: string | undefined): string {
   if (program === undefined || program === "claude-code") return "Claude";
   if (program === "codex") return "Codex";
+  if (program === "antigravity") return "Antigravity";
   return "the agent";
 }
 

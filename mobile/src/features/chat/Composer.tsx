@@ -187,7 +187,7 @@ export function Composer({ terminal, gate, fresh, background }: { terminal: stri
   const stop = () => {
     haptic("warning");
     const Who = who.replace(/^t/, "T");
-    Alert.alert(`Stop ${who}?`, program === "codex" ? "Codex stops the current step and waits for your next message." : `${Who} stops the current step. The prompt it was working on goes back into its input box.`, [
+    Alert.alert(`Stop ${who}?`, program === "codex" || program === "antigravity" ? `${Who} stops the current step and waits for your next message.` : `${Who} stops the current step. The prompt it was working on goes back into its input box.`, [
       { text: "Keep working", style: "cancel" },
       {
         text: "Stop",
