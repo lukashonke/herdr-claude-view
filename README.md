@@ -191,7 +191,10 @@ the machine's name.
   (`log/cli-….log`, open all its life) named last (`src/antigravity.ts`). Its steps become the
   same ops: the prompt, thinking, replies, tool calls named like Claude's where they match
   (commands, reads, edits, searches) with their results in order, background-task results as
-  notices. Sending, interrupting, dialogs and pictures: as for Codex.
+  notices. Sending, interrupting and pictures: as for Codex. Its permission request ("Run this
+  command?") and its folder trust question are read off the screen as buttons
+  (`src/agyprompt.ts`); agy's lists take no digits, so an answer moves the cursor to the option
+  and presses Enter.
 - **A grey suggestion is not a draft.** `hc read` gives plain text, where Claude's prompt
   suggestion reads like typing. When the box holds text, the bridge looks once more through a
   watch-only attach (`hc attach --observe`: it never types or resizes), which paints the screen

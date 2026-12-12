@@ -117,6 +117,6 @@ describe("an agy terminal's feed and meta", () => {
 
   test("the gate is herdr's own", () => {
     expect(metaOf({ state: "live", status: { app: "antigravity", state: "idle" } }, "> \n? for shortcuts", "t")).toEqual({ title: "t", state: "idle", input: { ok: true, working: false }, prompt: null });
-    expect(metaOf({ state: "live", status: { app: "antigravity", state: "blocked" } }, "Run this command?", "t").prompt).toBeNull();
+    expect(metaOf({ state: "live", status: { app: "antigravity", state: "blocked" } }, "Something else?", "t").prompt).toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import { infoOf, type Inbox } from "./agents.ts";
 import { AntigravityTranscript, pickAntigravitySession } from "./antigravity.ts";
 import { CodexTranscript, pickCodexSession } from "./codex.ts";
 import { Transcript, type Op } from "./parse.ts";
+import { readAgyDialog } from "./agyprompt.ts";
 import { parsePrompt } from "./prompt.ts";
 import type { AgentState, Gate, OpsPage, ServerFrame, SessionMeta } from "./protocol.ts";
 import { pickSession, type Session } from "./resolve.ts";
@@ -299,7 +300,8 @@ export function metaOf(t: any, screen: unknown, title: string): SessionMeta {
   // Claude Code: its input box is read off the screen. Any other program: herdr's own guards.
   const claude = !(t?.state === "live" && (t.status?.app === "codex" || t.status?.app === "antigravity"));
   const input: Gate = claude ? (gateOf(t, typeof screen === "string" ? screen : undefined) ?? { ok: false, reason: "Can't read the terminal's screen" }) : plainGate(t);
-  const prompt = claude && state === "blocked" && typeof screen === "string" ? parsePrompt(screen, t.status, blockedState(t)) : null;
+  const read = claude ? parsePrompt : t.status?.app === "antigravity" ? (s: string, st: any, salt: string) => readAgyDialog(s, st, salt)?.prompt ?? null : null;
+  const prompt = read && state === "blocked" && typeof screen === "string" ? read(screen, t.status, blockedState(t)) : null;
   const background = typeof screen === "string" ? backgroundOf(screen) : [];
   return { title, state, input, prompt, ...(background.length ? { background } : {}) };
 }

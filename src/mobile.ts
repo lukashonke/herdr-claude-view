@@ -13,6 +13,7 @@ import { Inbox, type HerdrTerminal } from "./agents.ts";
 import { hc, hcError, hcOn, isLocal, json, type HcResult } from "./hc.ts";
 import { clearDraft, MAX_MESSAGE, sendMessage, sendPictures, sendPlain } from "./input.ts";
 import { checkManageBody, manageSpace, manageTab } from "./manage.ts";
+import { readAgyDialog } from "./agyprompt.ts";
 import { answerPlan, checkAnswer, readDialog, type Answer } from "./prompt.ts";
 import type { ActionResult, Attachment, ClientFrame, Feature, Health, KeyName, NewSpace, NewTerminal, Screen, ServerFrame } from "./protocol.ts";
 import { STATE_DIR, validTerminal } from "./resolve.ts";
@@ -403,9 +404,10 @@ export class Mobile {
     ]);
     if (t?.status?.state !== "blocked") {
       this.answered.delete(terminal);
-      return action(409, "Claude isn't waiting for an answer any more");
+      return action(409, "The agent isn't waiting for an answer any more");
     }
-    const dialog = typeof screen === "string" ? readDialog(screen, t.status, blockedState(t)) : null;
+    const read = t.status?.app === "antigravity" ? readAgyDialog : readDialog;
+    const dialog = typeof screen === "string" ? read(screen, t.status, blockedState(t)) : null;
     if (!dialog) return action(409, "The dialog on the screen can't be read; answer it from the screen");
     const plan = answerPlan(dialog, answer);
     if ("refuse" in plan) return action(409, plan.refuse);

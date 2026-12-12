@@ -119,7 +119,7 @@ describe("answer", () => {
     const p = blockedOn("ls", 1_700_000_100_000, 6)!;
     hcFake.clear();
     blockedOn("ls", 1_700_000_100_000, 6, "working");
-    expect((await m.post(`/m/t/${T}/answer`, { option: p.options[0]!.id }))[1].reason).toBe("Claude isn't waiting for an answer any more");
+    expect((await m.post(`/m/t/${T}/answer`, { option: p.options[0]!.id }))[1].reason).toBe("The agent isn't waiting for an answer any more");
     blockedOn("ls", 1_700_000_100_000, 6);
     hcFake.set(`read.${T}`, { text: dialog("ls").slice(dialog("ls").indexOf(" ls")) }); // the top scrolled off
     expect(await m.post(`/m/t/${T}/answer`, { option: p.options[0]!.id })).toEqual([409, { ok: false, reason: "The dialog on the screen can't be read; answer it from the screen" }]);

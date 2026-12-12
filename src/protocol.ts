@@ -155,7 +155,8 @@ export interface Sidebar {
 export type Gate = { ok: true; working: boolean } | { ok: false; reason: string; draft?: string; unsent?: true; unconfirmed?: true };
 
 /**
- * A blocked agent's dialog, read off the terminal screen, as buttons.
+ * A blocked agent's dialog, read off the terminal screen, as buttons. Claude Code's dialogs, and
+ * (from 0.5.7) Antigravity's permission request and folder trust question; never Codex's.
  *
  * From 0.5.0 also (the fields below marked so; an older bridge never sends them):
  * - a dialog with several questions, one step at a time: `steps` names them all, the dialog shown
