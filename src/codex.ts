@@ -233,12 +233,15 @@ export function parsePs(out: string): Proc[] {
 }
 
 /** The Codex program under a terminal's root process: the root itself, or its nearest descendant. */
-export function codexUnder(procs: Proc[], root: number): Proc | null {
+export const codexUnder = (procs: Proc[], root: number) => under(procs, root, isCodex);
+
+/** The first process, from `root` down its descendants level by level, that `is` the program. */
+export function under(procs: Proc[], root: number, is: (p: Proc) => boolean): Proc | null {
   const kids = new Map<number, Proc[]>();
   for (const p of procs) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p]);
   let level = procs.filter((p) => p.pid === root);
   for (let depth = 0; level.length && depth < 8; depth++) {
-    const hit = level.find(isCodex);
+    const hit = level.find(is);
     if (hit) return hit;
     level = level.flatMap((p) => kids.get(p.pid) ?? []);
   }
@@ -339,7 +342,7 @@ export function rolloutsOf(cwd: string, since: number, home = codexHome()): Roll
   return out;
 }
 
-function run(cmd: string[]): string {
+export function run(cmd: string[]): string {
   try {
     const p = Bun.spawnSync(cmd, { stderr: "ignore" });
     return p.exitCode === 0 ? p.stdout.toString() : "";
@@ -364,18 +367,25 @@ const FRESH = 3_000; // one look stands this long: the lookup runs ps and walks 
 const picks = new Map<string, { at: number; session: Session | null }>();
 let table: { at: number; procs: Proc[] } | null = null;
 
+/** Every process, from one `ps` that stands for a few seconds. */
+export function processes(): Proc[] {
+  const now = Date.now();
+  if (!table || now - table.at >= FRESH) table = { at: now, procs: parsePs(run(["ps", "-ax", "-ww", "-o", "pid=,ppid=,lstart=,command="])) };
+  return table.procs;
+}
+
 /** The Codex conversation in a terminal, or null (none yet: Codex writes the file with the first
  *  message). `root`: the terminal's own process. Cached for a few seconds per terminal. */
 export function pickCodexSession(terminal: string, root: number | undefined, fallbackCwd?: string): Session | null {
   const now = Date.now();
   const hit = picks.get(terminal);
   if (hit && now - hit.at < FRESH) return hit.session;
-  if (!table || now - table.at >= FRESH) table = { at: now, procs: parsePs(run(["ps", "-ax", "-ww", "-o", "pid=,ppid=,lstart=,command="])) };
+  const procs = processes();
   let session: Session | null = null;
-  const me = root ? codexUnder(table.procs, root) : null;
+  const me = root ? codexUnder(procs, root) : null;
   const cwd = me ? (cwdOf(me) ?? fallbackCwd) : undefined;
   if (me && cwd) {
-    const others = table.procs.filter((p) => p.pid !== me.pid && isCodex(p) && cwdOf(p) === cwd).map((p) => p.started);
+    const others = procs.filter((p) => p.pid !== me.pid && isCodex(p) && cwdOf(p) === cwd).map((p) => p.started);
     const chosen = chooseRollout(rolloutsOf(cwd, me.started - SLACK), me.started, others);
     if (chosen) session = { path: chosen.rollout.path, sessionId: chosen.rollout.id, cwd, guess: chosen.guess, at: chosen.rollout.created };
   }
