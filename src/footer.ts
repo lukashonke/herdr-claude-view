@@ -4,7 +4,8 @@
 // tasks", and "agents" counts the agents of the session as its own list below the line does.
 import type { Background } from "./protocol.ts";
 
-const SEGMENT = /^(\d{1,4}) (shells?|bash(?:es)?|background tasks?|tasks?|monitors?|workflows?|agents?)$/;
+// Codex counts its own on the line above its input box: "1 background terminal running · /ps to view".
+const SEGMENT = /^(\d{1,4}) (shells?|bash(?:es)?|background tasks?|background terminals?|tasks?|monitors?|workflows?|agents?)(?: running)?$/;
 /** The mode line is the last or the last but one line; under it only the agent list can follow. */
 const LOOK_BACK = 14;
 

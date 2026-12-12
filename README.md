@@ -173,6 +173,17 @@ the machine's name.
   agents, a shell) relies on herdr's own guards: `hc send` waits for the person's unsent draft
   there (up to 60 s) and refuses a program that reports itself blocked. Keys are limited to a
   fixed list (`KeyName`). Interrupt works only while the agent is working.
+- **Codex has a chat too.** Codex keeps each conversation in
+  `~/.codex/sessions/<y>/<m>/<d>/rollout-….jsonl`, written by its background app server from the
+  first message on, so nothing ties the terminal's process to the file. The bridge finds the
+  Codex program under the terminal's shell (`ps`), its folder (`lsof`), and takes the thread
+  made in that folder since the program started (the newest one, so `/new` is followed), or the
+  thread written since when it resumed an older one (`src/codex.ts`). Two Codex programs in one
+  folder are told apart by their start times, and the session is then marked a guess. The file's
+  `event_msg` items become the same display ops as Claude's: messages, commands with their
+  output, file changes as edits, "Worked for …", "Interrupted". Sending and interrupting use
+  herdr's own guards; a blocked Codex (an approval) is answered on the screen view, and pictures
+  stay Claude-only. Before its first message a Codex terminal opens on the screen view.
 - **A grey suggestion is not a draft.** `hc read` gives plain text, where Claude's prompt
   suggestion reads like typing. When the box holds text, the bridge looks once more through a
   watch-only attach (`hc attach --observe`: it never types or resizes), which paints the screen

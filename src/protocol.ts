@@ -52,7 +52,8 @@ export interface AgentSummary {
    *  that runs no agent (yet). A shell's `title`: its name, else its desktop tab's name unless
    *  that is only the tab's number, else its folder's name. */
   program: string;
-  /** True when the chat view works for it (Claude Code with a transcript). Else: screen view only. */
+  /** True when the chat view works for it: Claude Code with a transcript, or (from 0.5.3) Codex
+   *  once it has a conversation file, which it writes with its first message. Else: screen view only. */
   chat: boolean;
   /** Best name for a row: session title, else tab name, else the folder name. Never empty. */
   title: string;
@@ -203,7 +204,8 @@ export interface PromptOption {
  *  `move`; before, only `option`. */
 export type AnswerBody = { option: string; text?: string } | { move: "back" | "next" };
 
-/** One count from Claude Code's own mode line, in its words: `{ count: 6, label: "background tasks" }`. */
+/** One count from Claude Code's own mode line, in its words: `{ count: 6, label: "background tasks" }`.
+ *  Codex: its "1 background terminal running" as `{ count: 1, label: "background terminal" }`. */
 export interface Background {
   count: number;
   label: string;
@@ -266,7 +268,7 @@ export type ServerFrame =
 //      With `overDraft: true`, text in the box doesn't refuse it: a grey suggestion is replaced by
 //      the message; typed text is kept and the message is appended right after it, with no space
 //      or newline between, and both are submitted together.
-//      Any other live terminal (codex, other agents, a shell): herdr's own guards only. The text
+//      Any other live terminal (Codex, other agents, a shell): herdr's own guards only. The text
 //      waits for the person's unsent draft there (up to 60 s), and a program that reports itself
 //      blocked is refused. `working` comes from herdr's status, false when the program reports none.
 // POST /m/t/:id/interrupt                     -> ActionResult

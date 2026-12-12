@@ -4,9 +4,10 @@
 
 import { backgroundOf } from "./footer.ts";
 import { withoutSuggestion } from "./ghost.ts";
-import { gateOf } from "./input.ts";
+import { gateOf, plainGate } from "./input.ts";
 import { hcOn, json } from "./hc.ts";
 import { infoOf, type Inbox } from "./agents.ts";
+import { CodexTranscript, pickCodexSession } from "./codex.ts";
 import { Transcript, type Op } from "./parse.ts";
 import { parsePrompt } from "./prompt.ts";
 import type { AgentState, Gate, OpsPage, ServerFrame, SessionMeta } from "./protocol.ts";
@@ -45,6 +46,7 @@ interface Watcher {
 /** For tests: which transcript a terminal shows, and the slice size. */
 export interface FeedOptions {
   pick?: typeof pickSession;
+  pickCodex?: typeof pickCodexSession;
   slice?: number;
   /** Which picture files are the phone's attachments (see TranscriptOptions). */
   attachmentOf?: (path: string) => string | null;
@@ -53,7 +55,8 @@ export interface FeedOptions {
 export class SessionFeed {
   private session: Session | null = null;
   private tail: Tail | null = null;
-  private tr: Transcript;
+  private tr: Transcript | CodexTranscript;
+  private codex = false; // the program in the terminal is Codex, not Claude Code
   private ops: Op[] = [];
   private gen = ++generations;
   private loaded = false; // the transcript has been read at least once (it may not exist yet)
@@ -75,7 +78,7 @@ export class SessionFeed {
     this.tr = this.transcript();
   }
 
-  private transcript = () => new Transcript({ attachmentOf: this.o.attachmentOf });
+  private transcript = () => (this.codex ? new CodexTranscript() : new Transcript({ attachmentOf: this.o.attachmentOf }));
 
   /** Sends the latest turns, then live changes, until the returned function is called. */
   watch(send: Send, turns = DEFAULT_TURNS): () => void {
@@ -173,12 +176,18 @@ export class SessionFeed {
   private tick() {
     if (!this.inbox.isLoaded) return;
     const t = this.inbox.terminal(this.terminal);
-    if (!t || t.state !== "live" || t.status?.app !== "claude-code") {
-      return this.setUnavailable(t?.status?.app ? `No chat view for ${t.status.app}: use the screen` : "Claude isn't running in this terminal");
+    const app = t?.state === "live" ? t.status?.app : undefined;
+    if (!t || (app !== "claude-code" && app !== "codex")) {
+      return this.setUnavailable(app ? `No chat view for ${app}: use the screen` : "Claude isn't running in this terminal");
     }
-    const next = (this.o.pick ?? pickSession)(this.terminal, infoOf(t), this.session);
-    if (!next) return this.setUnavailable("No Claude session found for this terminal");
+    const codex = app === "codex";
+    const next = codex
+      ? (this.o.pickCodex ?? pickCodexSession)(this.terminal, t.pid ?? t.foreground?.pid ?? undefined, t.foreground?.cwd ?? t.cwd)
+      : (this.o.pick ?? pickSession)(this.terminal, infoOf(t), this.codex ? null : this.session);
+    // Codex writes its conversation file with the first message, not before.
+    if (!next) return this.setUnavailable(codex ? "Codex has no conversation yet: send its first message here" : "No Claude session found for this terminal");
     if (next.path !== this.session?.path) {
+      this.codex = codex;
       this.session = next;
       this.tail = new Tail(next.path);
       this.restart();
@@ -251,7 +260,11 @@ export class SessionFeed {
     try {
       const [t, screen] = await Promise.all([
         hcOn("get", this.terminal).then((r) => json(r.out)),
-        hcOn("read", this.terminal).then((r) => withoutSuggestion(this.terminal, json(r.out)?.text, SUGGESTION_MEMO_MS)),
+        hcOn("read", this.terminal).then((r) => {
+          const text = json(r.out)?.text;
+          // Claude Code's grey suggestion is its own; another program's screen is taken as it reads.
+          return this.inbox.terminal(this.terminal)?.status?.app === "claude-code" ? withoutSuggestion(this.terminal, text, SUGGESTION_MEMO_MS) : text;
+        }),
       ]);
       this.setMeta(metaOf(t, screen, this.tr.title || this.inbox.terminal(this.terminal)?.labels?.["session.name"] || ""));
     } finally {
@@ -276,8 +289,10 @@ export const blockedState = (t: any) => `${t?.status_ms ?? ""}:${t?.turn ?? ""}`
 export function metaOf(t: any, screen: unknown, title: string): SessionMeta {
   const st = t?.status?.state;
   const state: AgentState = ["idle", "working", "done", "blocked", "error"].includes(st) ? st : "unknown";
-  const input: Gate = gateOf(t, typeof screen === "string" ? screen : undefined) ?? { ok: false, reason: "Can't read the terminal's screen" };
-  const prompt = state === "blocked" && typeof screen === "string" ? parsePrompt(screen, t.status, blockedState(t)) : null;
+  // Claude Code: its input box is read off the screen. Any other program: herdr's own guards.
+  const claude = !(t?.state === "live" && t.status?.app === "codex");
+  const input: Gate = claude ? (gateOf(t, typeof screen === "string" ? screen : undefined) ?? { ok: false, reason: "Can't read the terminal's screen" }) : plainGate(t);
+  const prompt = claude && state === "blocked" && typeof screen === "string" ? parsePrompt(screen, t.status, blockedState(t)) : null;
   const background = typeof screen === "string" ? backgroundOf(screen) : [];
   return { title, state, input, prompt, ...(background.length ? { background } : {}) };
 }

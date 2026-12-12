@@ -5,6 +5,7 @@
 import type { Subprocess } from "bun";
 import { closeSync, openSync, readSync, statSync } from "fs";
 import { basename } from "path";
+import { peekLine, pickCodexSession } from "./codex.ts";
 import { hcEnv, hcOn, isLocal, json } from "./hc.ts";
 import type { AgentState, AgentSummary, BlockKind } from "./protocol.ts";
 import { pickSession, type Session, type TerminalInfo } from "./resolve.ts";
@@ -30,6 +31,8 @@ export interface HerdrTerminal {
   status_ms?: number | null;
   created_ms?: number | null;
   foreground?: { pid?: number; cwd?: string; argv?: string[] } | null;
+  /** The terminal's own (root) process. */
+  pid?: number | null;
 }
 
 export const infoOf = (t: HerdrTerminal): TerminalInfo => ({
@@ -44,6 +47,16 @@ export const infoOf = (t: HerdrTerminal): TerminalInfo => ({
 
 /** The label on terminals started from the phone (src/terminals.ts): listed while they live. */
 export const PHONE_LABEL = "hcv.phone";
+
+/** The programs whose conversation the chat view can show. */
+export const CHAT_PROGRAMS = new Set(["claude-code", "codex"]);
+
+/** Which conversation a terminal's program writes; null when none can be found (yet). */
+export function sessionOf(t: HerdrTerminal, current: Session | null): Session | null {
+  if (t.status?.app === "claude-code") return pickSession(t.address, infoOf(t), current);
+  if (t.status?.app === "codex") return pickCodexSession(t.address, t.pid ?? t.foreground?.pid ?? undefined, t.foreground?.cwd ?? t.cwd);
+  return null;
+}
 
 const STATES = new Set(["idle", "working", "done", "blocked", "error"]);
 const KINDS = new Set(["permission", "question", "auth"]);
@@ -76,7 +89,7 @@ export function summarize(t: HerdrTerminal, session: Session | null, peek: Peek 
   return {
     terminal: t.address,
     program,
-    chat: program === "claude-code" && !!session && !!peek,
+    chat: CHAT_PROGRAMS.has(program) && !!session && !!peek,
     // An unnamed tab is only numbered by the desktop: a shell is better known by its folder.
     title: (shell && (t.name || (tab && !/^\d+$/.test(tab) ? tab : "") || (cwd ? basename(cwd) : ""))) || peek?.title || t.labels?.["session.name"] || tab || (cwd ? basename(cwd) : "") || t.name || t.address,
     space,
@@ -116,16 +129,16 @@ const peeks = new Map<string, PeekState>();
 /** The title and the start of the last reply of a transcript, cached by path, size and mtime; a
  *  grown file is read only from where the last read stopped, and never more than WINDOW bytes at
  *  once. Null when the file isn't there or can't be read. */
-export function peek(path: string): Peek | null {
+export function peek(path: string, codex = false): Peek | null {
   try {
-    return readPeek(path);
+    return readPeek(path, codex);
   } catch {
     peeks.delete(path);
     return null; // gone between the stat and the open, or unreadable
   }
 }
 
-function readPeek(path: string): Peek | null {
+function readPeek(path: string, codex: boolean): Peek | null {
   let st;
   try {
     st = statSync(path);
@@ -150,7 +163,13 @@ function readPeek(path: string): Peek | null {
   if (end >= 0) {
     const lines = buf.subarray(0, end).toString("utf8").split("\n");
     if (fresh) lines.shift();
-    for (const line of lines) readPeekLine(p, line);
+    for (const line of lines) {
+      if (!codex) readPeekLine(p, line);
+      else {
+        const text = peekLine(line);
+        if (text) p.preview = plain(text);
+      }
+    }
     p.offset += end + 1;
   }
   p.size = st.size;
@@ -272,12 +291,10 @@ export class Inbox {
     const out: AgentSummary[] = [];
     for (const t of this.terminals.values()) {
       if (t.state !== "live" || !(t.status?.app || t.labels?.[PHONE_LABEL]) || !isLocal(t.address)) continue;
-      let session: Session | null = null;
-      if (t.status?.app === "claude-code") {
-        session = pickSession(t.address, infoOf(t), this.sessions.get(t.address) ?? null);
-        this.sessions.set(t.address, session);
-      }
-      out.push(summarize(t, session, session ? peek(session.path) : null, this.spaceIds.get(t.address)));
+      const session = sessionOf(t, this.sessions.get(t.address) ?? null);
+      if (session) this.sessions.set(t.address, session);
+      else this.sessions.delete(t.address);
+      out.push(summarize(t, session, session ? peek(session.path, t.status?.app === "codex") : null, this.spaceIds.get(t.address)));
     }
     return out;
   }
