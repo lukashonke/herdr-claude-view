@@ -1,6 +1,6 @@
 {
   "name": "herdr-chat",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "main": "expo-router/entry",
   "dependencies": {
     "@legendapp/list": "^3.9.4",
