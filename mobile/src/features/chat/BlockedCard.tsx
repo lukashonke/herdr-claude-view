@@ -53,6 +53,7 @@ export function BlockedCard({ terminal, meta, stale = false, onShowScreen, maxHe
 }
 
 function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal: string; meta: SessionMeta; prompt: Prompt; stale: boolean; maxHeight: number }) {
+  const who = agentName(useAgent(terminal)?.program).replace(/^t/, "T");
   const connection = useConnection();
   const colors = useColors();
   // The option being answered, and the meta it was answered against: a newer meta ends it.
@@ -126,7 +127,7 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
       <View className="flex-row items-center gap-2 bg-blocked-soft px-3.5 py-2">
         <Icon icon={Icons.AlertTriangle} size={14} tone="blocked-text" />
         <Text variant="caption" weight="semibold" tone="blocked">
-          {p.kind === "question" ? "Claude asks" : p.title === PLAN_TITLE ? "Plan ready" : "Needs your permission"}
+          {p.kind === "question" ? `${who} asks` : p.title === PLAN_TITLE ? "Plan ready" : "Needs your permission"}
         </Text>
       </View>
       <ScrollView ref={scroll} nestedScrollEnabled bounces={false} keyboardShouldPersistTaps="handled" contentContainerClassName="gap-2.5 px-3.5 pb-3.5 pt-3">
@@ -264,7 +265,7 @@ function PromptCard({ terminal, meta, prompt: p, stale, maxHeight }: { terminal:
         )}
         {waiting && (
           <Text variant="caption" tone="subtle">
-            {stepwise ? "Answering… the next step comes in a few seconds." : "Answering… Claude picks it up in a few seconds."}
+            {stepwise ? "Answering… the next step comes in a few seconds." : `Answering… ${who} picks it up in a few seconds.`}
           </Text>
         )}
         {!!error && (
