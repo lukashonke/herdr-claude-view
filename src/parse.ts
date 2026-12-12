@@ -246,7 +246,7 @@ const tag = (text: string, name: string) =>
   text.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1]?.trim();
 
 /** A user-side text: a typed prompt, or one of the tagged things Claude Code injects as the user. */
-function userTextOps(id: string, raw: string, images: number, ts?: string): Op[] {
+export function userTextOps(id: string, raw: string, images: number, ts?: string): Op[] {
   const text = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
   if (!text && !images) return [];
   if (/^<command-(name|message)>/.test(text)) {
