@@ -2,10 +2,12 @@
 // to do on top: a new terminal, or opening beside), then a name field or a confirmation: closing
 // ends the terminals inside, and the desktop doesn't ask again. The list and the tabs follow on
 // their own once the computer reports the change.
+import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
 import type { ManageBody } from "@/client/protocol";
+import { agentReference, isShell } from "@/features/inbox/model";
 import { SpaceAvatar } from "@/features/inbox/SpaceRows";
 import { haptic } from "@/lib/haptics";
 import { getConnection } from "@/state/connect";
@@ -48,6 +50,7 @@ function Body({ target, onClose }: { target: ManageTarget; onClose: () => void }
   const { list, byTerminal } = useAgents();
   const [mode, setMode] = useState<ManageMode>(target.mode ?? "menu");
   const agent = target.kind === "tab" ? byTerminal[target.terminal] : undefined;
+  const [copied, setCopied] = useState(false);
   const inside = target.kind === "space" ? list.filter((a) => a.spaceId === target.space.key) : agent ? [agent] : [];
   const working = inside.filter((a) => a.state === "working").length;
   const what = target.kind === "space" ? "space" : "tab";
@@ -105,6 +108,20 @@ function Body({ target, onClose }: { target: ManageTarget; onClose: () => void }
           )}
           {target.kind === "tab" && target.beside && (
             <ListRow title="Open beside" subtitle="Next to the agent on screen" leading={<Icon icon={Icons.Columns2} tone="fg-muted" />} className="px-5" onPress={then(target.beside)} />
+          )}
+          {agent && !isShell(agent) && (
+            <ListRow
+              title={copied ? "Copied" : "Copy reference"}
+              subtitle="Paste it into a message to point another agent at this one"
+              leading={<Icon icon={copied ? Icons.Check : Icons.AtSign} tone={copied ? "done-text" : "fg-muted"} />}
+              className="px-5"
+              onPress={async () => {
+                await Clipboard.setStringAsync(agentReference(agent));
+                haptic("success");
+                setCopied(true);
+                setTimeout(onClose, 650);
+              }}
+            />
           )}
           <ListRow title={`Rename ${what}…`} leading={<Icon icon={Icons.Pencil} tone="fg-muted" />} className="px-5" onPress={() => go("rename")} />
           <ListRow
