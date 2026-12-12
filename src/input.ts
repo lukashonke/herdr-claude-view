@@ -3,6 +3,7 @@
 // person's unsent draft, and never when the state can't be read for sure.
 
 import { pasteText } from "./attachments.ts";
+import { withoutSuggestion } from "./ghost.ts";
 import { hcOn, json, type HcResult } from "./hc.ts";
 import type { ActionResult, Gate } from "./protocol.ts";
 
@@ -25,13 +26,18 @@ const no = (reason: string): Gate => ({ ok: false, reason });
 export function inputBox(screen: string): { draft: string } | null {
   const draft = inputBoxRaw(screen);
   if (draft === null) return null;
-  // The empty box shows a suggestion such as: Try "fix lint errors". Plain text can't tell it from typing.
+  // The empty box shows a suggestion such as: Try "fix lint errors". Plain text can't tell it from
+  // typing; where the screen can be read with its styles, src/ghost.ts empties the box first.
   return { draft: /^Try ".*"$/.test(draft) ? "" : draft };
 }
 
 /** The input box's text, trimmed, whatever it is; null when there is no box. */
 export function inputBoxRaw(screen: string): string | null {
-  const lines = screen.split("\n");
+  return boxLines(screen.split("\n"))?.text ?? null;
+}
+
+/** Where the input box is among a screen's lines: `first` is its "❯" line, `end` the rule below. */
+export function boxLines(lines: readonly string[]): { first: number; end: number; text: string } | null {
   const rule = (l: string | undefined) => /^─{20,}/.test(l ?? "");
   for (let i = lines.length - 1; i > 0; i--) {
     const m = lines[i]!.match(/^❯ ?(.*)$/);
@@ -40,7 +46,7 @@ export function inputBoxRaw(screen: string): string | null {
     let k = i + 1;
     for (; k < lines.length && !rule(lines[k]); k++) body.push(lines[k]!.replace(/^  /, "")); // the box's own indent
     if (k === lines.length || lines.slice(k + 1).some(rule)) return null; // not the bottom-most box
-    return body.join("\n").trim();
+    return { first: i, end: k, text: body.join("\n").trim() };
   }
   return null;
 }
@@ -58,7 +64,7 @@ async function gateAndDraft(terminal: string, overDraft: boolean): Promise<{ gat
   // Only read the screen when the state alone doesn't decide.
   const early = gateOf(t, null);
   if (early) return { gate: early, draft: "" };
-  const screen = json((await hcOn("read", terminal)).out)?.text;
+  const screen = await withoutSuggestion(terminal, json((await hcOn("read", terminal)).out)?.text);
   const gate = gateOf(t, screen, overDraft) ?? no("Can't read the terminal's screen");
   return { gate, draft: gate.ok && typeof screen === "string" ? (inputBox(screen)?.draft ?? "") : "" };
 }

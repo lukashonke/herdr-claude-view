@@ -75,9 +75,8 @@ Sending is off, with the reason shown under the field, when:
 - Claude waits for you: a permission prompt, a question or a menu is on the screen (agent status
   `blocked`, or no input box on the screen). Typed text would pick an option.
 - Claude's input box in the terminal already has text. The view never adds to your draft or clears
-  it (the phone app can, when you ask it to). The terminal shows Claude Code's grey prompt suggestion as plain text too, so a suggestion
-  also turns sending off. Setting `"promptSuggestionEnabled": false` in Claude Code's settings
-  avoids that.
+  it (the phone app can, when you ask it to). Claude Code's grey prompt suggestion is not a
+  draft: the first key replaces it, and the view tells it from typed text by its style.
 - The state can't be read, or the terminal isn't running Claude.
 
 The write path accepts only requests from the view's own page. It checks that `Host` is
@@ -174,9 +173,14 @@ the machine's name.
   agents, a shell) relies on herdr's own guards: `hc send` waits for the person's unsent draft
   there (up to 60 s) and refuses a program that reports itself blocked. Keys are limited to a
   fixed list (`KeyName`). Interrupt works only while the agent is working.
-- **Text in Claude's input box is the person's call.** herdr can't tell Claude's grey prompt
-  suggestion from typed text, so either refuses a send, and the gate then carries the box's text
-  as `draft`. The app may send anyway (`overDraft`): a suggestion is replaced by the message;
+- **A grey suggestion is not a draft.** `hc read` gives plain text, where Claude's prompt
+  suggestion reads like typing. When the box holds text, the bridge looks once more through a
+  watch-only attach (`hc attach --observe`: it never types or resizes), which paints the screen
+  with its styles, and takes a box whose every character is drawn dim for empty
+  (`src/ghost.ts`). One look stands for the same text for 10 s in the live feed; a send always
+  looks again. A box it can't judge counts as a draft.
+- **Text in Claude's input box is the person's call.** A draft refuses a send, and the gate then
+  carries the box's text as `draft`. The app may send anyway (`overDraft`): a suggestion is replaced by the message;
   typed text stays, and the message is appended right after it, with no space, and both are
   submitted. Or it may clear the box (`clear-draft`), only while Claude isn't working, since Esc
   would interrupt it. Clearing types one `x` first: if the box then shows only `x`, nothing was

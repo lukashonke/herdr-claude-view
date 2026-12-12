@@ -3,6 +3,7 @@
 // meta (title, state, send gate, the blocked dialog as a Prompt).
 
 import { backgroundOf } from "./footer.ts";
+import { withoutSuggestion } from "./ghost.ts";
 import { gateOf } from "./input.ts";
 import { hcOn, json } from "./hc.ts";
 import { infoOf, type Inbox } from "./agents.ts";
@@ -16,6 +17,7 @@ import { Tail } from "./tail.ts";
 const TICK = 400; // how often the transcript is checked for new lines
 const SLICE = 4 * 1024 * 1024; // bytes of transcript read at once
 const SLICE_MS = 40; // reading slices stops after this long in one tick; the next tick goes on
+const SUGGESTION_MEMO_MS = 10_000; // how long one look at the box's styles stands for the same text
 const META_TICK = 2000; // how often the gate and the dialog are read off the screen while watched
 const LINGER = 120_000; // keep a session in memory this long after the last watcher, for paging
 export const DEFAULT_TURNS = 20;
@@ -249,7 +251,7 @@ export class SessionFeed {
     try {
       const [t, screen] = await Promise.all([
         hcOn("get", this.terminal).then((r) => json(r.out)),
-        hcOn("read", this.terminal).then((r) => json(r.out)?.text),
+        hcOn("read", this.terminal).then((r) => withoutSuggestion(this.terminal, json(r.out)?.text, SUGGESTION_MEMO_MS)),
       ]);
       this.setMeta(metaOf(t, screen, this.tr.title || this.inbox.terminal(this.terminal)?.labels?.["session.name"] || ""));
     } finally {
