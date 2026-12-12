@@ -60,6 +60,9 @@ export interface Dialog {
   confirm: boolean;
   /** Names this exact screen in this blocked state: every option id ends with it. */
   fingerprint: string;
+  /** The list takes no digits: an option is picked by moving the cursor to it and pressing Enter
+   *  (Antigravity, src/agyprompt.ts). */
+  enter?: true;
 }
 
 const indent = (l: string) => l.length - l.trimStart().length;
@@ -213,6 +216,13 @@ export function checkAnswer(b: unknown): Answer | string {
  *  Enter); or why the dialog on screen can't take it. Pure: `d` is the dialog as just read. */
 export function answerPlan(d: Dialog, a: Answer): { keys: string[]; text?: string } | { refuse: string } {
   const move = (from: number, to: number) => Array<string>(Math.abs(to - from)).fill(to > from ? "down" : "up");
+  if (d.enter) {
+    if ("move" in a) return { refuse: "This dialog has one step" };
+    if (a.text !== undefined) return { refuse: "This option takes no text" };
+    const at = d.prompt.options.findIndex((x) => x.id === a.option);
+    if (at < 0) return { refuse: "The dialog changed; look at it again" };
+    return { keys: [...move(d.cursor, at + 1), "enter"] };
+  }
   // The nearest row above the cursor where digits and the step arrows work: a plain option.
   const plain = d.cursor > d.count ? (d.input === d.count ? d.count - 1 : d.count) : d.cursor === d.input ? d.cursor - 1 : d.cursor;
   if (plain < 1) return { refuse: "The dialog on the screen can't be read; answer it from the screen" };
