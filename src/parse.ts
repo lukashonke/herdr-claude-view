@@ -6,7 +6,9 @@
 export type Block =
   | { kind: "user"; id: string; text: string; images: number; attachments?: string[]; from?: string; ts?: string }
   | { kind: "command"; id: string; name: string; args: string; ts?: string }
-  | { kind: "text"; id: string; text: string; ts?: string }
+  /** `pictures`: ids of pictures the agent made, read or named here (GET /m/attachments/:id);
+   *  the text is empty when the block is pictures alone. Only the phone API adds them. */
+  | { kind: "text"; id: string; text: string; ts?: string; pictures?: string[] }
   | { kind: "thinking"; id: string; text: string; ms?: number }
   | { kind: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { kind: "notice"; id: string; text: string; tone: Tone };
