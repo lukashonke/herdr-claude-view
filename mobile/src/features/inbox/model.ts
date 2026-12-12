@@ -72,6 +72,15 @@ export function statusLine(a: Pick<AgentSummary, "state" | "kind" | "msg" | "pre
   return { lead: null, leadTone: null, text: preview ?? msg ?? (a.state === "done" ? "Finished" : "No reply yet") };
 }
 
+/** A prompt snippet that points another agent at this one: the same text the desktop's "Copy
+ *  reference" puts on the clipboard, for this agent's own terminal. Bracketed so it reads as one
+ *  unit when pasted mid-sentence. */
+export function agentReference(a: Pick<AgentSummary, "terminal" | "tab" | "cwd" | "title"> & Partial<Pick<AgentSummary, "tabId">>): string {
+  const tab = a.tabId ? ` (tab ${a.tabId}, hc terminal ${a.terminal}` : ` (hc terminal ${a.terminal}`;
+  const where = a.cwd ? `, folder ${a.cwd}` : "";
+  return `[Agent running in Herdr tab "${a.tab ?? a.tabId ?? a.title}"${tab}${where}). Use the /herdr skill to read or message it (hc read ${a.terminal}, hc send ${a.terminal} "...").]`;
+}
+
 /** What the chat calls the agent: "Claude", "Codex"; "the agent" for any other program. */
 export function agentName(program: string | undefined): string {
   if (program === undefined || program === "claude-code") return "Claude";

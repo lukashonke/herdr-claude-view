@@ -15,6 +15,7 @@ import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import ChevronsUpDown from "lucide-react-native/icons/chevrons-up-down";
 import CircleStop from "lucide-react-native/icons/circle-stop";
+import AtSign from "lucide-react-native/icons/at-sign";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import CodeXml from "lucide-react-native/icons/code-xml";
 import Columns2 from "lucide-react-native/icons/columns-2";
@@ -79,6 +80,7 @@ export const Icons = {
   ChevronRight,
   ChevronsUpDown,
   CircleStop,
+  AtSign,
   ClipboardPaste,
   CodeXml,
   Columns2,

@@ -4,7 +4,7 @@ import type { AgentSummary, Sidebar, SpaceSummary } from "@/client/protocol";
 import { spaceColors } from "@/theme/tokens";
 import { readSavedPrefs, setShowOption } from "./options";
 import { avatarLetter, colorForName, gitTail, lapseHold, pickWorkspace, setMatchMac, shownWorkspace, type WorkspacePrefs } from "./spaces";
-import { agentName, takesPictures, agentsInWorkspace, workspaceCounts, buildInbox, findRanges, keepUnchanged, matchAgent, parentsWithHelpers, sectionOf, spaceLine, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
+import { agentReference, agentName, takesPictures, agentsInWorkspace, workspaceCounts, buildInbox, findRanges, keepUnchanged, matchAgent, parentsWithHelpers, sectionOf, spaceLine, statusLine, summaryLine, type InboxItem, type InboxOptions } from "./model";
 
 const agent = (p: Partial<AgentSummary> & Pick<AgentSummary, "terminal">): AgentSummary => ({
   program: "claude-code",
@@ -647,6 +647,18 @@ describe("keepUnchanged", () => {
     const items = build(fleet());
     expect(keepUnchanged(null, items)).toBe(items);
     expect(keepUnchanged([], items)).toBe(items);
+  });
+});
+
+describe("a reference to an agent, for another agent", () => {
+  it("reads like the desktop's Copy reference", () => {
+    expect(agentReference({ terminal: "t7", tab: "checkout", tabId: "tb12", cwd: "/Users/demo/shop", title: "x" })).toBe(
+      '[Agent running in Herdr tab "checkout" (tab tb12, hc terminal t7, folder /Users/demo/shop). Use the /herdr skill to read or message it (hc read t7, hc send t7 "...").]',
+    );
+    // An older bridge sends no tab id; a terminal outside the app has no tab at all.
+    expect(agentReference({ terminal: "t7", tab: null, cwd: null, title: "fix cart" })).toBe(
+      '[Agent running in Herdr tab "fix cart" (hc terminal t7). Use the /herdr skill to read or message it (hc read t7, hc send t7 "...").]',
+    );
   });
 });
 

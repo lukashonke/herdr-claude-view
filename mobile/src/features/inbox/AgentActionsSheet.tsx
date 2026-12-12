@@ -13,7 +13,7 @@ import { Banner, Button, Icon, Icons, ListRow, Sheet, StatusChip, Text } from "@
 import { openBeside, useCanOpenBeside, useFirstTerminal } from "../shell/pane";
 import { useManage } from "../shell/manageStore";
 import { usePanes } from "../shell/paneStore";
-import { isShell, placeLine } from "./model";
+import { agentReference, isShell, placeLine } from "./model";
 
 /** One sheet slides away before the next comes up. */
 const HANDOFF_MS = 220;
@@ -30,7 +30,7 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"reference" | "path" | null>(null);
 
   useEffect(() => {
     if (live) setAgent(live);
@@ -40,7 +40,7 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
     setConfirming(false);
     setBusy(false);
     setError(null);
-    setCopied(false);
+    setCopied(null);
   }, [terminal]);
 
   const open = !!terminal && !!agent;
@@ -176,16 +176,30 @@ export function AgentActionsSheet({ terminal, onClose, actions }: { terminal: st
                   <ListRow title="Close tab…" destructive leading={<Icon icon={Icons.X} tone="error-text" />} className="px-5" onPress={() => manage("close")} />
                 </>
               )}
+              {!isShell(a) && (
+                <ListRow
+                  title={copied === "reference" ? "Copied" : "Copy reference"}
+                  subtitle="Paste it into a message to point another agent at this one"
+                  leading={<Icon icon={copied === "reference" ? Icons.Check : Icons.AtSign} tone={copied === "reference" ? "done-text" : "fg-muted"} />}
+                  className="px-5"
+                  onPress={async () => {
+                    await Clipboard.setStringAsync(agentReference(a));
+                    haptic("success");
+                    setCopied("reference");
+                    setTimeout(close, 650);
+                  }}
+                />
+              )}
               {!!a.cwd && (
                 <ListRow
-                  title={copied ? "Copied" : "Copy folder path"}
+                  title={copied === "path" ? "Copied" : "Copy folder path"}
                   subtitle={a.cwd}
-                  leading={<Icon icon={copied ? Icons.Check : Icons.Copy} tone={copied ? "done-text" : "fg-muted"} />}
+                  leading={<Icon icon={copied === "path" ? Icons.Check : Icons.Copy} tone={copied === "path" ? "done-text" : "fg-muted"} />}
                   className="px-5"
                   onPress={async () => {
                     await Clipboard.setStringAsync(a.cwd ?? "");
                     haptic("success");
-                    setCopied(true);
+                    setCopied("path");
                     setTimeout(close, 650);
                   }}
                 />
