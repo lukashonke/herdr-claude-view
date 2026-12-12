@@ -91,6 +91,7 @@ const RUNNING: Record<string, string> = {
   LS: "Listing",
   WebFetch: "Fetching",
   WebSearch: "Searching the web for",
+  ImageGen: "Generating",
   Skill: "Loading skill",
   TodoWrite: "Updating the task list",
   SendMessage: "Sending a message to",
@@ -113,6 +114,7 @@ const VERBS: Record<string, string> = {
   LS: "Listed",
   WebFetch: "Fetched",
   WebSearch: "Searched the web for",
+  ImageGen: "Generated",
   Skill: "Loaded skill",
   TodoWrite: "Updated the task list",
   SendMessage: "Sent a message to",
@@ -152,6 +154,8 @@ function describeDone(b: ToolBlock, cwd?: string | null): ToolLine {
       return { verb: verb!, target: short(i.pattern ?? i.path), mono: true };
     case "WebFetch":
       return { verb: verb!, target: short(i.url), mono: true };
+    case "ImageGen": // Codex and Antigravity making a picture; it follows the call in the feed
+      return { verb: verb!, target: "a picture", mono: false, detail: short(i.prompt, 160) || undefined };
     case "WebSearch":
       return { verb: verb!, target: short(i.query), mono: false };
     case "Skill":

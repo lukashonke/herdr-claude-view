@@ -170,7 +170,11 @@ function stretches(body: readonly Block[]): { blocks: Block[]; duration: NoticeB
 /** What a closed fold leaves in view: everything Claude wrote, without the calls between. */
 function pushPlain(out: FeedEntry[], blocks: readonly Block[]) {
   for (const b of blocks) {
-    if (b.kind === "text") out.push({ type: "text", id: b.id, block: b });
+    const before = out.at(-1);
+    // Pictures the agent read one after another (the calls between are folded away): one row.
+    if (b.kind === "text" && !b.text && b.pictures && before?.type === "text" && !before.block.text && before.block.pictures)
+      out[out.length - 1] = { ...before, block: { ...before.block, pictures: [...new Set([...before.block.pictures, ...b.pictures])] } };
+    else if (b.kind === "text") out.push({ type: "text", id: b.id, block: b });
     else if (b.kind === "notice") out.push({ type: "notice", id: b.id, block: b });
   }
 }

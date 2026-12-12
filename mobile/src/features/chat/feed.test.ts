@@ -163,6 +163,30 @@ describe("feed", () => {
   });
 });
 
+describe("pictures of an agent", () => {
+  const pic = (id: string, pictures: string[], text = ""): Op => ({ op: "block", block: { kind: "text", id, text, pictures } });
+  const read = (id: string): Op[] => [
+    { op: "block", block: { kind: "tool", id, name: "Read", input: { file_path: `/w/${id}.png` } } },
+    { op: "result", id, text: "", isError: false },
+  ];
+  const turn = (...body: Op[]): Op[] => [{ op: "block", block: { kind: "user", id: "u", text: "Draw it", images: 0 } }, ...body, { op: "block", block: { kind: "notice", id: "d", text: "Worked for 9s", tone: "duration" } }];
+
+  it("a closed fold shows the pictures read one after another as one row", () => {
+    const e = rows(turn(...read("a"), pic("a:pictures", ["1"]), ...read("b"), pic("b:pictures", ["2"]), pic("c:pictures", ["2", "3"]), pic("t", ["4"], "Here it is."), ...read("e"), pic("e:pictures", ["5"])));
+    expect(types(e)).toEqual(["user", "fold", "text", "text", "text"]);
+    expect(e.slice(2).map((x) => x.type === "text" && [x.id, x.block.text, x.block.pictures])).toEqual([
+      ["a:pictures", "", ["1", "2", "3"]],
+      ["t", "Here it is.", ["4"]],
+      ["e:pictures", "", ["5"]],
+    ]);
+  });
+
+  it("an open fold keeps each picture after its call", () => {
+    const e = rows(turn(...read("a"), pic("a:pictures", ["1"]), ...read("b"), pic("b:pictures", ["2"])), { open: new Set(["fold:u"]) });
+    expect(types(e)).toEqual(["user", "fold", "tool", "text", "tool", "text"]);
+  });
+});
+
 describe("pending sends", () => {
   it("disappear once the transcript holds the message", () => {
     const t = new TurnBuilder(T0);

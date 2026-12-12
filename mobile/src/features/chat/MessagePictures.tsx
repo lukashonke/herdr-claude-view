@@ -20,8 +20,8 @@ const GAP = 6;
 type Tile = { kind: "picture"; source: PictureSource | null } | { kind: "pasted" };
 
 /** Pictures sent from the phone (`ids` on the bridge, or `local` files of a send on its way) and
- *  `pasted` ones from the desktop. */
-export function MessagePictures({ ids = [], local = [], pasted = 0, dim }: { ids?: readonly string[]; local?: readonly { uri: string }[]; pasted?: number; dim?: boolean }) {
+ *  `pasted` ones from the desktop; at the `start` side, the ones an agent made, read or named. */
+export function MessagePictures({ ids = [], local = [], pasted = 0, dim, align = "end" }: { ids?: readonly string[]; local?: readonly { uri: string }[]; pasted?: number; dim?: boolean; align?: "start" | "end" }) {
   const connection = useConnection();
   const { chat } = useContext(FeedContext);
   const idKey = ids.join(" ");
@@ -37,7 +37,7 @@ export function MessagePictures({ ids = [], local = [], pasted = 0, dim }: { ids
   const count = tiles.length;
   return (
     <>
-      <View className="flex-row flex-wrap justify-end" style={{ gap: GAP, maxWidth: count === 4 ? MANY * 2 + GAP : undefined, opacity: dim ? 0.7 : 1 }}>
+      <View className="flex-row flex-wrap" style={{ gap: GAP, justifyContent: align === "end" ? "flex-end" : "flex-start", maxWidth: count === 4 ? MANY * 2 + GAP : undefined, opacity: dim ? 0.7 : 1 }}>
         {tiles.map((t, i) => {
           const label = count > 1 ? `Picture ${i + 1} of ${count}` : "Picture";
           return t.kind === "pasted" ? (

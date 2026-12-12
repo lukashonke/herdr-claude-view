@@ -34,8 +34,9 @@ export const FeedRow = memo(function FeedRow({ entry }: { entry: FeedEntry }) {
       return <CommandRow entry={entry} />;
     case "text":
       return (
-        <View className="py-2">
-          <Markdown text={entry.block.text} />
+        <View className="py-2" style={{ gap: 8 }}>
+          {!!entry.block.text && <Markdown text={entry.block.text} />}
+          {!!entry.block.pictures?.length && <MessagePictures ids={entry.block.pictures} align="start" />}
         </View>
       );
     case "notice":

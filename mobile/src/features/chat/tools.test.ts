@@ -13,6 +13,7 @@ describe("tool titles", () => {
     expect(toolTitle(tool("Delete", { file_path: `${CWD}/src/old.ts` }), CWD)).toBe("Deleted old.ts");
     expect(toolTitle(tool("Grep", { pattern: "applyCoupon" }), CWD)).toBe("Searched for applyCoupon");
     expect(toolTitle(tool("WebSearch", { query: "expo 58" }), CWD)).toBe("Searched the web for expo 58");
+    expect(toolTitle(tool("ImageGen", { prompt: "A lumber camp" }), CWD)).toBe("Generated a picture");
     expect(toolTitle(tool("mcp__claude_ai_Slack__send", { channel: "general" }), CWD)).toBe("Slack · send general");
   });
 
