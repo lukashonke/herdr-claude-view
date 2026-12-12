@@ -2,7 +2,7 @@
   "expo": {
     "name": "Herdr Chat",
     "slug": "herdr-chat",
-    "version": "0.5.6",
+    "version": "0.5.7",
     "scheme": "herdrchat",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "dev.honke.herdrchat",
-      "versionCode": 14,
+      "versionCode": 15,
       "permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
       "userInterfaceStyle": "automatic",
       "adaptiveIcon": {
