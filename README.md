@@ -7,6 +7,28 @@ are folded into one line per run.
 
 ![Demo session](docs/screenshots/demo-1400.png)
 
+## Set up with Claude
+
+The quickest way: clone the repository, start Claude Code in a Herdr terminal inside it, and paste:
+
+```text
+Connect this repository to my Herdr. Follow README.md ("Install") and mobile/README.md
+("Install on your phone"):
+1. Check that bun, jq, hc and webview are installed; tell me what is missing.
+2. Run bun install and link bin/herdr-claude-view into ~/.local/bin.
+3. Add the SessionStart hook to ~/.claude/settings.json with this clone's real path. Show me the
+   change before you write it and keep every hook that is already there.
+4. Ask me whether I want the ⌘I / ⌘⇧I keys; if so, install the two mods from herdr-mod/ and
+   add the keys to ~/.config/herdr-app/keys.json.
+5. Start the server (herdr-claude-view restart) and check it with herdr-claude-view status.
+6. Ask me whether I want the phone app. If so: turn on the Tailscale listener, build the APK
+   (mobile/README.md, "Release signing" first: I need my own signing key), and show me the
+   pairing QR code. Never print the pairing token or link anywhere else.
+Stop and ask before anything that changes files outside this repository.
+```
+
+The steps below are the same setup by hand.
+
 ## Install
 
 Needs Bun, `jq`, and Herdr's `hc` and `webview` commands.
